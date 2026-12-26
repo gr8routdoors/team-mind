@@ -6,7 +6,6 @@ Decoding stays in the plugin; the framework only threads the inline content and
 the declared media_type through the bundle. One test per acceptance criterion.
 """
 
-import json
 from unittest.mock import patch
 
 import pytest
@@ -320,6 +319,52 @@ async def test_one_uri_with_two_sources_is_rejected(arguments) -> None:
     assert "mem://a" in response[0].text
     assert "more than once" in response[0].text
     assert _uris_in_storage(storage) == []
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_rejected_items_do_not_stop_the_others(tmp_path) -> None:
+    # Given an ambiguous item, a missing file and an unknown scheme, and one
+    # item with nothing wrong
+    plugin, storage = _markdown_gateway()
+    markdown = "text/markdown"
+    documents = [
+        {"uri": "mem://twice", "content": "A", "media_type": markdown},
+        {"uri": "mem://twice", "content": "B", "media_type": markdown},
+        {"uri": "mem://good", "content": "Good.", "media_type": markdown},
+    ]
+    missing = (tmp_path / "missing.md").as_uri()
+
+    # When they are ingested together
+    [reply] = await plugin.call_tool(
+        "ingest_documents",
+        {"uris": [missing, "ftp://host/a.md"], "documents": documents},
+    )
+
+    # Then the good item is stored, and each of the others is named
+    assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert "Successfully queued 1 items" in reply.text
+    for uri in ("mem://twice", missing, "ftp://host/a.md"):
+        assert uri in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_every_problem_is_named_when_nothing_can_be_stored(tmp_path) -> None:
+    # Given an untyped item and a missing file
+    plugin, storage = _markdown_gateway()
+    missing = (tmp_path / "missing.md").as_uri()
+
+    # When they are ingested together
+    [reply] = await plugin.call_tool(
+        "ingest_documents",
+        {"uris": [missing], "documents": [{"uri": "mem://untyped", "content": "A"}]},
+    )
+
+    # Then the reply names both
+    assert "Successfully queued" not in reply.text
+    assert missing in reply.text
+    assert "mem://untyped" in reply.text
     storage.close()
 
 

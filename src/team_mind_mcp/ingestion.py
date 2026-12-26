@@ -61,6 +61,9 @@ class IngestionBundle:
     # Inline items that no enabled processor accepted. The caller may hold the
     # only copy of that content, so it has to hear that nothing was stored.
     unprocessed_inline_uris: list[str] = field(default_factory=list)
+    # Items that could not be read, each with the reason. The rest of the batch
+    # goes ahead without them.
+    failures: dict[str, str] = field(default_factory=dict)
 
 
 class ResourceResolver:
@@ -110,6 +113,25 @@ class ResourceResolver:
                     if file_path.is_file():
                         resolved.append(file_path.as_uri())
         return list(dict.fromkeys(resolved))
+
+    @staticmethod
+    def resolve_each(
+        uris: List[str], inline_uris: set[str] | None = None
+    ) -> tuple[List[str], dict[str, str]]:
+        """Resolve every URI that can be, so one bad item costs only itself.
+
+        Returns:
+            The resolved URIs, as :meth:`resolve` gives them, and the reason for
+            each URI that could not be resolved.
+        """
+        resolved: list[str] = []
+        failures: dict[str, str] = {}
+        for uri in uris:
+            try:
+                resolved += ResourceResolver.resolve([uri], inline_uris)
+            except (ValueError, OSError) as error:
+                failures[uri] = str(error)
+        return list(dict.fromkeys(resolved)), failures
 
 
 class IngestionPipeline:
@@ -209,7 +231,11 @@ class IngestionPipeline:
                 URI, used for media-type filtering of inline items (which carry
                 no file extension to infer from).
 
-        Returns the bundle with collected events, or None if no valid URIs.
+        Returns the bundle with collected events, or None if there was nothing
+        to ingest. Items that could not be read are in its ``failures``.
+
+        Raises:
+            ValueError: Not one of the items could be read.
         """
         uris = [canonical_uri(uri) for uri in uris]
         contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
@@ -217,9 +243,13 @@ class IngestionPipeline:
             canonical_uri(uri): media_type
             for uri, media_type in (declared_media_types or {}).items()
         }
-        resolved_uris = ResourceResolver.resolve(uris, inline_uris=set(contents.keys()))
+        resolved_uris, failures = ResourceResolver.resolve_each(
+            uris, inline_uris=set(contents)
+        )
 
         if not resolved_uris:
+            if failures:
+                raise ValueError("; ".join(failures.values()))
             return None  # No-Op
 
         # Resolve the tenant-specific adapter (auto-creating the tenant if needed)
@@ -233,6 +263,7 @@ class IngestionPipeline:
             storage=adapter,
             contents=contents,
             declared_media_types=declared_media_types,
+            failures=failures,
         )
 
         # Phase 1: Route to matching processors with per-processor bundle isolation.

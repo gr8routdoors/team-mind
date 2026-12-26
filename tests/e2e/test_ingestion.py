@@ -153,7 +153,6 @@ async def test_unsupported_file_is_reported(team_mind, notes):
         assert "script.py" in reply.text
 
 
-@known_gap("one item that cannot be read stops the whole batch")
 async def test_good_files_are_kept_when_one_is_missing(team_mind, notes):
     # Given one real file and one that does not exist
     (notes / "keys.md").write_text(KEYS)
@@ -253,18 +252,23 @@ async def test_names_with_reserved_characters_work_escaped(team_mind, notes, nam
         assert whole.text == KEYS
 
 
-@known_gap("one text item with no type rejects the good items sent with it")
-async def test_good_text_is_kept_when_one_item_has_no_type(team_mind):
-    # Given one complete text item and one with no media type
+@pytest.mark.parametrize(
+    "bad, named",
+    [
+        ({"uri": "note://untyped", "content": WHALES}, "note://untyped"),
+        ({"uri": "", "content": WHALES, "media_type": "text/plain"}, "empty uri"),
+    ],
+)
+async def test_good_text_is_kept_when_one_item_is_incomplete(team_mind, bad, named):
+    # Given one complete text item and one without its type or address
     good = {"uri": "note://good", "content": KEYS, "media_type": "text/markdown"}
-    untyped = {"uri": "note://untyped", "content": WHALES}
     async with team_mind.server() as client:
         # When both are sent in together
-        reply = await client.call("ingest_documents", documents=[good, untyped])
+        reply = await client.call("ingest_documents", documents=[good, bad])
 
         # Then the good one is stored and the other is named
         assert [r["metadata"]["chunk"] for r in await client.search(KEYS)] == [KEYS]
-        assert "note://untyped" in reply.text
+        assert named in reply.text
 
 
 @known_gap("web pages are reported as queued and never stored")
