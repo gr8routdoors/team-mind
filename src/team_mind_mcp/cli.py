@@ -116,6 +116,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     gateway.registry.register(
         MarkdownPlugin(tenant_manager), semantic_types=markdown_semantic_types
     )
+    load_persisted_plugins(tenant_manager, gateway.registry)
 
     from team_mind_mcp.ingestion import IngestionPipeline
     from team_mind_mcp.ingestion_report import describe_ingestion
