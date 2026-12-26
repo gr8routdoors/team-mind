@@ -1,6 +1,7 @@
-"""Conversions between file URIs and paths on disk."""
+"""The addresses that documents are read from and stored under."""
 
 import os
+import re
 from pathlib import Path
 from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
 
@@ -43,3 +44,36 @@ def canonical_uri(uri: str) -> str:
     parts = urlsplit(uri)
     suffix = urlunsplit(("", "", "", parts.query, parts.fragment))
     return path.as_uri() + suffix
+
+
+def source_uri(uri: str) -> str:
+    """Return the address of the whole file or page that a URI leads to.
+
+    A ``#`` names a part of it, such as a segment that a search found. Reading that
+    address gives the whole source, so it has to be stored as the source. Nor does a
+    ``?`` change which file is read. Any other address, which only names a text that
+    was sent in, is returned as :func:`canonical_uri` returns it.
+    """
+    address = canonical_uri(uri)
+    if address.lower().startswith("file:"):
+        return re.split("[?#]", address, maxsplit=1)[0]
+    if address.lower().startswith(("http:", "https:")):
+        return address.partition("#")[0]
+    return address
+
+
+def enclosing_uris(uri: str) -> list[str]:
+    """Return a URI, and then the addresses of what it can be a part of.
+
+    The nearest comes first, and the whole file or page last. A segment of a text
+    that was sent in for a part, such as ``file:///a.md#part#chunk-1``, belongs to
+    ``file:///a.md#part``, and that to ``file:///a.md``. Any other address, which only
+    names a text that was sent in, is part of nothing.
+    """
+    address = canonical_uri(uri)
+    whole = source_uri(uri)
+    addresses = [address]
+    while whole != address and "#" in address:
+        address = address.rpartition("#")[0]
+        addresses.append(address)
+    return list(dict.fromkeys([*addresses, whole]))

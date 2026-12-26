@@ -1098,7 +1098,7 @@ Several things can be stored under one URI, and the reply holds all of them, eac
   - The live source isn't read if every plugin that ingested it keeps a `local_payload`. If the source is gone, the call returns an error, or says so beside what is left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
 - **Every other record** follows. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`.
 
-Texts that are the same come back once. A `file:` URI also finds what is stored under its escaped spelling (`%20` for a space), and that comes first. A tombstoned record is left out while anything else is stored there.
+Texts that are the same come back once. A `file:` URI also finds what is stored under its escaped spelling (`%20` for a space), and that comes first. If nothing is stored under the address of a part of a file or web page (`#part`), the document that it is a part of is looked up. Ingesting such an address without a text stores the whole file or page. A text sent in under it stays a document of its own, next to the file's. A tombstoned record is left out while anything else is stored there.
 
 When there is no text to send back for a document (`service://billing`), its records come back as JSON too.
 
