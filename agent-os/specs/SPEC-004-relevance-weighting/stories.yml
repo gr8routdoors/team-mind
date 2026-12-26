@@ -72,6 +72,8 @@ stories:
       Add update_payload(doc_id, metadata, vector) for in-place chunk updates
       that preserve weights, and delete_by_uri(uri, plugin, doctype) for
       wipe-and-replace re-ingestion. Deletion cascades to weights and vectors.
+      A plugin that wants to keep the feedback reads it before it deletes
+      (read_segment_feedback) and gives it to the new records (restore_feedback).
     status: passing
     verified_by: tests/core/test_doc_updates.py
 

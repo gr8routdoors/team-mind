@@ -12,6 +12,7 @@ from team_mind_mcp.retrieval import (
     TENANT_IDS_OPTION,
     search_tenants,
 )
+from team_mind_mcp.revisions import match_pieces
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
@@ -196,12 +197,16 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     # Another program may have stored this version just now.
                     if self._is_stored(bundle.storage, uri, source_hash):
                         continue
+                    old_segments = bundle.storage.read_segment_feedback(
+                        uri, plugin=self.name, record_type="markdown_source"
+                    )
                     bundle.storage.delete_by_uri(
                         uri, plugin=self.name, record_type="markdown_source"
                     )
                     parent_id, chunk_ids = self._store(
                         bundle, uri, chunks, source_hash, media_type
                     )
+                    self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
                 bundle.failures[uri] = f"it could not be stored: {error}"
@@ -243,6 +248,22 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 uri, self.name, "markdown_source"
             )
         )
+
+    def _keep_feedback(
+        self,
+        storage: StorageAdapter,
+        old_segments: list[dict],
+        chunks: list[str],
+        chunk_ids: list[int],
+    ) -> None:
+        """Give each new chunk the feedback on the old one that it was."""
+        if not any(segment["feedback"] for segment in old_segments):
+            return
+        old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
+        for chunk_id, match in zip(chunk_ids, match_pieces(old_chunks, chunks)):
+            feedback = None if match is None else old_segments[match]["feedback"]
+            if feedback:
+                storage.restore_feedback(chunk_id, feedback)
 
     def _store(
         self,

@@ -929,7 +929,8 @@ for uri in bundle.uris:
         # Deleting the parent deletes its segments too.
         bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
         # Then save_parent(...) and one write_record per segment: see
-        # "Creating parents and segments".
+        # "Creating parents and segments". To keep the ratings, see
+        # "Keeping feedback when segments are replaced".
 ```
 
 > **If your plugin awaits while it reads,** another ingestion of the same source can finish in the meantime, and the context no longer tells the truth. After the last `await`, look up what is stored with `bundle.storage.lookup_existing_docs(uri, self.name, "document_source")` and decide by the `content_hash` and `plugin_version` of those rows. MarkdownPlugin does this, because it waits for web pages. Another program, such as the command line, can store the source at any moment. To avoid replacing it with the same thing, look once more inside the `transaction()`, where nobody else can write.
@@ -973,7 +974,7 @@ doc_id = write_record(
 )
 ```
 
-**Wipe and re-ingest** (fresh start, scores included) when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments), all in one `transaction()`:
+**Wipe and re-ingest** when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments), all in one `transaction()`:
 ```python
 with bundle.storage.transaction():
     bundle.storage.delete_by_uri(
@@ -983,6 +984,8 @@ with bundle.storage.transaction():
     )
     ...  # New segments start from the reliability seed, not from the old scores.
 ```
+
+This also forgets the ratings, and brings back what a user has hidden. If your users would be surprised by that, see [Keeping feedback when segments are replaced](#keeping-feedback-when-segments-are-replaced).
 
 If anything inside the block raises, or the process stops, none of it happened and the old version is still there. Read, parse and `await` before the block, never inside it: other work would run in the meantime, and its writes would become part of your step.
 
@@ -1175,6 +1178,36 @@ with bundle.storage.transaction():
     bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
     # Then as normal: create a new parent, then new segments.
 ```
+
+### Keeping feedback when segments are replaced
+
+The new segments are new records, so they would start without the ratings of the old ones, and hidden text would come back. Read the feedback before you delete the old segments, find each old piece in the new version with `match_pieces`, and give its feedback to the new segment:
+
+```python
+from team_mind_mcp.revisions import match_pieces
+
+with bundle.storage.transaction():
+    old_segments = bundle.storage.read_segment_feedback(
+        uri, plugin=self.name, record_type="document_source"
+    )
+    bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+    # Create the parent and its segments as shown above, one for each of chunks.
+    # Collect the ids that write_record returns in segment_ids.
+    ...
+
+    old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
+    for segment_id, match in zip(segment_ids, match_pieces(old_chunks, chunks)):
+        if match is not None and old_segments[match]["feedback"]:
+            bundle.storage.restore_feedback(segment_id, old_segments[match]["feedback"])
+```
+
+`match_pieces` finds a piece with the same text wherever it moved to. An edited one is the old piece that it has the most words in common with, if that is at least half of them. A piece that was rewritten further counts as new. When a piece was split, its feedback goes to the part that shares the most words with it.
+
+Removing a piece and adding a similar one looks the same as an edit, for example when the line about one endpoint gives way to a line about another. The new piece then takes over the feedback, and is hidden if the old one was.
+
+A segment that was never rated or hidden has no feedback to keep, so it takes the starting score of the new ingestion. The age that decay counts from starts again for every new segment.
+
+MarkdownPlugin does this for its paragraphs.
 
 ### Backward compatibility
 
