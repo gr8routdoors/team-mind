@@ -302,3 +302,43 @@ async def test_a_plugin_that_is_gone_does_not_stop_the_command(
     # Then it names the plugin and stores the file
     assert "Failed to load plugin 'event_log'" in done.stderr
     assert await stored_chunks(gone) == {KEYS}
+
+
+@pytest.mark.parametrize(
+    ("options", "score"), [(["--reliability", "0.8"], 0.8), ([], 0.0)]
+)
+@pytest.mark.asyncio
+async def test_the_stated_reliability_is_the_starting_score(
+    team_mind, notes, options, score
+):
+    # Given a note
+    (notes / "keys.md").write_text(KEYS)
+
+    # When it is ingested with a reliability, or without one
+    team_mind.run("ingest", str(notes), *options)
+
+    # Then that is its score
+    async with team_mind.server() as client:
+        [found] = await client.search("keys")
+    assert found["usage_score"] == score
+
+
+@pytest.mark.parametrize(
+    "types",
+    [["contracts", "recipes"], ["recipes", "contracts"], ["contracts"], []],
+)
+@pytest.mark.asyncio
+async def test_the_stated_semantic_types_choose_the_plugins(team_mind, notes, types):
+    # Given a note, and a plugin that handles recipes only
+    (notes / "keys.md").write_text(KEYS)
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames", semantic_types=["recipes"])
+
+    # When the note is ingested with several semantic types, one, or none
+    options = [part for each in types for part in ("--semantic-type", each)]
+    team_mind.run("ingest", str(notes), *options)
+
+    # Then the plugin saw it only if one of them was recipes
+    async with team_mind.server() as client:
+        found = await client.search("keys", plugins=["file_names"])
+    assert len(found) == ("recipes" in types)
