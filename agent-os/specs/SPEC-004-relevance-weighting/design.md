@@ -148,7 +148,7 @@ class RecordTypeSpec:
 | Tombstone | flag | Set tombstoned=1, excluded from all search results |
 | Un-tombstone | flag | Set tombstoned=0, document re-enters results |
 
-Signals are averaged, not added up (STORY-007). A new record has a `signal_count` of 0 and a starting `usage_score`: the caller's `reliability_hint`, or else the record type's `default_reliability`, or else 0.0 (since SPEC-007). Every signal raises `signal_count` by one. The first is added to the starting score, and each later one moves the score by `(signal - usage_score) / signal_count`. So a signal of +1 lowers a score of 4. The score always stays from -5 to +5. A signal that is sent along with a tombstone flag counts too, even a 0.
+Signals are averaged, not added up (STORY-007). A new record has a `signal_count` of 0 and a starting `usage_score`: the caller's `reliability_hint`, or else the record type's `default_reliability`, or else 0.0 (since SPEC-007). Every signal raises `signal_count` by one, with the exception below. The first is added to the starting score, and each later one moves the score by `(signal - usage_score) / signal_count`. So a signal of +1 lowers a score of 4. The score always stays from -5 to +5. A signal other than 0 that is sent along with a tombstone flag counts too. A 0 sent along with one is no rating: only the flag changes. A 0 on its own is a rating, and pulls the score towards 0.
 
 ## Composite Scoring Formula
 

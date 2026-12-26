@@ -41,5 +41,7 @@ enterprise leans on it heavily. Not yet scoped. The architecture already
 anticipates it: plugins are routed by semantic and
 media type rather than by URI scheme, and ADR-002 names Confluence docs as a
 target for the source-backed plugin storage mode. A Confluence ingestion plugin
-would slot into the existing plugin model; bidirectional (write-back) rendering
+would slot into the existing plugin model, though a scheme of its own, like
+`confluence://`, would first have to be allowed: ingestion by reference takes
+only `file`, `http` and `https` addresses today. Bidirectional (write-back) rendering
 is a larger, separate capability.

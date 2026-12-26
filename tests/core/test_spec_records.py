@@ -22,8 +22,17 @@ def _field(entry: str, name: str) -> str:
     return match[1].strip()
 
 
+def _index() -> dict[str, str]:
+    return _entries((SPECS / "index.yml").read_text(encoding="utf-8"), "SPEC")
+
+
 def _stories(folder: Path) -> dict[str, str]:
     return _entries((folder / "stories.yml").read_text(encoding="utf-8"), "STORY")
+
+
+def test_the_index_lists_every_spec():
+    folders = [folder.name[:8] for folder in SPEC_FOLDERS]
+    assert folders and folders == sorted(_index())
 
 
 @pytest.mark.parametrize("folder", SPEC_FOLDERS, ids=lambda folder: folder.name[:8])
@@ -38,11 +47,10 @@ def test_a_spec_agrees_with_itself(folder):
     # When the other two places are read
     readme = (folder / "README.md").read_text(encoding="utf-8")
     table = re.findall(r"(?m)^\| (STORY-\d+) \|.*\| (\w+) \|$", readme)
-    index = _entries((SPECS / "index.yml").read_text(encoding="utf-8"), "SPEC")
-    spec = index[folder.name[:8]]
+    spec = _index()[folder.name[:8]]
 
     # Then they give the same statuses and the same counts
-    assert dict(table) == statuses
+    assert table == list(statuses.items())
     assert int(_field(spec, "stories")) == len(statuses)
     assert int(_field(spec, "stories_complete")) == passing
     assert (_field(spec, "status") == "complete") == (passing == len(statuses))
@@ -57,8 +65,8 @@ def test_a_passing_story_names_its_proof(folder):
             continue
 
         # When its proof is read
-        proof = _field(entry, "verified_by")
-        tests = re.findall(r"tests/\S+\.py", proof)
+        proof = re.sub(r"(?m)#.*", "", _field(entry, "verified_by"))
+        tests = re.findall(r"\S+\.py", proof)
 
         # Then the tests are there, or it says when the documents were checked
         missing = [test for test in tests if not (ROOT / test).is_file()]

@@ -32,7 +32,7 @@ We introduce **record types** — plugin-scoped document type declarations that 
 
 3. **First-class storage columns** — `plugin` and `record_type` become indexed columns on the `documents` table (promoted from buried-in-metadata to queryable columns).
 
-4. **List-based filtering everywhere** — Every surface that accepts a plugin or record type filter accepts a `list[str]`. This applies uniformly from `StorageAdapter.retrieve_by_vector_similarity()` through `PluginRegistry` catalog methods to MCP tools (`semantic_search`, `list_record_types`). Single-value filtering is just a list of one.
+4. **List-based filtering everywhere** — Every surface that accepts a plugin or record type filter accepts a `list[str]`. This applies from `StorageAdapter.retrieve_by_vector_similarity()` to the MCP tools (`semantic_search`, `list_record_types`). The lookups on `PluginRegistry` are not filters, and take one name. Single-value filtering is just a list of one.
 
 5. **Discovery MCP tool** — A `list_record_types` tool exposes the record type catalog to connected AI clients, enabling self-describing knowledge bases.
 
