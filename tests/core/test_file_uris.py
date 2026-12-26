@@ -4,7 +4,12 @@ import pathlib
 
 import pytest
 
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri
+from team_mind_mcp.file_uris import (
+    canonical_uri,
+    enclosing_uris,
+    path_from_uri,
+    source_uri,
+)
 from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import PluginRegistry
@@ -85,17 +90,46 @@ async def _ingest_with_declared_type(tmp_path, tenants):
     storage.initialize()
     registry = PluginRegistry()
     registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
-    as_written = f"file://{page}"
+    as_written = f"file://{page}#keys"
     await IngestionPipeline(registry, storage).ingest(
         [as_written], declared_media_types={as_written: "text/markdown"}
     )
     return storage, page
 
 
+@pytest.mark.parametrize(
+    ("uri", "whole"),
+    [
+        ("file:///a.md#chunk-0", "file:///a.md"),
+        ("file:///a b.md?raw#part", "file:///a%20b.md"),
+        ("file:///a%23b%3F.md", "file:///a%23b%3F.md"),
+        ("https://example.com/a.md?v=2#part", "https://example.com/a.md?v=2"),
+        ("http://[#part", "http://["),
+        ("note://1#part", "note://1#part"),
+    ],
+)
+def test_a_part_leads_to_the_whole_source(uri, whole):
+    assert source_uri(uri) == whole
+
+
+@pytest.mark.parametrize(
+    ("uri", "enclosing"),
+    [
+        ("file:///a b.md#x#chunk-2", ["file:///a%20b.md#x", "file:///a%20b.md"]),
+        ("https://a.org/#a#b", ["https://a.org/#a", "https://a.org/"]),
+        ("file:///a.md?raw", ["file:///a.md"]),
+        ("file:///a.md", []),
+        ("note://1#x#chunk-2", []),
+    ],
+)
+def test_a_part_is_in_everything_down_to_the_whole_source(uri, enclosing):
+    assert enclosing_uris(uri) == [canonical_uri(uri), *enclosing]
+
+
 @pytest.mark.asyncio
 async def test_declared_type_follows_a_file_to_its_canonical_uri(tmp_path, tenants):
     # Given a file whose extension says nothing, and a declared type for it
-    # When it is ingested under a URI that is not spelled canonically
+    # When it is ingested under a URI of a part that is not spelled canonically
     storage, page = await _ingest_with_declared_type(tmp_path, tenants)
 
     # Then the declared type still routes it to the Markdown plugin

@@ -7,7 +7,7 @@ from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri
+from team_mind_mcp.file_uris import canonical_uri, path_from_uri, source_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import Ingest, ingesting
@@ -281,10 +281,16 @@ class IngestionPipeline:
         Returns the bundle with collected events, or None if there was nothing
         to ingest. Items that could not be read are in its ``failures``.
         """
-        uris = [canonical_uri(uri) for uri in uris]
         contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
+
+        def address_of(uri: str) -> str:
+            """Return the address that an item is stored under."""
+            address = canonical_uri(uri)
+            return address if address in contents else source_uri(uri)
+
+        uris = [address_of(uri) for uri in uris]
         declared_media_types = {
-            canonical_uri(uri): media_type
+            address_of(uri): media_type
             for uri, media_type in (declared_media_types or {}).items()
         }
         resolved_uris, failures = ResourceResolver.resolve_each(
