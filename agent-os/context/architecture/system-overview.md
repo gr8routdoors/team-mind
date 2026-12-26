@@ -161,7 +161,7 @@ A tenant that can't be read is left out with a warning in the log, if another on
 
 ### Metadata Search
 
-The `metadata` JSON column is now queryable at search time through optional filter parameters on the storage methods `retrieve_by_vector_similarity` and `retrieve_by_weight`, and on the `retrieve_documents` tool:
+The `metadata` JSON column is now queryable at search time through optional filter parameters on the storage methods `retrieve_by_vector_similarity` and `retrieve_by_weight`, and on the `semantic_search` and `retrieve_documents` tools:
 
 ```python
 metadata_filters = {"interest_category": "sports", "league": "nfl"}
@@ -169,9 +169,9 @@ metadata_filters = {"interest_category": "sports", "league": "nfl"}
 #     AND json_extract(d.metadata, '$.league') = 'nfl'
 ```
 
-Metadata filter keys are validated against `^[A-Za-z0-9_]+$` before SQL interpolation to prevent injection. Filters compose with existing `plugin` and `record_type` filters.
+Metadata filter keys are validated against `^[A-Za-z0-9_]+$` before SQL interpolation to prevent injection. A value matches only a field of the same type, so `"3"` doesn't find the number 3. Filters compose with existing `plugin` and `record_type` filters.
 
-**Vector query is optional.** `retrieve_by_weight`, or `retrieve_documents` with `query_mode: "weight"`, takes no query. Results are ranked by composite weight score (`usage_score * decay`) descending — enabling pure metadata queries without semantic similarity.
+**Vector query is optional.** `retrieve_by_weight`, `semantic_search` without a `query`, and `retrieve_documents` with `query_mode: "weight"` take no query. Results are ranked by composite weight score (`usage_score * decay`) descending — enabling pure metadata queries without semantic similarity.
 
 ### Structural Fields vs. Metadata Fields
 

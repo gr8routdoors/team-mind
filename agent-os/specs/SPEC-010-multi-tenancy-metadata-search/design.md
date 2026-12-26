@@ -341,8 +341,8 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
             },
             "metadata_filters": {
                 "type": "object",
-                "additionalProperties": {"type": "string"},
-                "description": "Equality filters on metadata fields."
+                "additionalProperties": {"type": ["string", "number", "boolean"]},
+                "description": "Return only records whose metadata has each of these fields with exactly this value."
             }
         },
         "required": []
@@ -354,11 +354,11 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
 
 A tenant that exists but can't be read is left out with a warning in the log, so one damaged file doesn't stop every search. If nothing was found and a tenant couldn't be read, the call is an error.
 
-> **As built:** `query` is still required, and `metadata_filters` is offered by `retrieve_documents` instead.
+Without a `query`, results are ranked by weight. An empty `query` is an error, because it is more likely a mistake than a wish to list everything.
 
 ### Retrieval MCP tools
 
-`retrieve_documents` takes the same optional `tenant_ids` and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
+`retrieve_documents` takes the same optional `tenant_ids` and `metadata_filters`, and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
 
 ### ingest_documents MCP tool
 

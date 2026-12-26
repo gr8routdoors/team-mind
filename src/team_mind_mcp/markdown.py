@@ -7,7 +7,11 @@ from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.media_types import get_media_type
-from team_mind_mcp.retrieval import TENANT_IDS_OPTION, without_full_text
+from team_mind_mcp.retrieval import (
+    METADATA_FILTERS_OPTION,
+    TENANT_IDS_OPTION,
+    search_tenants,
+)
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
@@ -87,7 +91,8 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             Tool(
                 name="semantic_search",
                 description=(
-                    "Search the knowledge base using semantic document similarity. "
+                    "Search the knowledge base using semantic document similarity, or "
+                    "list the records with the best scores when there is no query. "
                     "Each result names the tenant that it belongs to."
                 ),
                 inputSchema={
@@ -95,7 +100,10 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "The search query text.",
+                            "description": (
+                                "The search query text. Leave it out to rank the "
+                                "records by their score."
+                            ),
                         },
                         "limit": {
                             "type": "integer",
@@ -111,9 +119,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                             "items": {"type": "string"},
                             "description": "Filter results to these document types only.",
                         },
+                        "metadata_filters": METADATA_FILTERS_OPTION,
                         "tenant_ids": TENANT_IDS_OPTION,
                     },
-                    "required": ["query"],
                 },
             )
         ]
@@ -123,25 +131,21 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             raise ValueError(f"Unsupported tool: {name}")
 
         query = arguments.get("query")
-        if not query:
-            raise ValueError("Query is required for semantic_search")
+        if query is not None and not query.strip():
+            raise ValueError(
+                "query is empty; leave it out to rank the records by their score"
+            )
 
-        limit = int(arguments.get("limit", 5))
-        vector = _mock_embed(query)
-        results = self.tenant_manager.query_across_tenants(
-            lambda storage: storage.retrieve_by_vector_similarity(
-                vector,
-                limit=limit,
-                plugins=arguments.get("plugins"),
-                record_types=arguments.get("record_types"),
-            ),
+        found = search_tenants(
+            self.tenant_manager,
+            query,
+            limit=int(arguments.get("limit", 5)),
             tenant_ids=arguments.get("tenant_ids"),
-            limit=limit,
+            plugins=arguments.get("plugins"),
+            record_types=arguments.get("record_types"),
+            metadata_filters=arguments.get("metadata_filters"),
         )
-
-        # Format the SQLite results into an MCP TextContent response
-        response_text = json.dumps(without_full_text(results), indent=2)
-        return [TextContent(type="text", text=response_text)]
+        return [TextContent(type="text", text=json.dumps(found, indent=2))]
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         """Read URIs from bundle, chunk them, embed, and store."""
