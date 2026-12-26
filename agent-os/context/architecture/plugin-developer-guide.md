@@ -1160,7 +1160,7 @@ with bundle.storage.transaction():
 
     # SEGMENTS — normal records: go through write_record (validate + embed via
     # embed_source + hash + reliability + weight row). No raw save_payload.
-    for i, chunk in enumerate(chunks):
+    segment_ids = [
         write_record(
             bundle.storage, "document_chunk",
             {"chunk": chunk},
@@ -1170,6 +1170,8 @@ with bundle.storage.transaction():
             reliability_hint=bundle.reliability_hint,
             plugin_version=self.version,
         )
+        for i, chunk in enumerate(chunks)
+    ]
 ```
 
 > **Write a source in one `transaction()`.** The parent's hash marks the source as done. If a segment failed after the parent was stored, the next ingestion would see an unchanged source and skip it, so the missing content would never arrive. In one transaction, the parent and all its segments are stored together or not at all.
@@ -1200,7 +1202,6 @@ with bundle.storage.transaction():
     )
     bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
     # Create the parent and its segments as shown above, one for each of chunks.
-    # Collect the ids that write_record returns in segment_ids.
     ...
 
     old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
