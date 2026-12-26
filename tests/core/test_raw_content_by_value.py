@@ -497,7 +497,7 @@ async def test_a_second_text_takes_the_place_of_the_first(tmp_path, processors) 
         )
 
     # Then the second one is kept
-    assert storage.read_sent_text("note://1") == "Second."
+    assert set(storage.read_sent_texts("note://1").values()) == {"Second."}
     storage.close()
 
 

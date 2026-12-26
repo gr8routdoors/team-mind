@@ -327,7 +327,7 @@ async def test_a_text_sent_in_during_a_batch_is_kept(
 
     # Then the end of the batch leaves that text in place
     assert _chunks(storage) == [("Newer.",)]
-    assert storage.read_sent_text(uri) == "Newer."
+    assert list(storage.read_sent_texts(uri).values()) == ["Newer."]
 
 
 @pytest.mark.asyncio

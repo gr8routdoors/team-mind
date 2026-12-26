@@ -234,7 +234,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
                     if uri not in bundle.contents:
                         # The pipeline does this too, but only after the last source.
-                        bundle.storage.keep_sent_text(uri, self.name, None)
+                        bundle.storage.keep_sent_text(
+                            uri, self.name, None, outdated={}
+                        )
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
                 bundle.failures[uri] = f"it could not be stored: {error}"

@@ -5,7 +5,7 @@ import sqlite3
 import struct
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
 import sqlite_vec
@@ -707,7 +707,7 @@ class StorageAdapter:
 
             if not doc_ids:
                 return 0
-            sent_text = self.read_sent_text(uri, plugin)
+            sent_text = self.read_sent_texts(uri).get(plugin)
 
             # Collect child IDs for any parent documents
             all_ids = list(doc_ids)
@@ -1261,26 +1261,33 @@ class StorageAdapter:
             )
         return results
 
-    def keep_sent_text(self, uri: str, plugin: str, text: str | None) -> None:
-        """Make a text the whole content of what is stored under a URI.
+    def keep_sent_text(
+        self,
+        uri: str,
+        plugin: str,
+        text: str | None,
+        *,
+        outdated: Mapping[str, str] | None = None,
+    ) -> None:
+        """Make a text the whole content of what a plugin stored under a URI.
 
         Each plugin that stored the text has a copy of its own, under ``SENT_TEXT``
         on the oldest document that it stored there, so that it stays when another
         plugin's documents are deleted. A plugin with a ``local_payload`` of its own
-        gets none. Other plugins lose the copy of an earlier text, or get the new one
-        in its place if this plugin has no copy. Nothing changes if the plugin stored
-        no document under the URI.
+        gets none. Nothing changes if the plugin stored no document under the URI.
 
         Args:
             uri: The URI that was ingested.
             plugin: The plugin that ingested it.
             text: The text that was sent in, or None if the plugin read the
                 content from its source.
+            outdated: The copies of an earlier text that are removed, by the plugin
+                that has them. By default, that is every other text.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        if text is None and self.read_sent_text(uri) is None:
+        if text is None and not self.read_sent_texts(uri):
             return  # Most sources: nothing to remove, so no write lock to wait for.
         with self.transaction():
             # Left to itself, SQLite reads every row of the plugin.
@@ -1293,18 +1300,16 @@ class StorageAdapter:
             ).fetchall()
             if not stored:
                 return
+            for owner, kept in self.read_sent_texts(uri).items():
+                is_outdated = outdated is None or outdated.get(owner) == kept
+                if kept != text and (owner == plugin or is_outdated):
+                    self._conn.execute(
+                        "UPDATE documents SET metadata = json_remove(metadata, ?1) "
+                        "WHERE uri = ?2 AND plugin = ?3 "
+                        "AND json_type(metadata, ?1) IS NOT NULL",
+                        (f"$.{SENT_TEXT}", uri, owner),
+                    )
             plugin_keeps_its_own = any(has_payload for _, has_payload in stored)
-            if text is not None and plugin_keeps_its_own:
-                self._conn.execute(
-                    "UPDATE documents SET metadata = json_replace(metadata, ?1, ?2) "
-                    "WHERE uri = ?3 AND plugin != ?4 AND json_extract(metadata, ?1) != ?2",
-                    (f"$.{SENT_TEXT}", text, uri, plugin),
-                )
-            self._conn.execute(
-                "UPDATE documents SET metadata = json_remove(metadata, ?) "
-                "WHERE uri = ? AND json_extract(metadata, ?) IS NOT ?",
-                (f"$.{SENT_TEXT}", uri, f"$.{SENT_TEXT}", text),
-            )
             if text is None or plugin_keeps_its_own:
                 return
             self._conn.execute(
@@ -1317,8 +1322,8 @@ class StorageAdapter:
     def move_sent_text(self, uri: str, plugin: str, text: str) -> None:
         """Keep a text on another document of a plugin, as the one that held it is gone.
 
-        Nothing changes if the plugin has no document left under the URI, or if
-        another text is kept there by now.
+        Nothing changes if the plugin has no document left under the URI, or if it
+        has a copy of a text there by now.
 
         Args:
             uri: The URI that the text was sent in for.
@@ -1326,24 +1331,24 @@ class StorageAdapter:
             text: The text.
         """
         with self.transaction():
-            if self.read_sent_text(uri) in (None, text):
-                self.keep_sent_text(uri, plugin, text)
+            if plugin not in self.read_sent_texts(uri):
+                self.keep_sent_text(uri, plugin, text, outdated={})
 
-    def read_sent_text(self, uri: str, plugin: str | None = None) -> str | None:
-        """Return the text that was sent in for a URI, or None if none is kept.
+    def read_sent_texts(self, uri: str) -> dict[str, str]:
+        """Return the texts that were sent in for a URI, by the plugin that has a copy.
 
-        If a plugin is given, only its own copy counts.
+        Plugins only have different ones if they were at work at different times.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
         # Each store of a plugin asks this, so rows are only parsed if they need to be.
-        row = self._conn.execute(
-            "SELECT json_extract(metadata, ?1) FROM documents "
-            "WHERE uri = ?2 AND plugin = COALESCE(?4, plugin) AND instr(metadata, ?3) "
+        rows = self._conn.execute(
+            "SELECT plugin, json_extract(metadata, ?1) FROM documents "
+            "WHERE uri = ?2 AND instr(metadata, ?3) "
             "AND json_extract(metadata, ?1) IS NOT NULL",
-            (f"$.{SENT_TEXT}", uri, SENT_TEXT, plugin),
-        ).fetchone()
-        return row and row[0]
+            (f"$.{SENT_TEXT}", uri, SENT_TEXT),
+        )
+        return dict(rows.fetchall())
 
     def find_root_documents(self, uri: str) -> list[int]:
         """Return the ids of the documents stored under a URI, oldest first.

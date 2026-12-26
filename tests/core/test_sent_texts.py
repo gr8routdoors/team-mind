@@ -326,7 +326,7 @@ async def test_a_text_is_deleted_with_its_record(storage, ingest):
     storage.delete_by_uri(NOTE, "notes", "note")
 
     # Then the text is gone too
-    assert storage.read_sent_text(NOTE) is None
+    assert storage.read_sent_texts(NOTE) == {}
 
 
 class _Storing(IngestProcessor):

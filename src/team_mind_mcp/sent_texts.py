@@ -37,8 +37,9 @@ class Ingest:
         self._storage = storage
         self._plugin = plugin
         self._texts = texts
-        # The text kept under each URI when the plugin started, or last stored it
-        self._kept = {uri: storage.read_sent_text(uri) for uri in uris}
+        # The copies under each URI, by plugin, when this one started. Its own is as
+        # it was when it last stored the URI's content from the source.
+        self._kept = {uri: storage.read_sent_texts(uri) for uri in uris}
         self._stored: set[str] = set()
         # A task that the plugin started for this ingest can serve a later one too.
         self.has_ended = False
@@ -48,11 +49,21 @@ class Ingest:
         if not self._covers(storage, uri, plugin):
             return
         self._stored.add(uri)
-        if uri not in self._texts:
-            # If this store removed the text, it is back after a rollback.
-            self._kept[uri] = storage.read_sent_text(uri) or self._kept[uri]
-        elif storage.read_sent_text(uri, plugin) != self._texts[uri]:
-            storage.keep_sent_text(uri, plugin, self._texts[uri])
+        copies = storage.read_sent_texts(uri)
+        if uri in self._texts:
+            self._keep(uri, self._texts[uri], copies)
+        elif plugin in copies:
+            self._kept[uri][plugin] = copies[plugin]
+
+    def _keep(self, uri: str, text: str | None, copies: Mapping[str, str]) -> None:
+        """Keep a text in place of the earlier ones, given the copies that there are."""
+        before = self._kept[uri]
+        is_outdated = any(
+            before.get(owner) == copy != text for owner, copy in copies.items()
+        )
+        # If nothing is to change, other programs needn't wait.
+        if is_outdated or copies.get(self._plugin) != text:
+            self._storage.keep_sent_text(uri, self._plugin, text, outdated=before)
 
     def move_text(
         self, storage: "StorageAdapter", uri: str, plugin: str, text: str | None
@@ -86,7 +97,9 @@ class Ingest:
         """
         reads_the_source = uri not in self._texts
         is_covered = self._covers(storage, uri, plugin)
-        return is_covered and reads_the_source and text == self._kept[uri]
+        if not is_covered or not reads_the_source:
+            return False
+        return text == self._kept[uri].get(plugin)
 
     def _covers(self, storage: "StorageAdapter", uri: str, plugin: str) -> bool:
         is_the_same_plugin = storage is self._storage and plugin == self._plugin
@@ -99,7 +112,7 @@ class Ingest:
         URI's content from the source. No report can mean that the source couldn't be
         read, and then the text may be the only copy. A text that was sent in now is
         also kept if the plugin skipped it, because it had stored the same before.
-        What another ingest did to the text meanwhile belongs to its record, and stays.
+        A copy that another ingest has added meanwhile belongs to its record, and stays.
 
         Args:
             reported: The URIs that the plugin says it stored.
@@ -111,11 +124,11 @@ class Ingest:
                 continue
             if text is not None and uri in self._stored:
                 continue  # Done, together with the record.
-            if self._storage.read_sent_text(uri, self._plugin) == text == before:
-                continue  # Nothing to change, so other programs needn't wait.
             with self._storage.transaction():
-                if self._storage.read_sent_text(uri) in (before, text):
-                    self._storage.keep_sent_text(uri, self._plugin, text)
+                copies = self._storage.read_sent_texts(uri)
+                own = copies.get(self._plugin)
+                is_newer = own is not None and own != before.get(self._plugin)
+                self._keep(uri, own if is_newer else text, copies)
 
 
 _current: ContextVar[Ingest | None] = ContextVar("current_ingest", default=None)
