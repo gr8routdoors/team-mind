@@ -121,10 +121,12 @@ async def test_work_in_the_background_can_be_cancelled(monkeypatch):
         await asyncio.sleep(0.01)
 
     # When it is cancelled
+    started = len(shares)
     work.cancel()
     with pytest.raises(asyncio.CancelledError):
         await work
 
     # Then the rest is not embedded any more
     await asyncio.sleep(0.2)
+    assert len(shares) == started
     assert sum(len(share) for share in shares) < 1000
