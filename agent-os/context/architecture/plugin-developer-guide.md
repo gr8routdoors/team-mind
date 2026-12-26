@@ -637,7 +637,22 @@ register_plugin(
 
 # Register as available-only (no ingestion routing yet):
 register_plugin(module_path="my_plugins.travel.TravelPlugin")
+
+# Register a processor for some file types only:
+register_plugin(
+    module_path="my_plugins.travel.TravelPlugin",
+    semantic_types=["*"],
+    supported_media_types=["text/csv"]
+)
+
+# Register an observer for some events only:
+register_plugin(
+    module_path="my_plugins.audit.AuditPlugin",
+    event_filter={"record_types": ["booking"]}
+)
 ```
+
+`supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. `"text/*"` stands for every text type. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
 
 Dynamically registered plugins:
 - Are persisted to the `registered_plugins` table — they survive restarts
@@ -652,7 +667,7 @@ Dynamically registered plugins:
 
 ### Event subscriptions for observers
 
-By default, observers receive **all** ingestion events (fire hose). To subscribe to specific events only, override the `event_filter` property. SPEC-008 adds `semantic_types` filtering so observers can react to domain-level events:
+By default, observers receive **all** ingestion events (fire hose). To subscribe to specific events only, override the `event_filter` property, or give an `event_filter` when you register the plugin. SPEC-008 adds `semantic_types` filtering so observers can react to domain-level events:
 
 ```python
 from team_mind_mcp.server import IngestObserver, EventFilter

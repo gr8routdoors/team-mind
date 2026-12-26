@@ -235,7 +235,9 @@ class TenantStorageManager:
                     plugin_type,
                     module_path,
                     json.dumps(config) if config else None,
-                    json.dumps(event_filter_json) if event_filter_json else None,
+                    json.dumps(event_filter_json)
+                    if event_filter_json is not None
+                    else None,
                     json.dumps(semantic_types) if semantic_types is not None else None,
                     json.dumps(supported_media_types)
                     if supported_media_types is not None

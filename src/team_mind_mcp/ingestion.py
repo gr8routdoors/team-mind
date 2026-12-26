@@ -315,7 +315,7 @@ class IngestionPipeline:
             for processor in processors:
                 filtered_uris = filter_uris_by_media_type(
                     resolved_uris,
-                    processor.supported_media_types,
+                    self.registry.get_media_types(processor),
                     declared=declared_media_types,
                 )
                 if not filtered_uris:
@@ -444,7 +444,7 @@ class IngestionPipeline:
         observers = []
         observer_tasks = []
         for observer in self.registry.get_ingest_observers():
-            ef = observer.event_filter
+            ef = self.registry.get_event_filter(observer)
             if ef is None:
                 # Fire hose — send all events
                 filtered = events

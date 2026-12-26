@@ -1,6 +1,7 @@
 import importlib
 import json
 import logging
+from jsonschema import Draft202012Validator
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import (
     ToolProvider,
@@ -14,6 +15,15 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 logger = logging.getLogger(__name__)
 
 _LIST_OF_NAMES = {"type": "array", "items": {"type": "string"}}
+_EVENT_FILTER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "plugins": _LIST_OF_NAMES,
+        "record_types": _LIST_OF_NAMES,
+        "semantic_types": _LIST_OF_NAMES,
+    },
+    "additionalProperties": False,
+}
 
 
 class PluginLoader:
@@ -62,19 +72,6 @@ class PluginLoader:
             return cls()
 
     @staticmethod
-    def apply_event_filter(plugin, event_filter_json: dict | None) -> None:
-        """Apply a serialized EventFilter to an observer plugin."""
-        if event_filter_json is None or not isinstance(plugin, IngestObserver):
-            return
-        ef = EventFilter(
-            plugins=event_filter_json.get("plugins"),
-            record_types=event_filter_json.get("record_types"),
-            semantic_types=event_filter_json.get("semantic_types"),
-        )
-        # Store the filter on the instance for observers that use default property
-        plugin._event_filter_override = ef
-
-    @staticmethod
     def get_plugin_type(plugin) -> str:
         """Determine the plugin type string from its interfaces."""
         types = []
@@ -85,6 +82,31 @@ class PluginLoader:
         if isinstance(plugin, IngestObserver):
             types.append("ingest_observer")
         return ",".join(types) if types else "unknown"
+
+
+def _stored_event_filter(plugin_name: str, stored: dict | None) -> EventFilter | None:
+    """The filter that was given when a plugin was added, or None if there is none.
+
+    A filter stored by an earlier version may hold anything. One that can't be
+    understood counts as none, because it could otherwise let every event through.
+    """
+    if stored is None:
+        return None
+    # SPEC-009 renamed doctypes to record types.
+    renamed = {
+        "record_types" if name == "doctypes" else name: value
+        for name, value in stored.items()
+        if value is not None
+    }
+    if Draft202012Validator(_EVENT_FILTER_SCHEMA).is_valid(renamed):
+        return EventFilter(**renamed)
+    logger.warning(
+        "The stored event filter of plugin '%s' is not used, because it can't be "
+        "understood: %s",
+        plugin_name,
+        stored,
+    )
+    return None
 
 
 class LifecyclePlugin(ToolProvider):
@@ -115,17 +137,13 @@ class LifecyclePlugin(ToolProvider):
                             "description": "Optional plugin-specific configuration.",
                         },
                         "event_filter": {
-                            "type": "object",
-                            "properties": {
-                                "plugins": _LIST_OF_NAMES,
-                                "record_types": _LIST_OF_NAMES,
-                                "semantic_types": _LIST_OF_NAMES,
-                            },
-                            "additionalProperties": False,
+                            **_EVENT_FILTER_SCHEMA,
                             "description": (
                                 "For an observer: hear only of records from "
                                 "these plugins, of these record types, with any "
-                                "of these semantic types."
+                                "of these semantic types. A field that is left out "
+                                "lets everything through. Takes the place of the "
+                                "filter that the plugin declares."
                             ),
                         },
                         "semantic_types": {
@@ -136,7 +154,12 @@ class LifecyclePlugin(ToolProvider):
                         "supported_media_types": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Override the media types this plugin accepts (optional; plugin declares via property).",
+                            "minItems": 1,
+                            "description": (
+                                "For a processor: receive only files of these media "
+                                "types, in place of those the plugin declares. "
+                                "'text/*' stands for every text type."
+                            ),
                         },
                     },
                     "required": ["module_path"],
@@ -193,11 +216,27 @@ class LifecyclePlugin(ToolProvider):
         ):
             raise ValueError(f"Plugin '{plugin.name}' is already registered.")
 
-        # Apply event filter if observer
-        PluginLoader.apply_event_filter(plugin, event_filter)
+        if event_filter is not None and not isinstance(plugin, IngestObserver):
+            raise ValueError(
+                f"Plugin '{plugin.name}' is not an observer, so it takes no "
+                "event_filter."
+            )
+        for option in ("semantic_types", "supported_media_types"):
+            if option in arguments and not isinstance(plugin, IngestProcessor):
+                raise ValueError(
+                    f"Plugin '{plugin.name}' processes no files, so it takes no "
+                    f"{option}."
+                )
 
         # Register
-        self.registry.register(plugin, semantic_types=semantic_types)
+        self.registry.register(
+            plugin,
+            semantic_types=semantic_types,
+            supported_media_types=supported_media_types,
+            event_filter=(
+                EventFilter(**event_filter) if event_filter is not None else None
+            ),
+        )
 
         # Persist
         plugin_type = PluginLoader.get_plugin_type(plugin)
@@ -270,7 +309,7 @@ class LifecyclePlugin(ToolProvider):
 
         for obs in self.registry._ingest_observers:
             if obs.name not in seen:
-                ef = obs.event_filter
+                ef = self.registry.get_event_filter(obs)
                 plugins.append(
                     {
                         "name": obs.name,
@@ -310,8 +349,15 @@ def load_persisted_plugins(
                 storage=storage,
                 config=record.get("config"),
             )
-            PluginLoader.apply_event_filter(plugin, record.get("event_filter"))
-            registry.register(plugin, semantic_types=record.get("semantic_types"))
+            registry.register(
+                plugin,
+                semantic_types=record.get("semantic_types"),
+                # An empty list was accepted before it had an effect.
+                supported_media_types=record.get("supported_media_types") or None,
+                event_filter=_stored_event_filter(
+                    record["plugin_name"], record.get("event_filter")
+                ),
+            )
             loaded += 1
             logger.info(f"Loaded persisted plugin: {record['plugin_name']}")
         except Exception as e:

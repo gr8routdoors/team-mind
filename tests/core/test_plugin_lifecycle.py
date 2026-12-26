@@ -10,12 +10,14 @@ system.sqlite per SPEC-010 / STORY-001. Tests updated accordingly.
 import json
 import sqlite3
 import pytest
+from team_mind_mcp import test_plugins as sample_plugins
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.server import (
     ToolProvider,
-    IngestObserver,
-    PluginRegistry,
     EventFilter,
+    IngestObserver,
+    IngestProcessor,
+    PluginRegistry,
 )
 from team_mind_mcp.lifecycle import (
     LifecyclePlugin,
@@ -50,16 +52,9 @@ class SampleToolPlugin(ToolProvider):
 
 
 class SampleObserverPlugin(IngestObserver):
-    def __init__(self):
-        self._event_filter_override = None
-
     @property
     def name(self) -> str:
         return "sample_observer"
-
-    @property
-    def event_filter(self) -> EventFilter | None:
-        return getattr(self, "_event_filter_override", None)
 
 
 # --- STORY-003: Plugin State Persistence Table ---
@@ -434,7 +429,7 @@ def test_event_filters_restored(tmp_path):
 
     observers = registry.get_ingest_observers()
     assert len(observers) == 1
-    ef = observers[0].event_filter
+    ef = registry.get_event_filter(observers[0])
     assert ef is not None
     assert ef.plugins == ["java_plugin"]
     assert ef.record_types == ["code_sig"]
@@ -470,3 +465,102 @@ def test_core_plugins_unaffected(tmp_path):
     assert "semantic_search" in tool_names  # core
     assert "sample_action" in tool_names  # dynamic
     storage.close()
+
+
+class PickyPlugin(IngestProcessor, IngestObserver):
+    """Declares both the files that it reads and the events that it hears."""
+
+    @property
+    def name(self) -> str:
+        return "picky"
+
+    @property
+    def supported_media_types(self) -> list[str]:
+        return ["text/markdown"]
+
+    @property
+    def event_filter(self) -> EventFilter:
+        return EventFilter(plugins=["markdown_plugin"])
+
+
+def test_registration_options_replace_what_a_plugin_declares():
+    # Given a plugin registered with options of its own
+    registry = PluginRegistry()
+    plugin = PickyPlugin()
+    given = EventFilter(record_types=["note"])
+    registry.register(
+        plugin, supported_media_types=["Text/HTML; charset=utf-8"], event_filter=given
+    )
+
+    # Then those count
+    assert registry.get_media_types(plugin) == ["text/html"]
+    assert registry.get_event_filter(plugin) == given
+
+    # When it is registered again without them, then what it declares counts
+    registry.unregister("picky")
+    registry.register(plugin)
+    assert registry.get_media_types(plugin) == ["text/markdown"]
+    assert registry.get_event_filter(plugin) == plugin.event_filter
+
+
+DECLARED = EventFilter(plugins=["markdown_plugin"])
+
+
+@pytest.mark.parametrize(
+    ("stored", "heard"),
+    [
+        (None, DECLARED),
+        ({}, EventFilter()),
+        ({"semantic_types": ["recipes"]}, EventFilter(semantic_types=["recipes"])),
+        # Stored by earlier versions, which accepted any field.
+        ({"doctypes": ["note"]}, EventFilter(record_types=["note"])),
+        ({"plugins": None, "record_types": ["n"]}, EventFilter(record_types=["n"])),
+        ({"record_type": ["note"]}, DECLARED),
+        ({"record_types": "notebook"}, DECLARED),
+    ],
+)
+def test_a_stored_event_filter_never_lets_more_through_than_it_says(
+    tmp_path, monkeypatch, stored, heard
+):
+    # Given a stored observer that declares a filter too
+    monkeypatch.setattr(sample_plugins, "Picky", PickyPlugin, raising=False)
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+    storage.initialize()
+    storage.save_plugin_record(
+        "picky",
+        "ingest_processor,ingest_observer",
+        "team_mind_mcp.test_plugins.Picky",
+        event_filter_json=stored,
+        supported_media_types=[],
+    )
+
+    # When the plugins are loaded
+    registry = PluginRegistry()
+    load_persisted_plugins(storage, registry)
+
+    # Then the stored filter counts if it can be understood
+    [observer] = registry.get_ingest_observers()
+    assert registry.get_event_filter(observer) == heard
+
+    # And an empty list of file types, which had no effect, still has none
+    assert registry.get_media_types(observer) == ["text/markdown"]
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_list_plugins_shows_the_filter_in_effect(tmp_path):
+    # Given an observer registered with a filter
+    registry = PluginRegistry()
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+    lifecycle = LifecyclePlugin(registry, storage)
+    observer = SampleObserverPlugin()
+    registry.register(observer, event_filter=EventFilter(semantic_types=["recipes"]))
+
+    # When the plugins are listed, then it is shown
+    [answer] = await lifecycle.call_tool("list_plugins", {})
+    [listed] = json.loads(answer.text)
+    assert listed["event_filter"] == {
+        "plugins": None,
+        "record_types": None,
+        "semantic_types": ["recipes"],
+    }
