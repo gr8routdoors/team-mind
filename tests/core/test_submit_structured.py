@@ -446,7 +446,7 @@ async def test_pushed_record_can_be_read_back(plugin, storage):
     await plugin.call_tool("submit_structured", {"records": [record]})
 
     # When its full document is requested
-    response = await DocumentRetrievalPlugin(storage).call_tool(
+    response = await DocumentRetrievalPlugin(storage, PluginRegistry()).call_tool(
         "get_full_document", {"uri": "service://a"}
     )
 

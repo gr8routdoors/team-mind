@@ -2,17 +2,35 @@ import json
 import urllib.request
 import urllib.parse
 from pathlib import Path
+
 from mcp.types import Tool, TextContent
 from team_mind_mcp.embedding import mock_embed
-from team_mind_mcp.server import ToolProvider
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.server import PluginRegistry, ToolProvider
+from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
+
+
+_LIVE_SCHEMES = ("file", "http", "https")
+
+# The metadata that holds a whole text, in the order to look for one.
+_FULL_TEXT_KEYS = (SENT_TEXT, "local_payload")
 
 
 class DocumentRetrievalPlugin(ToolProvider):
-    """Fetches full document text from local DB or live URI pointer."""
+    """Reads back documents that Team Mind has stored.
 
-    def __init__(self, storage: StorageAdapter):
+    Only a URI that names a stored document can be read. A document that was
+    ingested by reference is read live from its source. Content that was sent in
+    is answered from the stored copy, whatever its URI looks like.
+
+    Args:
+        storage: The adapter to read from.
+        registry: Tells which record types are read from a source rather than
+            sent in by callers.
+    """
+
+    def __init__(self, storage: StorageAdapter, registry: PluginRegistry):
         self.storage = storage
+        self.registry = registry
 
     @property
     def name(self) -> str:
@@ -57,11 +75,17 @@ class DocumentRetrievalPlugin(ToolProvider):
             ),
             Tool(
                 name="get_full_document",
-                description="Retrieve the complete text content of a document by its URI.",
+                description=(
+                    "Retrieve the complete text content of an ingested document "
+                    "by its URI."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
-                        "uri": {"type": "string", "description": "The URI pointer"}
+                        "uri": {
+                            "type": "string",
+                            "description": "The URI the document was ingested under.",
+                        }
                     },
                     "required": ["uri"],
                 },
@@ -109,66 +133,137 @@ class DocumentRetrievalPlugin(ToolProvider):
                 metadata_filters=metadata_filters,
             )
 
-        return [TextContent(type="text", text=json.dumps(results))]
+        listed = without_full_text(results)
+        return [TextContent(type="text", text=json.dumps(listed))]
 
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
         if name == "retrieve_documents":
             return await self._retrieve_documents(arguments)
         if name == "get_document_segments":
-            document = self._get_segments(arguments["uri"])
+            document = self._get_segments(arguments.get("uri"))
             return [TextContent(type="text", text=json.dumps(document))]
         if name != "get_full_document":
             raise ValueError(f"Unsupported tool: {name}")
 
         uri = arguments.get("uri")
-        if not uri:
-            raise ValueError("URI is required for get_full_document")
+        documents = self._find_stored(uri)
+        return [TextContent(type="text", text=self._read(uri, documents))]
 
-        # 1. Fetch from Local DB if stored
-        if self.storage._conn:
-            with self.storage._conn:
-                cursor = self.storage._conn.execute(
-                    "SELECT metadata, id FROM documents WHERE uri = ?", (uri,)
-                )
-                row = cursor.fetchone()
-                if row:
-                    meta = json.loads(row[0]) if row[0] else {}
-                    if "local_payload" in meta:
-                        return [TextContent(type="text", text=meta["local_payload"])]
-                    # A pushed record or inline document may live under a URI
-                    # that is only an identity key (``mem://``, ``service://``).
-                    # There is nothing to fetch, so return what is stored.
-                    scheme = urllib.parse.urlparse(uri).scheme
-                    if scheme not in ("file", "http", "https"):
-                        stored = self.storage.get_document_with_segments(row[1])
-                        return [TextContent(type="text", text=json.dumps(stored))]
-
-        # 2. Fallback to live URI retrieval
-        try:
-            if uri.startswith("file://"):
-                path_str = urllib.parse.urlparse(uri).path
-                path = Path(path_str)
-                if not path.exists():
-                    raise FileNotFoundError(f"File not found: {path}")
-                content = path.read_text(encoding="utf-8")
-            else:
-                req = urllib.request.urlopen(uri)
-                content = req.read().decode("utf-8")
-            return [TextContent(type="text", text=content)]
-        except Exception as e:
-            # Throwing a ValueError here forces the MCP Gateway to return an MCP Error Schema
-            raise ValueError(f"Document no longer available at {uri}. Details: {e}")
-
-    def _get_segments(self, uri: str) -> dict:
+    def _get_segments(self, uri: str | None) -> dict:
         """Return the document stored under a URI, with its segments.
 
         When several documents share the URI, the oldest one that has segments
         is returned.
         """
+        documents = self._find_stored(uri)
+        document = next((d for d in documents if d["segments"]), documents[0])
+        [parent, *segments] = without_full_text(
+            [document["parent"], *document["segments"]]
+        )
+        return {"parent": parent, "segments": segments}
+
+    def _find_stored(self, uri: str | None) -> list[dict]:
+        """Return the documents stored under a URI, oldest first.
+
+        Each has the shape of ``StorageAdapter.get_document_with_segments``. A
+        segment's URI finds the document that the segment belongs to.
+
+        Raises:
+            ValueError: The URI is missing, or nothing is stored under it.
+        """
+        if not uri:
+            raise ValueError("The uri argument is required")
         documents = [
             self.storage.get_document_with_segments(doc_id)
             for doc_id in self.storage.find_root_documents(uri)
         ]
         if not documents:
-            raise ValueError(f"Nothing has been ingested under {uri}")
-        return next((d for d in documents if d["segments"]), documents[0])
+            raise ValueError(
+                f"Nothing has been ingested under {uri} in the default tenant"
+            )
+        return documents
+
+    def _read(self, uri: str, documents: list[dict]) -> str:
+        """Return the full text of what is stored under a URI.
+
+        A stored copy comes first, then the live source. A record that has
+        neither is returned whole, as JSON. A segment without a text of its own
+        is answered by the document that it belongs to.
+        """
+        parents = [document["parent"] for document in documents]
+        segments = [
+            segment
+            for document in documents
+            for segment in document["segments"]
+            if segment["uri"] == uri
+        ]
+        texts = _full_texts(segments) + _full_texts(parents)
+        if texts:
+            return texts[0]
+        for parent in parents:
+            if self._has_live_source(parent):
+                return _read_live(parent["uri"])
+        return json.dumps(documents[0])
+
+    def _has_live_source(self, parent: dict) -> bool:
+        """Whether the document's URI says where its plugin read it from.
+
+        Only an ``IngestProcessor`` reads from URIs. A record type that callers
+        can submit never counts, because its URI is whatever the caller chose.
+        """
+        address = urllib.parse.urlparse(parent["uri"])
+        if address.scheme not in _LIVE_SCHEMES:
+            return False
+        if address.scheme == "file" and address.fragment:
+            return False  # A part of a file, not a file that was ingested.
+        return any(
+            record_type.name == parent["record_type"] and not record_type.submittable
+            for processor in self.registry.get_ingest_processors()
+            if processor.name == parent["plugin"]
+            for record_type in processor.record_types
+        )
+
+
+def _full_texts(records: list[dict]) -> list[str]:
+    """Return the whole texts that records keep, sent-in ones first."""
+    texts = [
+        record["metadata"].get(key) for key in _FULL_TEXT_KEYS for record in records
+    ]
+    return [text for text in texts if isinstance(text, str)]
+
+
+def without_full_text(records: list[dict]) -> list[dict]:
+    """Leave out the whole texts that some records keep with them.
+
+    A list shows what was found. ``get_full_document`` returns a whole text.
+    """
+    return [
+        {
+            **record,
+            "metadata": {
+                key: value
+                for key, value in record["metadata"].items()
+                if key not in _FULL_TEXT_KEYS
+            },
+        }
+        for record in records
+    ]
+
+
+def _read_live(uri: str) -> str:
+    """Read a document from the source it was ingested from.
+
+    Raises:
+        ValueError: The source can no longer be read.
+    """
+    try:
+        if uri.startswith("file://"):
+            path = Path(urllib.parse.urlparse(uri).path)
+            if not path.exists():
+                raise FileNotFoundError(f"File not found: {path}")
+            return path.read_text(encoding="utf-8")
+        with urllib.request.urlopen(uri) as response:
+            return response.read().decode("utf-8")
+    except Exception as e:
+        # The gateway turns a ValueError into an MCP error reply.
+        raise ValueError(f"Document no longer available at {uri}. Details: {e}") from e

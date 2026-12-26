@@ -70,7 +70,7 @@ async def run_server(db_path: Path) -> int:
     # Register core plugins
     config = load_cli_config()
     markdown_plugin = MarkdownPlugin(default_storage)
-    retrieval_plugin = DocumentRetrievalPlugin(default_storage)
+    retrieval_plugin = DocumentRetrievalPlugin(default_storage, gateway.registry)
     ingestion_plugin = IngestionPlugin(gateway.registry, tenant_manager=tenant_manager)
 
     discovery_plugin = DoctypeDiscoveryPlugin(gateway.registry)

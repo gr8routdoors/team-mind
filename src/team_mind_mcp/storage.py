@@ -6,6 +6,10 @@ import sqlite_vec
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
+# The metadata key for a text that was sent in with its document. Reserved for
+# the pipeline; a plugin that keeps a text itself uses ``local_payload``.
+SENT_TEXT = "_sent_text"
+
 
 class StorageAdapter:
     """Embedded SQLite storage for tracking documents and vector embeddings."""
@@ -897,6 +901,62 @@ class StorageAdapter:
                 }
             )
         return results
+
+    def keep_sent_text(
+        self, uri: str, plugin: str, text: str | None, *, replace: bool = True
+    ) -> None:
+        """Make a text the whole content of what is stored under a URI.
+
+        A text that an earlier ingest kept under the URI is removed, whichever
+        plugin's record holds it. The new one goes on the oldest document that
+        the plugin stored there, under ``SENT_TEXT``, unless the plugin keeps a
+        ``local_payload`` of its own. Nothing changes if the plugin stored no
+        document under the URI.
+
+        Args:
+            uri: The URI that was ingested.
+            plugin: The plugin that ingested it.
+            text: The text that was sent in, or None if the plugin read the
+                content from its source.
+            replace: Whether a text that is already kept gives way to this one.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        with self._conn:
+            stored = self._conn.execute(
+                "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
+                "FROM documents WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
+                "ORDER BY id",
+                (uri, plugin),
+            ).fetchall()
+            if not stored:
+                return
+            if not replace and self._has_sent_text(uri):
+                return
+            self._conn.execute(
+                "UPDATE documents SET metadata = json_remove(metadata, ?) "
+                "WHERE uri = ? AND json_extract(metadata, ?) IS NOT ?",
+                (f"$.{SENT_TEXT}", uri, f"$.{SENT_TEXT}", text),
+            )
+            plugin_keeps_its_own = any(has_payload for _, has_payload in stored)
+            if text is None or plugin_keeps_its_own:
+                return
+            self._conn.execute(
+                "UPDATE documents "
+                "SET metadata = json_set(COALESCE(metadata, '{}'), ?, ?) "
+                "WHERE id = ?",
+                (f"$.{SENT_TEXT}", text, stored[0][0]),
+            )
+
+    def _has_sent_text(self, uri: str) -> bool:
+        """Whether any record under the URI holds a text that was sent in."""
+        row = self._conn.execute(
+            "SELECT 1 FROM documents "
+            "WHERE uri = ? AND json_extract(metadata, ?) IS NOT NULL",
+            (uri, f"$.{SENT_TEXT}"),
+        ).fetchone()
+        return row is not None
 
     def find_root_documents(self, uri: str) -> list[int]:
         """Return the ids of the documents stored under a URI, oldest first.

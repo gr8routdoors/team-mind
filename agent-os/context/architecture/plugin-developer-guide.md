@@ -186,10 +186,9 @@ class MyIngestionPlugin(IngestProcessor):
             # Pointer mode: store what search needs; the full content stays at
             # the source. For embedded mode, also carry the content itself:
             #   payload["local_payload"] = content
-            # Inline content has no source to go back to, so embed it.
+            # Inline content has no source to go back to, so the pipeline adds
+            # that for you.
             payload = {"summary": content[:200]}
-            if uri in bundle.contents:
-                payload["local_payload"] = content
 
             # Write through the canonical path. write_record validates the payload
             # against the schema, embeds embed_source, hashes, seeds reliability
@@ -549,6 +548,7 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 - One `uri` given twice with different sources (two contents, or a content and a reference) is an error. Listing the same reference twice ingests it once.
 - Omit `content` and the item is fetched by reference as before.
 - Inline content is threaded to your processor via `bundle.contents[uri]` (and the declared media type via `bundle.declared_media_types[uri]`). **Decoding stays in your plugin** — there is no framework decoder or intermediate representation; use standard Python libraries.
+- The caller may hold the only other copy, so the pipeline keeps inline text for you. After your processor runs, it adds the text to the record you stored under the item's URI, or to the oldest if there are several, under the reserved metadata key `_sent_text`. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, so leave out of your events any URI that you skipped or couldn't read. If you give the record a `local_payload`, that is kept instead.
 
 ```python
 async def process_bundle(self, bundle):
@@ -976,7 +976,17 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 "api://weather/2026-03-25"
 ```
 
-The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` returns `local_payload` if the record has one. For a stored record without it, whose URI can't be fetched (`service://billing`, `mem://note/42`), it returns the stored record, with its segments, as JSON. For a stored `file:` or `http(s):` URI it reads the live source, and returns an error if that is gone.
+The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other. For a stored document it does the first of these that applies:
+
+1. Returns the text that was last sent in with `ingest_documents`, or else a `local_payload` that a plugin stored under the URI. The text is whole, so it includes passages that have been tombstoned since, as a live source does.
+2. Reads the live source of a `file:` or `http(s):` URI, if the document belongs to a registered `IngestProcessor` and its record type is not `submittable`. If the source is gone, it returns an error. A `file:` URI with a `#fragment` names a part of a file, so it isn't read. If your processor writes a `submittable` type, give its records a `local_payload`.
+3. Returns the stored record, with its segments, as JSON. This covers a URI that can't be fetched (`service://billing`, `mem://note/42`) and every other record, whatever its URI looks like.
+
+A segment's URI gives the segment's own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers.
+
+`semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
+
+> **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so step 2 reads that address. Send the text in again to store it.
 
 > **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`, `get_document_segments`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
 

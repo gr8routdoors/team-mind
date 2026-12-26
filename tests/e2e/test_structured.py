@@ -79,21 +79,21 @@ async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 
-@known_gap("a record saved under a web address is fetched from the web instead")
-async def test_a_record_saved_under_a_web_address_reads_back(team_mind, website):
-    # Given a record saved under an address where nothing is served
+async def test_a_record_is_read_from_the_stored_copy(team_mind, notes, website):
+    # Given records saved under addresses that lead to nothing or to other text
     _, address = website
-    record = entry(f"{address}/entry/1")
+    page = notes / "other.md"
+    page.write_text("Elsewhere")
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
-        await client.call("submit_structured", records=[record])
+        for uri in (f"{address}/entry/1", page.as_uri()):
+            await client.call("submit_structured", records=[entry(uri)])
 
-        # When it is read back
-        whole = await client.call("get_full_document", uri=record["uri"])
+            # When one is read back
+            whole = (await client.call("get_full_document", uri=uri)).data
 
-        # Then Team Mind answers from its own copy
-        assert not whole.is_error
-        assert "Today" in whole.text
+            # Then Team Mind answers from its own copy
+            assert whole["parent"]["metadata"] == {"text": "Today"}
 
 
 @known_gap("only one of the records that share an address comes back")
