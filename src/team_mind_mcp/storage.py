@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
-from team_mind_mcp.sent_texts import note_stored
+from team_mind_mcp.sent_texts import forgetting_what_is_undone, note_stored
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -241,7 +241,7 @@ class StorageAdapter:
             raise RuntimeError("Database not initialized")
 
         if not self._in_step:
-            with self._conn:
+            with forgetting_what_is_undone(), self._conn:
                 # Taking the write lock at once makes another program's write wait
                 # its turn, where a later upgrade of the lock could fail.
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -258,7 +258,8 @@ class StorageAdapter:
         self._require_open_step()
         self._conn.execute("SAVEPOINT inner_step")
         try:
-            yield
+            with forgetting_what_is_undone():
+                yield
         except BaseException:
             if self._conn.in_transaction:
                 self._conn.execute("ROLLBACK TO inner_step")
@@ -1296,10 +1297,12 @@ class StorageAdapter:
         """Return the text that was sent in for a URI, or None if none is kept."""
         if self._conn is None:
             raise RuntimeError("Database not initialized")
+        # Each store of a plugin asks this, so rows are only parsed if they need to be.
         row = self._conn.execute(
             "SELECT json_extract(metadata, ?1) FROM documents "
-            "WHERE uri = ?2 AND json_extract(metadata, ?1) IS NOT NULL",
-            (f"$.{SENT_TEXT}", uri),
+            "WHERE uri = ?2 AND instr(metadata, ?3) "
+            "AND json_extract(metadata, ?1) IS NOT NULL",
+            (f"$.{SENT_TEXT}", uri, SENT_TEXT),
         ).fetchone()
         return row and row[0]
 

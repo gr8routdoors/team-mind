@@ -19,18 +19,32 @@ class _Plugin(IngestProcessor):
     def __init__(self) -> None:
         self.seconds_to_work = {}
         self.adds_before_it_removes = False
+        self.stores_a_draft_first = False
+        self.first_try_fails = False
         self.problem = None
 
     async def process_bundle(self, bundle) -> list[IngestionEvent]:
         for uri in bundle.uris:
             text = bundle.contents.get(uri, "the file")
+            if self.stores_a_draft_first:
+                self._store(bundle.storage, uri, {"made_from": text})
             await asyncio.sleep(self.seconds_to_work.get(text, 0))
+            if self.first_try_fails:
+                self._store_and_undo(bundle.storage, uri, {"made_from": text})
+            if self.problem == "undone":
+                bundle.failures[uri] = self.problem
+                return []
             self._store(bundle.storage, uri, {"made_from": text})
             if self.problem == "raises":
                 raise RuntimeError("broken")
             if self.problem:
                 bundle.failures[uri] = self.problem
         return [IngestionEvent(self.name, "note", bundle.uris, [])]
+
+    def _store_and_undo(self, storage, uri, metadata) -> None:
+        with pytest.raises(RuntimeError), storage.transaction():
+            self._store(storage, uri, metadata)
+            raise RuntimeError("broken")
 
     def _store(self, storage, uri, metadata) -> None:
         stored = storage.lookup_existing_docs(uri, self.name, "note")
@@ -143,6 +157,60 @@ async def test_a_text_outlives_the_record_that_the_plugin_replaced(
 
     # Then the newer text is kept with the new record
     assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
+
+
+@pytest.mark.parametrize("first_source", ["First", None], ids=["text", "file"])
+@pytest.mark.asyncio
+async def test_a_record_that_is_stored_twice_has_its_own_text(
+    storage, plugin, ingest, tmp_path, first_source
+):
+    # Given a plugin that stores a draft, works on it, and stores the result
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+    plugin.stores_a_draft_first = True
+    plugin.seconds_to_work = {"First": 0.05, "the file": 0.05}
+
+    # When another text is sent in between the draft and the result
+    first = asyncio.create_task(ingest(uri, first_source))
+    while not storage.lookup_existing_docs(uri, "notes", "note"):
+        await asyncio.sleep(0)
+    await ingest(uri, "Second")
+    await first
+
+    # Then the text of the draft's own ingest is kept, or none for a file
+    made_from = first_source or "the file"
+    assert _made_from_and_kept(storage, uri) == [(made_from, first_source)]
+
+
+@pytest.mark.asyncio
+async def test_a_second_try_keeps_the_new_text(storage, plugin, ingest):
+    # Given a stored text
+    await ingest(NOTE, "Stored")
+
+    # When the plugin's first try to store a newer one is undone
+    plugin.first_try_fails = True
+    await ingest(NOTE, "Newer")
+
+    # Then the second try keeps the newer text
+    assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
+
+
+@pytest.mark.asyncio
+async def test_a_text_whose_record_is_undone_is_not_kept(
+    storage, plugin, ingest, tmp_path
+):
+    # Given a stored file
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+    await ingest(uri)
+
+    # When a text is sent in for it, and the plugin undoes what it stored
+    plugin.first_try_fails = True
+    plugin.problem = "undone"
+    await ingest(uri, "Newer")
+
+    # Then the file's record doesn't get the text
+    assert _made_from_and_kept(storage, uri) == [("the file", None)]
 
 
 @pytest.mark.parametrize("sent", [True, False], ids=["sent in", "from files"])
