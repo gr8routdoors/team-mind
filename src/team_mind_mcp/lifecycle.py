@@ -1,6 +1,10 @@
+import contextlib
 import importlib
+import inspect
 import json
 import logging
+from typing import Any
+
 from jsonschema import Draft202012Validator
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import (
@@ -57,19 +61,7 @@ class PluginLoader:
                 f"Class '{class_name}' not found in module '{module_name}'."
             )
 
-        # Try to instantiate with storage, then config, then no args
-        try:
-            if storage is not None and config is not None:
-                return cls(storage=storage, **config)
-            elif storage is not None:
-                return cls(storage)
-            elif config is not None:
-                return cls(**config)
-            else:
-                return cls()
-        except TypeError:
-            # Fallback: try with no args
-            return cls()
+        return _instantiate(cls, storage, config or {})
 
     @staticmethod
     def get_plugin_type(plugin) -> str:
@@ -328,6 +320,60 @@ class LifecyclePlugin(ToolProvider):
                 seen.add(obs.name)
 
         return [TextContent(type="text", text=json.dumps(plugins, indent=2))]
+
+
+def _storage_arguments(
+    signature: inspect.Signature, config: dict, storage: TenantStorageManager
+) -> tuple[tuple, dict]:
+    """How a plugin's constructor takes the storage: by position, by name or not at all.
+
+    The storage goes to the parameter ``storage``. If there is none, it goes to the
+    first parameter, unless that is optional or is in the config. A class that takes
+    any keyword then gets it as ``storage``, because it may pass that on.
+    """
+    parameters = signature.parameters.values()
+    kinds = {parameter.kind for parameter in parameters}
+    first = next(iter(parameters), None)
+    by_name = (), {"storage": storage}
+    if "storage" in signature.parameters:
+        return by_name
+    if first and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD):
+        if first.default is first.empty and first.name not in config:
+            return (storage,), {}
+    if inspect.Parameter.VAR_KEYWORD in kinds:
+        return by_name
+    if inspect.Parameter.VAR_POSITIONAL in kinds:
+        return (storage,), {}
+    return (), {}
+
+
+def _instantiate(cls: type, storage: TenantStorageManager | None, config: dict) -> Any:
+    """Create a plugin with its config, and with the storage if it takes that.
+
+    Raises:
+        ValueError: If the class doesn't take this config, or needs more.
+    """
+    if "storage" in config:
+        raise ValueError("A config can't have 'storage': Team Mind provides that.")
+    signature = inspect.signature(cls)
+    args, keywords = (), {}
+    if storage is not None:
+        args, keywords = _storage_arguments(signature, config, storage)
+    try:
+        signature.bind(*args, **keywords, **config)
+    except TypeError as error:
+        raise ValueError(
+            f"The config of {cls.__name__} doesn't fit ({error}): it was given "
+            f"{sorted(config) or 'none'}, and the class takes {signature}."
+        ) from error
+    try:
+        return cls(*args, **keywords, **config)
+    except TypeError:
+        if keywords and "storage" not in signature.parameters:
+            # It takes any keyword, but may pass them to a class without a storage.
+            with contextlib.suppress(TypeError):
+                return cls(**config)
+        raise
 
 
 def load_persisted_plugins(

@@ -650,7 +650,15 @@ register_plugin(
     module_path="my_plugins.audit.AuditPlugin",
     event_filter={"record_types": ["booking"]}
 )
+
+# Pass settings to the plugin's constructor:
+register_plugin(
+    module_path="my_plugins.travel.PriceWatchPlugin",   # __init__(self, currency)
+    config={"currency": "EUR"}
+)
 ```
+
+The constructor gets each entry of `config` by name, and the `TenantStorageManager` as `storage`. Without a parameter of that name, the first one gets it, unless that is optional or in the config. Otherwise, a constructor with `**options` gets it as `storage`, if it can use that. A config that the constructor doesn't take is an error, and the plugin isn't registered. A plugin that was registered before and doesn't take its stored config is left out at the next start, with a warning in the log.
 
 `supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. `"text/*"` stands for every text type. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
 
