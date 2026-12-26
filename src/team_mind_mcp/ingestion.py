@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from team_mind_mcp.file_uris import canonical_uri, path_from_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
+from team_mind_mcp.reliability import reliability_schema
 
 if TYPE_CHECKING:
     from team_mind_mcp.storage import StorageAdapter
@@ -30,10 +31,10 @@ RECORD_SCHEMA = {
             "type": "string",
             "description": "Identity key for idempotency / updates.",
         },
-        "reliability_hint": {
-            "type": "number",
-            "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding.",
-        },
+        "reliability_hint": reliability_schema(
+            "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability "
+            "seeding."
+        ),
     },
     "required": ["record_type", "payload", "uri"],
     "additionalProperties": False,

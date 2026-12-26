@@ -9,6 +9,7 @@ from mcp.server import Server
 from mcp.types import Tool, TextContent
 
 from team_mind_mcp.media_types import normalize_media_type
+from team_mind_mcp.reliability import require_reliability
 
 from abc import ABC, abstractmethod
 
@@ -176,7 +177,8 @@ class PluginRegistry:
           - that the schema is valid and describes an object. JSON Schema
             ignores keywords it does not know, so without this a bare property
             map (``{"name": {"type": "string"}}``) would register and then
-            accept any payload.
+            accept any payload; and
+          - that a declared ``default_reliability`` is from 0.0 to 1.0.
 
         Additionally, for each ``submittable`` record type this enforces:
           - no envelope field declared as a schema property; and
@@ -213,6 +215,11 @@ class PluginRegistry:
                     f'{label} must declare a schema with "type": "object" at '
                     'its root and its fields under "properties"; a bare property '
                     "map validates nothing."
+                )
+
+            if spec.default_reliability is not None:
+                require_reliability(
+                    spec.default_reliability, f"{label}: default_reliability"
                 )
 
             # The remaining guards are inherent to the external push contract.

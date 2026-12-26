@@ -57,6 +57,10 @@ Three-layer reliability seeding ensures documents enter the knowledge base with 
 - Example: initial_score=0.8, then one +3 signal → `new_score = 0.8 + 3 = 3.8`.
 - Example: initial_score=0.8, then 10 signals of +3 → score is 3.08. It converges toward 3.0, gradually overriding the seed.
 
+### Range
+
+A reliability is a number from 0.0 to 1.0, whether it is a hint or a record type's default. The MCP tools, the CLI and `write_record` refuse one outside that range, and nothing is written. A plugin that declares such a default is not registered.
+
 ## API Changes
 
 ### IngestionBundle

@@ -7,6 +7,7 @@ from team_mind_mcp.server import ToolProvider, PluginRegistry
 from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.media_types import normalize_media_type
+from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.toolkit import validate_record
 
 _DOCUMENT_SCHEMA = {
@@ -95,10 +96,10 @@ class IngestionPlugin(ToolProvider):
                             "items": {"type": "string"},
                             "description": "Semantic types for routing this ingest to matching processors.",
                         },
-                        "reliability_hint": {
-                            "type": "number",
-                            "description": "Optional reliability hint (0.0–1.0) for the ingested content.",
-                        },
+                        "reliability_hint": reliability_schema(
+                            "Optional reliability hint (0.0–1.0) for the ingested "
+                            "content."
+                        ),
                         "tenant_id": {
                             "type": "string",
                             "description": "Tenant to ingest documents into (default: 'default').",

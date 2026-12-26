@@ -105,6 +105,53 @@ def test_ac001_valid_payload_written_with_vector_and_metadata_1to1(storage):
     assert _count(storage, "doc_weights") == 1
 
 
+@pytest.mark.parametrize(
+    "hint, default, named",
+    [
+        (-0.1, None, "reliability_hint"),
+        (1.1, 0.5, "reliability_hint"),
+        (float("nan"), None, "reliability_hint"),
+        (None, 50, "default_reliability"),
+    ],
+)
+def test_a_reliability_outside_the_range_writes_nothing(storage, hint, default, named):
+    # Given a payload that fits its record type
+    payload = {"summary": "a sound fact"}
+
+    # When it is written with a hint or a default that is out of range
+    with pytest.raises(ValueError, match=f"{named} has to be a number from 0.0 to 1.0"):
+        write_record(
+            storage,
+            "fact",
+            payload,
+            "uri://fact",
+            "default",
+            spec=_embed_spec(default_reliability=default),
+            reliability_hint=hint,
+        )
+
+    # Then nothing was written
+    assert _count(storage, "documents") == 0
+
+
+@pytest.mark.parametrize("hint", [0, 1])
+def test_the_ends_of_the_reliability_range_are_accepted(storage, hint):
+    # Given a payload that fits its record type
+    # When it is written with the lowest or the highest hint
+    doc_id = write_record(
+        storage,
+        "fact",
+        {"summary": "a sound fact"},
+        "uri://fact",
+        "default",
+        spec=_embed_spec(),
+        reliability_hint=hint,
+    )
+
+    # Then the hint is its starting score
+    assert _usage_score(storage, doc_id) == hint
+
+
 # AC-002: Invalid payload writes nothing
 def test_ac002_invalid_payload_writes_nothing(storage):
     # Given a record type whose schema requires field `name`

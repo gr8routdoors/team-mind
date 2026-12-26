@@ -395,6 +395,10 @@ async def test_storage_failure_on_one_record_does_not_sink_the_batch(
             _profile("service://x", "X", "x") | {"reliability_hint": True},
             id="reliability_hint is a boolean",
         ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": 1.5},
+            id="reliability_hint is out of range",
+        ),
     ],
 )
 async def test_malformed_record_is_reported_beside_its_valid_sibling(

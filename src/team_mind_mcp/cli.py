@@ -13,6 +13,7 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
+from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
@@ -163,6 +164,14 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
 
 
+def _reliability(text: str) -> float:
+    """Read the value of ``--reliability``."""
+    try:
+        return require_reliability(float(text), "a reliability")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def main() -> int:
     """Entry point for the team-mind-mcp CLI."""
     parser = argparse.ArgumentParser(description="Team Mind MCP Server & Utilities")
@@ -205,7 +214,7 @@ def main() -> int:
     ingest_parser.add_argument(
         "--reliability",
         dest="reliability_hint",
-        type=float,
+        type=_reliability,
         default=None,
         help="Reliability hint (0.0–1.0) for the ingested content.",
     )

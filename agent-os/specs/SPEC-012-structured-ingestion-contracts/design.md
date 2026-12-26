@@ -60,6 +60,7 @@ def write_record(
        - embedding: derive text from spec.embed_source (if declared) and embed; else no vector
        - content_hash over the payload
        - reliability seeding ladder: reliability_hint -> spec.default_reliability -> 0.0  (SPEC-007)
+         (one outside 0.0 to 1.0 is refused and nothing is written)
        - idempotency: update the row with the same (uri, plugin, record_type), else insert.
          `context` only picks among matching rows. An update keeps doc_id and the weight row.
        - store the payload 1:1 as the metadata sub-document: save_payload / update_payload
@@ -103,7 +104,7 @@ This keeps the framework able to write directly (no plugin logic needed). Push�
             "record_type":     { "type": "string", "description": "The refined record type (routing key)." },
             "payload":         { "type": "object", "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document." },
             "uri":             { "type": "string", "description": "Identity key for idempotency / updates." },
-            "reliability_hint":{ "type": "number", "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding." }
+            "reliability_hint":{ "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding." }
           },
           "required": ["record_type", "payload", "uri"],
           "additionalProperties": false
@@ -140,7 +141,7 @@ class RecordTypeSpec:
     embed_source: list[str] | None = None            # NEW — field path(s) to vectorize; None = metadata-only
 ```
 
-`schema` is a **mandatory** JSON Schema, enforced on **every** write regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema for every record type, and envelope-field declarations for `submittable` ones. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
+`schema` is a **mandatory** JSON Schema, enforced on **every** write regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema and a `default_reliability` outside 0.0 to 1.0 for every record type. For `submittable` ones it also rejects envelope-field declarations. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
 
 ### Validator
 

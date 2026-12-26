@@ -371,7 +371,7 @@ Without a `query`, results are ranked by weight. An empty `query` is an error, b
         "properties": {
             "uris": {"type": "array", "items": {"type": "string"}},
             "semantic_types": {"type": "array", "items": {"type": "string"}},
-            "reliability_hint": {"type": "number"},
+            "reliability_hint": {"type": "number", "minimum": 0.0, "maximum": 1.0},
             "tenant_id": {
                 "type": "string",
                 "default": "default",

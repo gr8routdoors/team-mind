@@ -36,6 +36,20 @@ async def test_ingested_folder_is_searchable_from_the_server(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS, WHALES}
 
 
+@pytest.mark.parametrize("reliability", ["50", "-0.5", "nan", "high"])
+def test_a_reliability_outside_the_range_is_a_failure(team_mind, notes, reliability):
+    # Given a note
+    (notes / "keys.md").write_text(KEYS)
+
+    # When it is ingested with a reliability that can't be used
+    done = team_mind.run("ingest", str(notes), f"--reliability={reliability}")
+
+    # Then the command says so before it starts
+    assert done.returncode != 0
+    assert "argument --reliability" in done.stderr
+    assert "Ingesting" not in done.stderr
+
+
 def test_nothing_to_ingest_is_a_failure(team_mind, notes):
     # Given a path that does not exist
     # When it is ingested

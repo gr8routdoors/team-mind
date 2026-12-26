@@ -375,6 +375,26 @@ def test_schema_that_cannot_validate_a_payload_is_rejected(schema, submittable):
     assert registry.get_record_type_catalog() == []
 
 
+@pytest.mark.parametrize("reliability", [-0.1, 1.1, float("nan"), "0.9", True])
+def test_a_default_reliability_outside_the_range_is_rejected(reliability):
+    # Given a record type that declares a starting score out of range
+    registry = PluginRegistry()
+    note = RecordTypeSpec(
+        name="note",
+        description="A note",
+        schema={"type": "object"},
+        default_reliability=reliability,
+    )
+
+    # When the plugin is registered
+    # Then registration raises, naming the record type and what is wrong with it
+    with pytest.raises(ValueError, match="note.*default_reliability"):
+        registry.register(_RecordTypePlugin("eager_plugin", [note]))
+
+    # And the plugin left no partial state behind
+    assert registry.get_record_type_catalog() == []
+
+
 def test_one_plugin_declaring_a_submittable_name_twice_is_rejected():
     # Given one plugin that declares `note` as submittable twice
     registry = PluginRegistry()
