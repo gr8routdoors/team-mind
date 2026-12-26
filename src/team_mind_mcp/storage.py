@@ -1,7 +1,12 @@
+import asyncio
+import json
 import re
 import sqlite3
-import json
 import struct
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import sqlite_vec
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -9,6 +14,13 @@ _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 # The metadata key for a text that was sent in with its document. Reserved for
 # the pipeline; a plugin that keeps a text itself uses ``local_payload``.
 SENT_TEXT = "_sent_text"
+
+# Another program, such as the command line, may be writing a large document.
+_SECONDS_TO_WAIT_FOR_LOCK = 10
+
+# A program that waits to write looks every 0.1 seconds whether it can.
+_SECONDS_BEFORE_A_PAUSE = 0.2
+_SECONDS_OF_A_PAUSE = 0.12
 
 
 class StorageAdapter:
@@ -25,9 +37,14 @@ class StorageAdapter:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._conn = None
+        self._in_step = False
+        self._seconds_written = 0.0
 
     def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=_SECONDS_TO_WAIT_FOR_LOCK)
+        # Otherwise a transaction that outgrows SQLite's cache locks out every other
+        # program that wants to read, until it ends.
+        conn.execute("PRAGMA cache_spill = OFF")
         conn.enable_load_extension(True)
         try:
             sqlite_vec.load(conn)
@@ -154,6 +171,61 @@ class StorageAdapter:
                 ON doc_weights(tombstoned)
             """)
 
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Make the writes inside the block one step: all of them, or none.
+
+        Every write method uses this, and a block inside another one belongs to
+        it. If the inner block raises, only its own writes are undone.
+
+        Don't ``await`` inside the block. Other work would run in the meantime,
+        and its writes would become part of this step.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        if not self._in_step:
+            with self._conn:
+                # Taking the write lock at once makes another program's write wait
+                # its turn, where a later upgrade of the lock could fail.
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._in_step = True
+                started = time.monotonic()
+                try:
+                    yield
+                    self._require_open_step()
+                finally:
+                    self._in_step = False
+                    self._seconds_written += time.monotonic() - started
+            return
+
+        self._require_open_step()
+        self._conn.execute("SAVEPOINT inner_step")
+        try:
+            yield
+        except BaseException:
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK TO inner_step")
+                self._conn.execute("RELEASE inner_step")
+            raise
+        self._conn.execute("RELEASE inner_step")
+
+    async def let_others_write(self) -> None:
+        """Give other work a turn; call it after each source of a large batch.
+
+        Transactions that follow each other without a break would leave another
+        program no moment to write, so this pauses once enough time went into them.
+        """
+        pause = self._seconds_written >= _SECONDS_BEFORE_A_PAUSE
+        if pause:
+            self._seconds_written = 0.0
+        await asyncio.sleep(_SECONDS_OF_A_PAUSE if pause else 0)
+
+    def _require_open_step(self) -> None:
+        """Refuse to go on once SQLite has undone the step, as a full disk makes it."""
+        if not self._conn.in_transaction:
+            raise sqlite3.OperationalError("an earlier error undid this whole step")
+
     def save_parent(
         self,
         uri: str,
@@ -172,7 +244,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
                 "plugin_version, semantic_type, media_type, parent_id) "
@@ -216,7 +288,7 @@ class StorageAdapter:
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -318,7 +390,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             self._update_document_row(
                 doc_id,
                 metadata,
@@ -376,7 +448,7 @@ class StorageAdapter:
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
                 "plugin_version, semantic_type, media_type, parent_id) "
@@ -424,7 +496,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             self._update_document_row(
                 doc_id,
                 metadata,
@@ -455,7 +527,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             # Find all matching doc IDs
             cursor = self._conn.execute(
                 "SELECT id FROM documents WHERE uri = ? AND plugin = ? AND record_type = ?",
@@ -506,7 +578,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             # Check if the document exists
             row = self._conn.execute(
                 "SELECT id FROM documents WHERE id = ?", (doc_id,)
@@ -585,7 +657,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             row = self._conn.execute(
                 "SELECT doc_id, usage_score, signal_count, tombstoned FROM doc_weights WHERE doc_id = ?",
                 (doc_id,),
@@ -845,10 +917,14 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        if text is None and not self._has_sent_text(uri):
+            return  # Most sources: nothing to remove, so no write lock to wait for.
+        with self.transaction():
+            # Left to itself, SQLite reads every row of the plugin.
             stored = self._conn.execute(
                 "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
-                "FROM documents WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
+                "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
+                "WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
                 "ORDER BY id",
                 (uri, plugin),
             ).fetchall()

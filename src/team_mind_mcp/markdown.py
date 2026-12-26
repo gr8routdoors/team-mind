@@ -1,4 +1,7 @@
 import json
+import logging
+from dataclasses import replace
+
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
@@ -18,6 +21,8 @@ from team_mind_mcp.embedding import mock_embed as _mock_embed
 from team_mind_mcp.embedding import content_hash as _content_hash
 
 __all__ = ["MarkdownPlugin", "_mock_embed", "_content_hash"]
+
+logger = logging.getLogger(__name__)
 
 
 class MarkdownPlugin(ToolProvider, IngestProcessor):
@@ -142,24 +147,10 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         processed_uris: list[str] = []
         doc_ids: list[int] = []
         parent_doc_ids: list[int] = []
-        semantic_type = ",".join(bundle.semantic_types)
 
-        # Resolve the declared record type specs once. The parent is validated
-        # against its schema then persisted via save_parent (no vector, no weight
-        # — SPEC-011); segments are written through the canonical write_record
-        # path (validation + embedding + weight). Stamp the chunk spec's plugin
-        # so write_record records the correct envelope plugin even when the
-        # plugin is used un-registered (direct process_bundle in tests).
-        source_spec = next(
-            (rt for rt in self.record_types if rt.name == "markdown_source"), None
-        )
-        chunk_spec = next(
-            (rt for rt in self.record_types if rt.name == "markdown_chunk"), None
-        )
-        if chunk_spec is not None:
-            chunk_spec.plugin = self.name
-
-        for uri in bundle.uris:
+        # The pipeline keeps each text that was sent in once this method returns.
+        # So these come last, with no pause in which a newer text could arrive.
+        for uri in sorted(bundle.uris, key=bundle.contents.__contains__):
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
             # read the file or web page that it names.
@@ -172,87 +163,39 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     bundle.failures[uri] = f"it could not be read: {error}"
                     continue
 
-            # Another ingestion may have stored this source while it was being
-            # read, so the bundle's context can be out of date by now.
-            existing = bundle.storage.lookup_existing_docs(
-                uri, self.name, "markdown_source"
-            )
-            current_hash = _content_hash(content)
-            if any(
-                document["content_hash"] == current_hash
-                and document["plugin_version"] == self.version
-                for document in existing
-            ):
-                continue
-
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
             # resolution for by-reference items.
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
             # Trivial chunking by paragraphs
+            source_hash = _content_hash(content)
             chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
-            # Create parent document for the source file. The parent payload is
-            # validated against markdown_source's schema (so it is schema-checked
-            # like every record), then persisted via save_parent — which, per
-            # SPEC-011, writes NO vector and NO weight row. The parent is
-            # deliberately NOT routed through write_record (that always creates a
-            # weight row).
-            parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
-            if source_spec is not None:
-                errors = validate_record(parent_payload, source_spec.schema)
-                if errors:
-                    raise RecordValidationError("markdown_source", errors)
-
-            # Content changed or version changed → wipe old parent (cascades to
-            # children), only once the new parent is known to be valid.
-            if existing:
-                bundle.storage.delete_by_uri(
-                    uri, plugin=self.name, record_type="markdown_source"
-                )
-            parent_id = bundle.storage.save_parent(
-                uri=uri,
-                plugin=self.name,
-                record_type="markdown_source",
-                metadata=parent_payload,
-                plugin_version=self.version,
-                semantic_type=semantic_type,
-                media_type=media_type,
-            )
-
-            # Create segment per paragraph chunk via the canonical write_record
-            # path: validates against markdown_chunk's schema, embeds the chunk
-            # text (embed_source=["chunk"]) into a vector, seeds reliability
-            # (hint -> default -> 0.0), and creates the weight row. The stored
-            # metadata is the payload 1:1 ({"chunk": ...}) — no envelope fields.
-            for i, chunk in enumerate(chunks):
-                if chunk_spec is None:
+            try:
+                if self._is_stored(bundle.storage, uri, source_hash):
                     continue
-                doc_id = write_record(
-                    bundle.storage,
-                    "markdown_chunk",
-                    {"chunk": chunk},
-                    f"{uri}#chunk-{i}",
-                    bundle.tenant_id,
-                    spec=chunk_spec,
-                    reliability_hint=bundle.reliability_hint,
-                    parent_id=parent_id,
-                    semantic_type=semantic_type,
-                    media_type=media_type,
-                    plugin_version=self.version,
-                )
-                doc_ids.append(doc_id)
+                # Until the new version is stored whole, the old one stays.
+                with bundle.storage.transaction():
+                    # Another program may have stored this version just now.
+                    if self._is_stored(bundle.storage, uri, source_hash):
+                        continue
+                    bundle.storage.delete_by_uri(
+                        uri, plugin=self.name, record_type="markdown_source"
+                    )
+                    parent_id, chunk_ids = self._store(
+                        bundle, uri, chunks, source_hash, media_type
+                    )
+            except Exception as error:
+                logger.exception("'%s' could not be stored", uri)
+                bundle.failures[uri] = f"it could not be stored: {error}"
+                continue
 
-            # The parent's content hash marks the source as done, so it is only
-            # stored once every segment is. If the work stops before this point,
-            # for whatever reason, the next ingestion starts the source again.
-            bundle.storage.update_metadata(
-                parent_id, parent_payload, content_hash=current_hash
-            )
-
+            doc_ids.extend(chunk_ids)
             processed_uris.append(uri)
             parent_doc_ids.append(parent_id)
+            if uri not in bundle.contents:
+                await bundle.storage.let_others_write()
 
         if processed_uris:
             return [
@@ -274,3 +217,65 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 ),
             ]
         return []
+
+    def _is_stored(self, storage: StorageAdapter, uri: str, source_hash: str) -> bool:
+        """Whether this version of a source is stored, by this version of the plugin."""
+        return any(
+            document["content_hash"] == source_hash
+            and document["plugin_version"] == self.version
+            for document in storage.lookup_existing_docs(
+                uri, self.name, "markdown_source"
+            )
+        )
+
+    def _store(
+        self,
+        bundle: IngestionBundle,
+        uri: str,
+        chunks: list[str],
+        source_hash: str,
+        media_type: str,
+    ) -> tuple[int, list[int]]:
+        """Store a source as a parent document with a segment for each chunk.
+
+        Returns the parent's id and the segments' ids.
+        """
+        # A plugin that was never registered has specs without a plugin name.
+        specs = {
+            spec.name: replace(spec, plugin=self.name) for spec in self.record_types
+        }
+        semantic_type = ",".join(bundle.semantic_types)
+
+        # A parent has no vector and no weight, so write_record is not for it.
+        payload = {"source_uri": uri, "chunk_count": len(chunks)}
+        if "markdown_source" in specs:
+            errors = validate_record(payload, specs["markdown_source"].schema)
+            if errors:
+                raise RecordValidationError("markdown_source", errors)
+        parent_id = bundle.storage.save_parent(
+            uri=uri,
+            plugin=self.name,
+            record_type="markdown_source",
+            metadata=payload,
+            content_hash=source_hash,
+            plugin_version=self.version,
+            semantic_type=semantic_type,
+            media_type=media_type,
+        )
+        chunk_ids = [
+            write_record(
+                bundle.storage,
+                "markdown_chunk",
+                {"chunk": chunk},
+                f"{uri}#chunk-{number}",
+                bundle.tenant_id,
+                spec=specs["markdown_chunk"],
+                reliability_hint=bundle.reliability_hint,
+                parent_id=parent_id,
+                semantic_type=semantic_type,
+                media_type=media_type,
+                plugin_version=self.version,
+            )
+            for number, chunk in enumerate(chunks)
+        ]
+        return parent_id, chunk_ids

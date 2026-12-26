@@ -9,7 +9,9 @@ Note: AC-004 (the mandatory-schema guard applied to ALL record types) lives in
 ``test_submittable_registration.py`` alongside the other registration-guard ACs.
 """
 
+import asyncio
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -159,25 +161,24 @@ async def test_ac003_plugin_has_no_unvalidated_write_path(
 
     # When the plugin itself processes a file
     bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
-    with pytest.raises(RecordValidationError) as exc:
-        await MarkdownPlugin(storage).process_bundle(bundle)
+    events = await MarkdownPlugin(storage).process_bundle(bundle)
 
-    # Then its own write was rejected, and no row of that type exists
-    assert exc.value.record_type == record_type
-    assert (
-        _rows(storage, "SELECT 1 FROM documents WHERE record_type = ?", (record_type,))
-        == []
-    )
+    # Then its own write was rejected, and nothing of the file was stored
+    assert events == []
+    assert f"'{record_type}' failed validation" in bundle.failures[md_file.as_uri()]
+    assert _rows(storage, "SELECT 1 FROM documents") == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [sqlite3.OperationalError, KeyboardInterrupt])
-async def test_interrupted_ingestion_does_not_make_a_retry_skip_the_source(
+async def test_a_file_that_cannot_be_updated_keeps_its_old_version(
     storage, tmp_path, monkeypatch, failure
 ):
-    # Given an ingested file whose content then changes
+    # Given an ingested file whose content then changes, and a new file
     md_file = tmp_path / "doc.md"
     md_file.write_text("Old.")
+    new_file = tmp_path / "new.md"
+    new_file.write_text("New.")
     registry = PluginRegistry()
     registry.register(MarkdownPlugin(storage), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -194,23 +195,161 @@ async def test_interrupted_ingestion_does_not_make_a_retry_skip_the_source(
 
     monkeypatch.setattr(storage, "save_payload", failing_save)
 
-    # When the ingestion stops part way and is run again
-    bundle = IngestionBundle(
-        uris=[md_file.as_uri()],
-        storage=storage,
-        contexts=pipeline._build_contexts(
-            [md_file.as_uri()], "markdown_plugin", "1.0.0", ["markdown_source"], storage
-        ),
-    )
-    with pytest.raises(failure):
-        await MarkdownPlugin(storage).process_bundle(bundle)
-    monkeypatch.setattr(storage, "save_payload", real_save)
-    await pipeline.ingest([md_file.as_uri()])
+    # When both are ingested
+    both = [md_file.as_uri(), new_file.as_uri()]
+    if failure is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            await MarkdownPlugin(storage).process_bundle(
+                IngestionBundle(uris=both, storage=storage)
+            )
+    else:
+        bundle = await pipeline.ingest(both)
 
-    # Then the whole file is stored, once
-    chunks = _rows(
+        # Then the failure is named, and does not stop the new file
+        assert "could not be stored" in bundle.failures[md_file.as_uri()]
+        assert bundle.stored_uris == [new_file.as_uri()]
+        assert ("New.",) in _chunks(storage)
+
+    # Then the old version is whole
+    assert ("Old.",) in _chunks(storage)
+    assert ("One.",) not in _chunks(storage)
+
+    # When it is ingested once more, without the failure
+    monkeypatch.setattr(storage, "save_payload", real_save)
+    await pipeline.ingest(both)
+
+    # Then both files are stored whole, once
+    assert sorted(_chunks(storage)) == [("New.",), ("One.",), ("Two.",)]
+
+
+@pytest.mark.asyncio
+async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
+    storage, monkeypatch
+):
+    # Given a text that was sent in, and storage that then fails
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+    note = "note://1"
+    media_types = {note: "text/markdown"}
+
+    async def send(text):
+        return await pipeline.ingest(
+            [note], contents={note: text}, declared_media_types=media_types
+        )
+
+    await send("Old.")
+
+    def failing_save(*args, **kwargs):
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(storage, "save_payload", failing_save)
+
+    # When a new version is sent in
+    bundle = await send("New.")
+
+    # Then the sender hears of it, and the old text and its chunk still agree
+    assert bundle.failures == {note: "it could not be stored: disk is full"}
+    assert _chunks(storage) == [("Old.",)]
+    kept = "SELECT json_extract(metadata, '$._sent_text') FROM documents WHERE uri = ?"
+    assert _rows(storage, kept, (note,)) == [("Old.",)]
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_another_program_stores_first_is_stored_once(
+    storage, monkeypatch
+):
+    # Given another program that stores the same text just before this one does
+    async def ingest(adapter):
+        return await MarkdownPlugin(adapter).process_bundle(
+            IngestionBundle(
+                uris=["note://1"], contents={"note://1": "Same."}, storage=adapter
+            )
+        )
+
+    async def ingest_elsewhere():
+        other = StorageAdapter(storage.db_path)
+        other.initialize()
+        await ingest(other)
+        other.close()
+
+    begin = storage.transaction
+
+    def begin_too_late():
+        monkeypatch.undo()
+        with ThreadPoolExecutor() as elsewhere:
+            elsewhere.submit(asyncio.run, ingest_elsewhere()).result()
+        return begin()
+
+    monkeypatch.setattr(storage, "transaction", begin_too_late)
+
+    # When it is ingested
+    events = await ingest(storage)
+
+    # Then there is one copy, and it is the other program's
+    assert events == []
+    assert _chunks(storage) == [("Same.",)]
+    assert len(_rows(storage, "SELECT id FROM documents WHERE uri = 'note://1'")) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_text_does_not_wait_for_other_writers(storage):
+    # Given a stored text, and another program that is writing
+    texts = {"note://1": "Same."}
+    bundle = IngestionBundle(uris=list(texts), contents=texts, storage=storage)
+    await MarkdownPlugin(storage).process_bundle(bundle)
+    storage._conn.execute("PRAGMA busy_timeout = 0")
+    other = sqlite3.connect(storage.db_path)
+    other.execute("BEGIN IMMEDIATE")
+
+    # When the text is ingested again
+    await MarkdownPlugin(storage).process_bundle(bundle)
+    other.close()
+
+    # Then it is skipped, with nothing to wait for
+    assert bundle.failures == {}
+
+
+@pytest.mark.asyncio
+async def test_other_work_goes_on_during_a_batch(storage, tmp_path):
+    # Given a batch of a sent text and two files, and other work that watches it
+    files = [tmp_path / "1.md", tmp_path / "2.md"]
+    for file in files:
+        file.write_text(file.name)
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    seen = set()
+
+    async def watch():
+        while True:
+            stored = _rows(
+                storage,
+                "SELECT uri, json_extract(metadata, '$._sent_text') FROM documents "
+                "WHERE parent_id IS NULL",
+            )
+            seen.add(tuple(sorted(stored)))
+            await asyncio.sleep(0)
+
+    # When the batch is ingested meanwhile
+    watching = asyncio.create_task(watch())
+    await IngestionPipeline(registry, storage=storage).ingest(
+        ["note://1", *(file.as_uri() for file in files)],
+        contents={"note://1": "Sent."},
+        declared_media_types={"note://1": "text/markdown"},
+    )
+    watching.cancel()
+
+    # Then the other work got its turn after each file
+    [first, second] = [(file.as_uri(), None) for file in files]
+    assert {(first,), (first, second)} <= seen
+
+    # And it never saw the sent text without the whole of it
+    assert not any(("note://1", None) in stored for stored in seen)
+
+
+def _chunks(storage):
+    return _rows(
         storage,
         "SELECT json_extract(metadata, '$.chunk') FROM documents "
         "WHERE record_type = 'markdown_chunk' ORDER BY id",
     )
-    assert chunks == [("One.",), ("Two.",)]
