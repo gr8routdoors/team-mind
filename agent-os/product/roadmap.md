@@ -6,7 +6,7 @@
 
 **How the work is done:** a pull request either changes behavior or restructures code, never both. Each one is small enough to undo by itself, and `main` keeps working throughout. The tests run on every pull request.
 
-**How to read the statuses:** they were last checked on 2026-12-26 against `main` at ce68f0d, where the tests pass. **WORKS** means a test that drives the real server or command line proves the item. An item that works can still have a smaller *Still to do*.
+**How to read the statuses:** they were last checked on 2026-12-26 against `main` at 287610b, where the tests pass. **WORKS** means a test that drives the real server or command line proves the item. An item that works can still have a smaller *Still to do*.
 
 ## Phase 1: Core Information Architecture — SHIPPED
 
