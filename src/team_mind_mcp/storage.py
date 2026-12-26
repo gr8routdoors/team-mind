@@ -1,7 +1,9 @@
+import asyncio
+import json
 import re
 import sqlite3
-import json
 import struct
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -14,7 +16,11 @@ _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 SENT_TEXT = "_sent_text"
 
 # Another program, such as the command line, may be writing a large document.
-_SECONDS_TO_WAIT_FOR_LOCK = 30
+_SECONDS_TO_WAIT_FOR_LOCK = 10
+
+# A program that waits to write looks every 0.1 seconds whether it can.
+_SECONDS_BEFORE_A_PAUSE = 0.2
+_SECONDS_OF_A_PAUSE = 0.12
 
 
 class StorageAdapter:
@@ -32,6 +38,7 @@ class StorageAdapter:
         self.db_path = db_path
         self._conn = None
         self._in_step = False
+        self._seconds_written = 0.0
 
     def _get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=_SECONDS_TO_WAIT_FOR_LOCK)
@@ -183,11 +190,13 @@ class StorageAdapter:
                 # its turn, where a later upgrade of the lock could fail.
                 self._conn.execute("BEGIN IMMEDIATE")
                 self._in_step = True
+                started = time.monotonic()
                 try:
                     yield
                     self._require_open_step()
                 finally:
                     self._in_step = False
+                    self._seconds_written += time.monotonic() - started
             return
 
         self._require_open_step()
@@ -200,6 +209,17 @@ class StorageAdapter:
                 self._conn.execute("RELEASE inner_step")
             raise
         self._conn.execute("RELEASE inner_step")
+
+    async def let_others_write(self) -> None:
+        """Give other work a turn; call it after each source of a large batch.
+
+        Transactions that follow each other without a break would leave another
+        program no moment to write, so this pauses once enough time went into them.
+        """
+        pause = self._seconds_written >= _SECONDS_BEFORE_A_PAUSE
+        if pause:
+            self._seconds_written = 0.0
+        await asyncio.sleep(_SECONDS_OF_A_PAUSE if pause else 0)
 
     def _require_open_step(self) -> None:
         """Refuse to go on once SQLite has undone the step, as a full disk makes it."""

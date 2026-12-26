@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from dataclasses import replace
@@ -24,8 +23,6 @@ from team_mind_mcp.embedding import content_hash as _content_hash
 __all__ = ["MarkdownPlugin", "_mock_embed", "_content_hash"]
 
 logger = logging.getLogger(__name__)
-
-_PAUSE_SECONDS = 0.01
 
 
 class MarkdownPlugin(ToolProvider, IngestProcessor):
@@ -169,15 +166,17 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             # resolution for by-reference items.
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
-            # Trivial chunking by paragraphs
             source_hash = _content_hash(content)
+            if self._is_stored(bundle.storage, uri, source_hash):
+                continue
+
+            # Trivial chunking by paragraphs
             chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
             try:
                 # Until the new version is stored whole, the old one stays.
                 with bundle.storage.transaction():
-                    # The bundle's context can be out of date: another ingestion may
-                    # have stored this source while it was being read.
+                    # Another program may have stored this version just now.
                     if self._is_stored(bundle.storage, uri, source_hash):
                         continue
                     bundle.storage.delete_by_uri(
@@ -194,9 +193,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             doc_ids.extend(chunk_ids)
             processed_uris.append(uri)
             parent_doc_ids.append(parent_id)
-            # Without a pause, a large batch leaves other calls and other programs
-            # no chance to write.
-            await asyncio.sleep(_PAUSE_SECONDS)
+            await bundle.storage.let_others_write()
 
         if processed_uris:
             return [

@@ -1,6 +1,8 @@
 """Tests for writes that succeed or fail as one step."""
 
+import asyncio
 import sqlite3
+import time
 
 import pytest
 
@@ -76,6 +78,51 @@ def test_other_writers_wait_from_the_start_of_a_block(storage, tmp_path):
         with sqlite3.connect(tmp_path / "test.sqlite", timeout=0) as other:
             with pytest.raises(sqlite3.OperationalError, match="locked"):
                 other.execute("DELETE FROM documents")
+
+
+@pytest.mark.asyncio
+async def test_another_program_can_write_during_a_large_batch(storage, tmp_path):
+    # Given another program that wants to write
+    def write():
+        with sqlite3.connect(tmp_path / "test.sqlite", timeout=10) as other:
+            other.execute("DELETE FROM documents WHERE uri = 'note://none'")
+
+    writing = None
+
+    # When a batch goes on without an end
+    for number in range(5):
+        with storage.transaction():
+            _save(storage, f"note://{number}")
+            if writing is None:
+                writing = asyncio.create_task(asyncio.to_thread(write))
+            time.sleep(0.25)
+        await storage.let_others_write()
+
+    # Then the other program got its turn before the batch was done
+    assert writing.done()
+    await writing
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_writes_little_is_not_slowed_down(storage):
+    # Given a batch of small sources
+    started = time.monotonic()
+
+    # When each gives others a turn
+    for _ in range(100):
+        await storage.let_others_write()
+
+    # Then that takes no time to speak of
+    assert time.monotonic() - started < 0.1
+
+
+def test_a_program_waits_for_another_to_finish_writing(storage):
+    # Given a connection
+    # When asked how long it waits for the write lock
+    [[milliseconds]] = storage._conn.execute("PRAGMA busy_timeout")
+
+    # Then it is long enough for another program to store a large document
+    assert milliseconds == 10_000
 
 
 def test_a_block_that_sqlite_undid_cannot_go_on(storage, tmp_path):

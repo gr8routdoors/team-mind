@@ -11,6 +11,7 @@ Note: AC-004 (the mandatory-schema guard applied to ALL record types) lives in
 
 import asyncio
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -252,6 +253,60 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
     assert _chunks(storage) == [("Old.",)]
     kept = "SELECT json_extract(metadata, '$._sent_text') FROM documents WHERE uri = ?"
     assert _rows(storage, kept, (note,)) == [("Old.",)]
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_another_program_stores_first_is_stored_once(
+    storage, monkeypatch
+):
+    # Given another program that stores the same text just before this one does
+    async def ingest(adapter):
+        await MarkdownPlugin(adapter).process_bundle(
+            IngestionBundle(
+                uris=["note://1"], contents={"note://1": "Same."}, storage=adapter
+            )
+        )
+
+    async def ingest_elsewhere():
+        other = StorageAdapter(storage.db_path)
+        other.initialize()
+        await ingest(other)
+        other.close()
+
+    begin = storage.transaction
+
+    def begin_too_late():
+        monkeypatch.undo()
+        with ThreadPoolExecutor() as elsewhere:
+            elsewhere.submit(asyncio.run, ingest_elsewhere()).result()
+        return begin()
+
+    monkeypatch.setattr(storage, "transaction", begin_too_late)
+
+    # When it is ingested
+    await ingest(storage)
+
+    # Then there is one copy
+    assert _chunks(storage) == [("Same.",)]
+    assert len(_rows(storage, "SELECT id FROM documents WHERE uri = 'note://1'")) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unchanged_text_does_not_wait_for_other_writers(storage):
+    # Given a stored text, and another program that is writing
+    texts = {"note://1": "Same."}
+    bundle = IngestionBundle(uris=list(texts), contents=texts, storage=storage)
+    await MarkdownPlugin(storage).process_bundle(bundle)
+    storage._conn.execute("PRAGMA busy_timeout = 0")
+    other = sqlite3.connect(storage.db_path)
+    other.execute("BEGIN IMMEDIATE")
+
+    # When the text is ingested again
+    await MarkdownPlugin(storage).process_bundle(bundle)
+    other.close()
+
+    # Then it is skipped, with nothing to wait for
+    assert bundle.failures == {}
 
 
 @pytest.mark.asyncio
