@@ -209,14 +209,16 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
 async def test_a_file_is_stored_once_whichever_way_it_is_reached(
     team_mind, notes, tmp_path
 ):
-    # Given a file, a linked folder that leads to it, and a link to the file itself
+    # Given a file, a linked folder that leads to it, and two links to the file itself
     (notes / "keys.md").write_text(KEYS)
-    folder, link = tmp_path / "linked", tmp_path / "link.md"
+    folder, link, latest = (tmp_path / name for name in ("linked", "link.md", "latest"))
     folder.symlink_to(notes)
     link.symlink_to(notes / "keys.md")
+    latest.symlink_to(notes / "keys.md")
 
     # When the command and the server ingest it by every path
     paths = [notes / "keys.md", folder / "keys.md", notes / ".." / notes.name, folder]
+    paths.append(latest)
     for path in [*paths, link]:
         assert team_mind.run("ingest", str(path)).returncode == 0
     async with team_mind.server() as client:

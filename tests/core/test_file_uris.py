@@ -111,10 +111,12 @@ def test_every_path_to_a_file_gives_one_uri(tmp_path):
     for named in ("folder", "link"):
         assert ResourceResolver.resolve([(tmp_path / named).as_uri()]) == [uri]
 
-    # And a link to the file keeps its own name
-    link = tmp_path / "b.txt"
+    # And a link to the file keeps its own name, if that tells how to read it
+    link, latest = tmp_path / "b.txt", tmp_path / "latest"
     link.symlink_to(folder / "a.md")
+    latest.symlink_to("link/a.md")
     assert canonical_uri(link.as_uri()) == link.as_uri()
+    assert canonical_uri(latest.as_uri()) == uri
 
 
 @pytest.mark.parametrize("path", ["circle/a.md", "circle", "a%00b/c.md"])
