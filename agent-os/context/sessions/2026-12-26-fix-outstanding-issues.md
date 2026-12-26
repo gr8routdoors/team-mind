@@ -6,7 +6,7 @@
 
 ## Summary
 
-An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 63. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
+An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 63, except the few listed at the end. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
 
 ---
 
@@ -45,15 +45,15 @@ An audit compared the items marked as completed with the code. This session clos
 For Devon:
 
 - [ ] Should a new table keep the reasons that are given with ratings? They are accepted and not stored today (SPEC-004 STORY-003).
-- [ ] Some acceptance criteria no longer describe the code. Changing them needs Devon's approval: SPEC-001 S001 AC-001, S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004, S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005, S003 AC-006; SPEC-005 S003 AC-003 and AC-004; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004.
+- [ ] Some acceptance criteria no longer describe the code. Changing them needs Devon's approval: SPEC-001 S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004 (only its title), S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004.
 - [ ] `mission.md` presents the vetting of golden documents and the detection of contradictions as features. Neither exists yet.
 
 Known and left as they are:
 
-- [ ] Two stories are marked `failing`: SPEC-004 STORY-003 (reasons aren't kept) and SPEC-005 STORY-003 (`content_changed` is always `None`).
+- [ ] Two stories are marked `failing`, because the code doesn't do yet what they ask: SPEC-004 STORY-003 AC-006 (reasons aren't kept) and SPEC-005 STORY-003 AC-003 and AC-004 (`content_changed` is always `None`).
 - [ ] Without the model, a bulk ingestion tries the download again for every file.
 - [ ] `get_parent_aggregate_score` and `delete_by_id` are only called by tests.
-- [ ] A built-in Markdown plugin that was removed and added again is gone after a restart.
+- [ ] A built-in Markdown plugin that was removed and added again has its original settings after a restart, and the log has a warning about it.
 - [ ] The roadmap's statuses wait for PR 26.
 
 ---
