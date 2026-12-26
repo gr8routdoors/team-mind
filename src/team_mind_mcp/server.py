@@ -399,6 +399,10 @@ class PluginRegistry:
                 result.append(proc)
         return result
 
+    def get_semantic_types(self, processor: IngestProcessor) -> list[str]:
+        """The semantic types a processor receives. With none it isn't enabled."""
+        return self._processor_semantic_types.get(processor.name) or []
+
     def get_media_types(self, processor: IngestProcessor) -> list[str] | None:
         """The media types a processor receives, or None for all of them."""
         return self._processor_media_types.get(

@@ -173,7 +173,10 @@ class LifecyclePlugin(ToolProvider):
             ),
             Tool(
                 name="list_plugins",
-                description="List all registered plugins and their status.",
+                description=(
+                    "List all registered plugins and their status. One that processes "
+                    "documents is enabled once it has semantic types to receive."
+                ),
                 inputSchema={"type": "object", "properties": {}},
             ),
         ]
@@ -270,6 +273,13 @@ class LifecyclePlugin(ToolProvider):
         }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
+    def _status(self, plugin: Any) -> dict[str, Any]:
+        """Whether the plugin is enabled, and what a processor is enabled for."""
+        if not isinstance(plugin, IngestProcessor):
+            return {"enabled": True}
+        semantic_types = self.registry.get_semantic_types(plugin)
+        return {"enabled": bool(semantic_types), "semantic_types": semantic_types}
+
     async def _list(self) -> list[TextContent]:
         plugins = []
 
@@ -282,6 +292,7 @@ class LifecyclePlugin(ToolProvider):
                     "name": pname,
                     "plugin_type": PluginLoader.get_plugin_type(provider),
                     "tools": tools,
+                    **self._status(provider),
                     "source": "runtime",
                 }
             )
@@ -294,6 +305,7 @@ class LifecyclePlugin(ToolProvider):
                         "name": proc.name,
                         "plugin_type": PluginLoader.get_plugin_type(proc),
                         "tools": [],
+                        **self._status(proc),
                         "source": "runtime",
                     }
                 )
@@ -307,6 +319,7 @@ class LifecyclePlugin(ToolProvider):
                         "name": obs.name,
                         "plugin_type": PluginLoader.get_plugin_type(obs),
                         "tools": [],
+                        **self._status(obs),
                         "event_filter": {
                             "plugins": ef.plugins,
                             "record_types": ef.record_types,
