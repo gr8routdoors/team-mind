@@ -6,6 +6,7 @@ Decoding stays in the plugin; the framework only threads the inline content and
 the declared media_type through the bundle. One test per acceptance criterion.
 """
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -455,6 +456,49 @@ def test_tool_schemas_have_no_top_level_combinator() -> None:
     # Then no tool uses one
     for tool in tools:
         assert not {"anyOf", "oneOf", "allOf"} & tool.inputSchema.keys(), tool.name
+
+
+class _Replacer(_TrackingProcessor):
+    """Replaces its record each time, and may keep a copy of the text in it."""
+
+    def __init__(self, proc_name: str, keeps_text: bool = False):
+        super().__init__(proc_name)
+        self._keeps_text = keeps_text
+
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        for uri, text in bundle.contents.items():
+            await asyncio.sleep(0)  # The other plugins start before this one stores.
+            metadata = {"local_payload": text} if self._keeps_text else {}
+            bundle.storage.delete_by_uri(uri, self.name, "note")
+            bundle.storage.save_payload(uri, metadata, [0.0] * 768, self.name, "note")
+        return []
+
+
+@pytest.mark.parametrize(
+    "processors",
+    [[_Replacer("one")], [_Replacer("keeper", keeps_text=True), _Replacer("two")]],
+    ids=["one plugin", "next to a plugin that keeps the text itself"],
+)
+@pytest.mark.asyncio
+async def test_a_second_text_takes_the_place_of_the_first(tmp_path, processors) -> None:
+    # Given plugins that replace what they stored each time
+    storage = StorageAdapter(str(tmp_path / "db.sqlite"))
+    storage.initialize()
+    registry = PluginRegistry()
+    for processor in processors:
+        registry.register(processor, semantic_types=["*"])
+
+    # When two texts are sent in for one address, one after the other
+    for text in ("First.", "Second."):
+        await IngestionPipeline(registry, storage=storage).ingest(
+            ["note://1"],
+            contents={"note://1": text},
+            declared_media_types={"note://1": "text/plain"},
+        )
+
+    # Then the second one is kept
+    assert set(storage.read_sent_texts("note://1").values()) == {"Second."}
+    storage.close()
 
 
 @pytest.mark.asyncio
