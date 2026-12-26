@@ -546,7 +546,8 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 - `content` is a string, so this carries text. Binary formats still need a reference.
 - When `content` is present the pipeline uses it directly — **no fetch** — and `media_type` is **required** (an inline URI has no extension to infer from). The `uri` is still the identity key. Case and parameters in `media_type` are ignored (`Text/Markdown; charset=utf-8` counts as `text/markdown`).
 - If no enabled processor accepts an inline item, nothing is stored and the reply names it.
-- One `uri` given twice with different sources (two contents, or a content and a reference) is an error. Listing the same reference twice ingests it once.
+- One `uri` given twice with different sources (two contents, or a content and a reference) is rejected. Listing the same reference twice ingests it once.
+- Each item is judged by itself. One that is rejected or cannot be read, such as a missing file, is named in the reply with the reason, and the rest of the batch goes ahead.
 - Omit `content` and the item is fetched by reference as before.
 - Inline content is threaded to your processor via `bundle.contents[uri]` (and the declared media type via `bundle.declared_media_types[uri]`). **Decoding stays in your plugin** — there is no framework decoder or intermediate representation; use standard Python libraries.
 - The caller may hold the only other copy, so the pipeline keeps inline text for you. After your processor runs, it adds the text to the record you stored under the item's URI, or to the oldest if there are several, under the reserved metadata key `_sent_text`. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, so leave out of your events any URI that you skipped or couldn't read. If you give the record a `local_payload`, that is kept instead.
