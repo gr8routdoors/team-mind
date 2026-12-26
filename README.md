@@ -81,7 +81,7 @@ A database is a folder with several SQLite files. `my-project-brain.sqlite` is t
 
 ### The Search Model
 
-The first ingest or search downloads the search model from huggingface.co, about 440 MB. That happens once. On a computer that can't download it, set `TEAM_MIND_MODEL_DIR` to a folder with the model's `tokenizer.json` and `onnx/model.onnx`.
+The first ingest or search downloads the search model from huggingface.co, about 440 MB. That happens once. If it fails, a running server tries it again after a minute at the earliest. On a computer that can't download it, set `TEAM_MIND_MODEL_DIR` to a folder with the model's `tokenizer.json` and `onnx/model.onnx`.
 
 A database from before Team Mind searched by meaning has to be rebuilt once. Until then a search says so. The records, their ids and their ratings stay as they are:
 

@@ -135,6 +135,35 @@ async def test_an_image_next_to_a_note_is_left_alone(tmp_path, tenants):
 
 
 @pytest.mark.asyncio
+async def test_many_files_try_a_missing_model_once(tmp_path, tenants, monkeypatch):
+    # Given several notes, and a computer that can't download the search model
+    downloads = []
+
+    def fail(repository, file, **options):
+        downloads.append(file)
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(embedding, "hf_hub_download", fail)
+    monkeypatch.setattr(embedding, "_failed_download", None)
+    monkeypatch.delenv(embedding.MODEL_FOLDER_VARIABLE)
+    embedding._load_model_from.cache_clear()
+    notes = [tmp_path / f"{number}.md" for number in range(5)]
+    for note in notes:
+        note.write_text(f"Note {note.name}")
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+
+    # When they are ingested together
+    pipeline = IngestionPipeline(registry, tenant_manager=tenants)
+    bundle = await pipeline.ingest([note.as_uri() for note in notes])
+
+    # Then each one is reported with the reason, after a single try
+    assert set(bundle.failures) == {note.as_uri() for note in notes}
+    assert all("no network" in reason for reason in bundle.failures.values())
+    assert len(downloads) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_long_document_is_embedded_in_the_background(tenants, monkeypatch):
     # Given a document with many paragraphs
     text = "\n\n".join(f"Paragraph {number}." for number in range(200))
