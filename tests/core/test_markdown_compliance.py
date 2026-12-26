@@ -9,6 +9,7 @@ Note: AC-004 (the mandatory-schema guard applied to ALL record types) lives in
 ``test_submittable_registration.py`` alongside the other registration-guard ACs.
 """
 
+import asyncio
 import sqlite3
 
 import pytest
@@ -251,6 +252,27 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
     assert _chunks(storage) == [("Old.",)]
     kept = "SELECT json_extract(metadata, '$._sent_text') FROM documents WHERE uri = ?"
     assert _rows(storage, kept, (note,)) == [("Old.",)]
+
+
+@pytest.mark.asyncio
+async def test_other_work_goes_on_between_the_documents_of_a_batch(storage):
+    # Given a batch of texts, and other work that looks at what is stored
+    texts = {f"note://{number}": f"Text {number}." for number in range(3)}
+    bundle = IngestionBundle(uris=list(texts), contents=texts, storage=storage)
+    seen = set()
+
+    async def look():
+        while True:
+            seen.add(len(_chunks(storage)))
+            await asyncio.sleep(0)
+
+    # When the batch is ingested meanwhile
+    looking = asyncio.create_task(look())
+    await MarkdownPlugin(storage).process_bundle(bundle)
+    looking.cancel()
+
+    # Then the other work got its turn after each document
+    assert {1, 2} <= seen
 
 
 def _chunks(storage):

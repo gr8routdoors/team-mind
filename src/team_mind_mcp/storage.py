@@ -13,6 +13,9 @@ _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 # the pipeline; a plugin that keeps a text itself uses ``local_payload``.
 SENT_TEXT = "_sent_text"
 
+# Another program, such as the command line, may be writing a large document.
+_SECONDS_TO_WAIT_FOR_LOCK = 30
+
 
 class StorageAdapter:
     """Embedded SQLite storage for tracking documents and vector embeddings."""
@@ -28,9 +31,10 @@ class StorageAdapter:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._conn = None
+        self._in_step = False
 
     def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=_SECONDS_TO_WAIT_FOR_LOCK)
         # Otherwise a transaction that outgrows SQLite's cache locks out every other
         # program that wants to read, until it ends.
         conn.execute("PRAGMA cache_spill = OFF")
@@ -173,24 +177,34 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        if not self._conn.in_transaction:
+        if not self._in_step:
             with self._conn:
                 # Taking the write lock at once makes another program's write wait
                 # its turn, where a later upgrade of the lock could fail.
                 self._conn.execute("BEGIN IMMEDIATE")
-                yield
+                self._in_step = True
+                try:
+                    yield
+                    self._require_open_step()
+                finally:
+                    self._in_step = False
             return
 
+        self._require_open_step()
         self._conn.execute("SAVEPOINT inner_step")
         try:
             yield
         except BaseException:
-            # A full disk, for one, makes SQLite undo the whole transaction itself.
             if self._conn.in_transaction:
                 self._conn.execute("ROLLBACK TO inner_step")
                 self._conn.execute("RELEASE inner_step")
             raise
         self._conn.execute("RELEASE inner_step")
+
+    def _require_open_step(self) -> None:
+        """Refuse to go on once SQLite has undone the step, as a full disk makes it."""
+        if not self._conn.in_transaction:
+            raise sqlite3.OperationalError("an earlier error undid this whole step")
 
     def save_parent(
         self,

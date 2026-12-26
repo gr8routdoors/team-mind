@@ -68,6 +68,32 @@ def test_an_inner_block_that_fails_undoes_only_itself(storage, tmp_path):
     assert _stored(tmp_path) == ["note://1", "note://3"]
 
 
+def test_other_writers_wait_from_the_start_of_a_block(storage, tmp_path):
+    # Given a block that has written nothing yet
+    with storage.transaction():
+        # When another program wants to write
+        # Then it is not its turn
+        with sqlite3.connect(tmp_path / "test.sqlite", timeout=0) as other:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("DELETE FROM documents")
+
+
+def test_a_block_that_sqlite_undid_cannot_go_on(storage, tmp_path):
+    # Given a block in which SQLite itself undoes everything, unnoticed
+    for goes_on in (True, False):
+        with pytest.raises(sqlite3.OperationalError, match="undid this whole step"):
+            with storage.transaction():
+                _save(storage, "note://1")
+                storage._conn.execute("ROLLBACK")
+
+                # When it writes more, or ends as if all was well
+                if goes_on:
+                    _save(storage, "note://2")
+
+        # Then it fails, and nothing of it is stored
+        assert _stored(tmp_path) == []
+
+
 def test_an_error_survives_when_sqlite_undoes_everything(storage, tmp_path):
     # Given an inner block in which SQLite itself ends the transaction
     # When it raises

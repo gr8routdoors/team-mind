@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from dataclasses import replace
@@ -23,6 +24,8 @@ from team_mind_mcp.embedding import content_hash as _content_hash
 __all__ = ["MarkdownPlugin", "_mock_embed", "_content_hash"]
 
 logger = logging.getLogger(__name__)
+
+_PAUSE_SECONDS = 0.01
 
 
 class MarkdownPlugin(ToolProvider, IngestProcessor):
@@ -161,36 +164,27 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     bundle.failures[uri] = f"it could not be read: {error}"
                     continue
 
-            # Another ingestion may have stored this source while it was being
-            # read, so the bundle's context can be out of date by now.
-            existing = bundle.storage.lookup_existing_docs(
-                uri, self.name, "markdown_source"
-            )
-            current_hash = _content_hash(content)
-            if any(
-                document["content_hash"] == current_hash
-                and document["plugin_version"] == self.version
-                for document in existing
-            ):
-                continue
-
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
             # resolution for by-reference items.
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
             # Trivial chunking by paragraphs
+            source_hash = _content_hash(content)
             chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
             try:
                 # Until the new version is stored whole, the old one stays.
                 with bundle.storage.transaction():
-                    if existing:
-                        bundle.storage.delete_by_uri(
-                            uri, plugin=self.name, record_type="markdown_source"
-                        )
+                    # The bundle's context can be out of date: another ingestion may
+                    # have stored this source while it was being read.
+                    if self._is_stored(bundle.storage, uri, source_hash):
+                        continue
+                    bundle.storage.delete_by_uri(
+                        uri, plugin=self.name, record_type="markdown_source"
+                    )
                     parent_id, chunk_ids = self._store(
-                        bundle, uri, chunks, current_hash, media_type
+                        bundle, uri, chunks, source_hash, media_type
                     )
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
@@ -200,6 +194,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             doc_ids.extend(chunk_ids)
             processed_uris.append(uri)
             parent_doc_ids.append(parent_id)
+            # Without a pause, a large batch leaves other calls and other programs
+            # no chance to write.
+            await asyncio.sleep(_PAUSE_SECONDS)
 
         if processed_uris:
             return [
@@ -221,6 +218,16 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 ),
             ]
         return []
+
+    def _is_stored(self, storage: StorageAdapter, uri: str, source_hash: str) -> bool:
+        """Whether this version of a source is stored, by this version of the plugin."""
+        return any(
+            document["content_hash"] == source_hash
+            and document["plugin_version"] == self.version
+            for document in storage.lookup_existing_docs(
+                uri, self.name, "markdown_source"
+            )
+        )
 
     def _store(
         self,
