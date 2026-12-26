@@ -409,6 +409,77 @@ async def test_registering_again_changes_the_media_types(lifecycle):
     assert lifecycle.registry.get_processors_for_semantic_types([]) == [processor]
 
 
+class PricedProcessor(sample_plugins.SampleIngestProcessor, IngestObserver):
+    """Processes documents, hears events and needs a setting."""
+
+    def __init__(self, *, currency):
+        self.currency = currency
+
+
+@pytest.mark.asyncio
+async def test_new_types_leave_the_other_settings_alone(lifecycle):
+    # Given a plugin with a config and an event filter
+    settings = {
+        "module_path": f"{__name__}.PricedProcessor",
+        "config": {"currency": "EUR"},
+        "event_filter": {"plugins": ["markdown_plugin"]},
+    }
+    first = {**settings, "semantic_types": ["designs"]}
+    await lifecycle.call_tool("register_plugin", first)
+
+    # When it is registered again with other types
+    again = {**settings, "semantic_types": ["notes"]}
+    await lifecycle.call_tool("register_plugin", again)
+
+    # Then it starts with the same config and filter the next time
+    [record] = lifecycle.storage.get_enabled_plugin_records()
+    assert record["config"] == settings["config"]
+    assert record["event_filter"] == settings["event_filter"]
+    assert record["semantic_types"] == ["notes"]
+
+
+@pytest.mark.asyncio
+async def test_new_types_come_with_no_other_change(lifecycle):
+    # Given a plugin without an event filter
+    first = {
+        "module_path": f"{__name__}.PricedProcessor",
+        "config": {"currency": "EUR"},
+        "semantic_types": ["designs"],
+    }
+    await lifecycle.call_tool("register_plugin", first)
+
+    # When it is registered with new types, an empty filter and another config
+    again = {"config": {"currency": "USD"}, "event_filter": {}, "semantic_types": ["*"]}
+    with pytest.raises(ValueError, match="its config and event_filter, unregister"):
+        await lifecycle.call_tool("register_plugin", {**first, **again})
+
+    # Then nothing changes
+    [record] = lifecycle.storage.get_enabled_plugin_records()
+    assert record["semantic_types"] == ["designs"]
+
+
+@pytest.mark.asyncio
+async def test_new_types_keep_an_old_empty_list_of_media_types_harmless(lifecycle):
+    # Given a processor stored when an empty list of media types meant all of them
+    lifecycle.storage.save_plugin_record(
+        plugin_name="sample_ingest_processor",
+        plugin_type="ingest_processor",
+        module_path=_PROCESSOR,
+        semantic_types=["designs"],
+        supported_media_types=[],
+    )
+    load_persisted_plugins(lifecycle.storage, lifecycle.registry)
+    [processor] = lifecycle.registry.get_ingest_processors()
+
+    # When it is given another semantic type
+    await lifecycle.call_tool(
+        "register_plugin", {"module_path": _PROCESSOR, "semantic_types": ["notes"]}
+    )
+
+    # Then it still receives every media type
+    assert lifecycle.registry.get_media_types(processor) is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("again", "error"),

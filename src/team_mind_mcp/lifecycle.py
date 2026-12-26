@@ -121,7 +121,7 @@ class LifecyclePlugin(ToolProvider):
                 description=(
                     "Dynamically register a new plugin from a Python module path. "
                     "Call it again for a registered plugin with other semantic_types "
-                    "or supported_media_types to change those."
+                    "or supported_media_types to change those. Give the same config."
                 ),
                 inputSchema={
                     "type": "object",
@@ -263,7 +263,8 @@ class LifecyclePlugin(ToolProvider):
     def _change_types(self, plugin: Any, arguments: dict) -> list[TextContent]:
         """Give a registered processor the types it is registered with now.
 
-        Options that are left out stay as they are.
+        Options that are left out stay as they are. The config counts as left out
+        when it is empty.
 
         Raises:
             ValueError: If there is nothing to change, or something else to change.
@@ -276,9 +277,10 @@ class LifecyclePlugin(ToolProvider):
         changed = {
             option
             for option in ("config", "event_filter", *_TYPE_OPTIONS)
-            if option in arguments
-            and (arguments[option] or None) != (record[option] or None)
+            if option in arguments and arguments[option] != record[option]
         }
+        if not arguments.get("config"):
+            changed.discard("config")
         if not changed:
             raise ValueError(registered)
         fixed = sorted(changed.difference(_TYPE_OPTIONS))
@@ -446,8 +448,7 @@ def load_persisted_plugins(
             registry.register(
                 plugin,
                 semantic_types=record.get("semantic_types"),
-                # An empty list was accepted before it had an effect.
-                supported_media_types=record.get("supported_media_types") or None,
+                supported_media_types=record.get("supported_media_types"),
                 event_filter=_stored_event_filter(
                     record["plugin_name"], record.get("event_filter")
                 ),
