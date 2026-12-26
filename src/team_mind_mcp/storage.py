@@ -1282,8 +1282,10 @@ class StorageAdapter:
                 (f"$.{SENT_TEXT}", text, stored[0][0]),
             )
 
-    def read_root_metadata(self, uri: str, plugin: str) -> list[tuple[int, str]]:
-        """Return the id and metadata of each document that a plugin has under a URI.
+    def read_stored_state(self, uri: str, plugin: str) -> list[tuple[Any, ...]]:
+        """Return what a plugin has stored under a URI, to see later if it changed.
+
+        There is one entry for each document, with its id, hash and metadata.
 
         A text that was sent in is left out, so what is returned changes only when
         the plugin writes.
@@ -1291,7 +1293,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
         return self._conn.execute(
-            "SELECT id, json_remove(metadata, ?) "
+            "SELECT id, content_hash, json_remove(metadata, ?) "
             "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
             "WHERE uri = ? AND plugin = ? AND parent_id IS NULL ORDER BY id",
             (f"$.{SENT_TEXT}", uri, plugin),

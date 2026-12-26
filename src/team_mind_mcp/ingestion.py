@@ -371,21 +371,21 @@ class IngestionPipeline:
         The caller may hold the only other copy of that text, so it is kept with
         whatever the processor stored, even when the processor fails halfway. If it
         failed before it changed anything, an earlier text still fits what is stored,
-        and stays. A text sent in earlier is dropped once the processor reports that it stored
-        the URI's content from the source. No report can mean that the source
-        couldn't be read, and then the text may be the only copy.
+        and stays. A text sent in earlier is dropped once the processor reports that
+        it stored the URI's content from the source. No report can mean that the
+        source couldn't be read, and then the text may be the only copy.
         """
         storage = bundle.storage
         before = {}
         if storage is not None:
             for uri in bundle.contents:
-                before[uri] = storage.read_root_metadata(uri, processor.name)
+                before[uri] = storage.read_stored_state(uri, processor.name)
         try:
             events = await processor.process_bundle(bundle)
         except BaseException:
             if storage is not None:
                 for uri, text in bundle.contents.items():
-                    now = storage.read_root_metadata(uri, processor.name)
+                    now = storage.read_stored_state(uri, processor.name)
                     storage.keep_sent_text(
                         uri, processor.name, text, replace=now != before[uri]
                     )
