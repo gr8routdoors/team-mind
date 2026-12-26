@@ -1,6 +1,8 @@
 import argparse
 import os
 import sys
+from fnmatch import fnmatch
+
 import anyio
 from pathlib import Path
 
@@ -121,22 +123,22 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     pipeline = IngestionPipeline(gateway.registry, tenant_manager=tenant_manager)
 
-    # Flatten targets if recursive
+    # List the files in each folder
     final_uris = []
 
     for t in args.targets:
         target_path = Path(t).resolve()
+        name = Path(os.path.abspath(t)).name
+        if _is_excluded(Path(name), args.exclude):
+            continue
         if target_path.is_dir():
-            if args.recursive:
-                # Walk the directory
-                for file_path in target_path.rglob("*"):
-                    if file_path.is_file():
-                        final_uris.append(file_path.as_uri())
-            else:
-                print(
-                    f"Skipping directory {target_path} since --recursive is off",
-                    file=sys.stderr,
-                )
+            found = target_path.rglob("*") if args.recursive else target_path.iterdir()
+            final_uris.extend(
+                path.as_uri()
+                for path in found
+                if path.is_file()
+                and not _is_excluded(path.relative_to(target_path), args.exclude)
+            )
         elif target_path.is_file():
             final_uris.append(target_path.as_uri())
         elif t.startswith("http://") or t.startswith("https://"):
@@ -146,6 +148,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     print(f"Resolved {len(final_uris)} URIs.", file=sys.stderr)
     if not final_uris:
+        print("There is nothing to ingest.", file=sys.stderr)
         return 1
 
     try:
@@ -162,6 +165,21 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     if bundle is None or bundle.failures or bundle.plugin_errors:
         return 1
     return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
+
+
+def _is_excluded(path: Path, patterns: list[str]) -> bool:
+    """Whether a file is left out, by its path within the folder that was named.
+
+    A pattern can stand for the file or for a folder that it is in, and can give
+    either its name or its whole path.
+    """
+    file_and_folders = [path, *path.parents[:-1]]
+    return any(
+        fnmatch(name, os.path.normpath(pattern))
+        for pattern in patterns
+        for each in file_and_folders
+        for name in (each.name, str(each))
+    )
 
 
 def _reliability(text: str) -> float:
@@ -197,12 +215,19 @@ def main() -> int:
     )
     ingest_parser.add_argument(
         "--recursive",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
-        help="Recursively walk directories",
+        help="Ingest the files in subfolders too",
     )
     ingest_parser.add_argument(
-        "--exclude", type=str, action="append", help="Glob patterns to exclude"
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PATTERN",
+        help=(
+            "Leave out the files and folders whose name, or path within the target, "
+            "matches this pattern, such as 'draft-*'. Repeatable."
+        ),
     )
     ingest_parser.add_argument(
         "--semantic-type",

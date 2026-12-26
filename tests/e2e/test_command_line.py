@@ -115,22 +115,43 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@known_gap("--exclude is accepted and ignored")
+@pytest.mark.parametrize(
+    "pattern", ["draft-*", "sea", "sea/*.md", "sea/deep", "sea/deep/", "./sea"]
+)
 @pytest.mark.asyncio
-async def test_excluded_files_are_left_out(team_mind, notes):
-    # Given two files
+async def test_excluded_files_are_left_out(team_mind, notes, pattern):
+    # Given two files, one of them in a subfolder
     (notes / "keys.md").write_text(KEYS)
-    (notes / "draft-whales.md").write_text(WHALES)
+    (notes / "sea" / "deep").mkdir(parents=True)
+    (notes / "sea" / "deep" / "draft-whales.md").write_text(WHALES)
 
     # When one of them is excluded by a pattern
-    done = team_mind.run("ingest", str(notes), "--exclude", "draft-*")
+    done = team_mind.run("ingest", str(notes), "--exclude", pattern)
 
     # Then only the other is stored
     assert done.returncode == 0, done.stderr
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@known_gap("--recursive is always on")
+@pytest.mark.asyncio
+async def test_what_is_named_can_be_excluded_too(team_mind, notes):
+    # Given two files, one behind a link, and a folder with a third
+    (notes / "keys.md").write_text(KEYS)
+    (notes / "whales.md").write_text(WHALES)
+    (notes / "draft.md").symlink_to(notes / "whales.md")
+    (notes / "archive").mkdir()
+    (notes / "archive" / "old.md").write_text("Old")
+
+    # When they are named, as a shell does for "notes/*", with two patterns
+    targets = [str(notes / name) for name in ("keys.md", "draft.md", "archive")]
+    exclude = ("--exclude", "draft*", "--exclude", "archive")
+    done = team_mind.run("ingest", *targets, *exclude)
+
+    # Then only what matches neither is stored
+    assert done.returncode == 0, done.stderr
+    assert await stored_chunks(team_mind) == {KEYS}
+
+
 @pytest.mark.asyncio
 async def test_recursion_can_be_turned_off(team_mind, notes):
     # Given a folder with a file, and a subfolder with another
