@@ -148,7 +148,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         doc_ids: list[int] = []
         parent_doc_ids: list[int] = []
 
-        for uri in bundle.uris:
+        # The pipeline keeps each text that was sent in once this method returns.
+        # So these come last, with no pause in which a newer text could arrive.
+        for uri in sorted(bundle.uris, key=bundle.contents.__contains__):
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
             # read the file or web page that it names.
@@ -192,7 +194,8 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             doc_ids.extend(chunk_ids)
             processed_uris.append(uri)
             parent_doc_ids.append(parent_id)
-            await bundle.storage.let_others_write()
+            if uri not in bundle.contents:
+                await bundle.storage.let_others_write()
 
         if processed_uris:
             return [

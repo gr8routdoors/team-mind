@@ -311,24 +311,40 @@ async def test_an_unchanged_text_does_not_wait_for_other_writers(storage):
 
 
 @pytest.mark.asyncio
-async def test_other_work_goes_on_between_the_documents_of_a_batch(storage):
-    # Given a batch of texts, and other work that looks at what is stored
-    texts = {f"note://{number}": f"Text {number}." for number in range(3)}
-    bundle = IngestionBundle(uris=list(texts), contents=texts, storage=storage)
+async def test_other_work_goes_on_during_a_batch(storage, tmp_path):
+    # Given a batch of a sent text and two files, and other work that watches it
+    files = [tmp_path / "1.md", tmp_path / "2.md"]
+    for file in files:
+        file.write_text(file.name)
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
     seen = set()
 
-    async def look():
+    async def watch():
         while True:
-            seen.add(len(_chunks(storage)))
+            stored = _rows(
+                storage,
+                "SELECT uri, json_extract(metadata, '$._sent_text') FROM documents "
+                "WHERE parent_id IS NULL",
+            )
+            seen.add(tuple(sorted(stored)))
             await asyncio.sleep(0)
 
     # When the batch is ingested meanwhile
-    looking = asyncio.create_task(look())
-    await MarkdownPlugin(storage).process_bundle(bundle)
-    looking.cancel()
+    watching = asyncio.create_task(watch())
+    await IngestionPipeline(registry, storage=storage).ingest(
+        ["note://1", *(file.as_uri() for file in files)],
+        contents={"note://1": "Sent."},
+        declared_media_types={"note://1": "text/markdown"},
+    )
+    watching.cancel()
 
-    # Then the other work got its turn after each document
-    assert {1, 2} <= seen
+    # Then the other work got its turn after each file
+    [first, second] = [(file.as_uri(), None) for file in files]
+    assert {(first,), (first, second)} <= seen
+
+    # And it never saw the sent text without the whole of it
+    assert not any(("note://1", None) in stored for stored in seen)
 
 
 def _chunks(storage):

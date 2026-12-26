@@ -904,7 +904,7 @@ for uri in bundle.uris:
 
 > **If your plugin awaits while it reads,** another ingestion of the same source can finish in the meantime, and the context no longer tells the truth. After the last `await`, look up what is stored with `bundle.storage.lookup_existing_docs(uri, self.name, "document_source")` and decide by the `content_hash` and `plugin_version` of those rows. MarkdownPlugin does this, because it waits for web pages. Another program, such as the command line, can store the source at any moment. To avoid replacing it with the same thing, look once more inside the `transaction()`, where nobody else can write.
 
-> **Give others a turn.** While your transaction runs, no other program can write. After each source, `await bundle.storage.let_others_write()`. It pauses only when a large batch has been writing for a while.
+> **Give others a turn.** While your transaction runs, no other program can write. After each source that you read yourself, `await bundle.storage.let_others_write()`. It pauses only when a large batch has been writing for a while. Handle the texts in `bundle.contents` last and without an `await`: the pipeline keeps each whole text once `process_bundle` returns, and a newer text that arrives in between would be mixed up with the older one.
 
 > **Which hash is it?** For a parent, `previous_content_hash` is whatever you stored on it, so a hash of the raw source works. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the raw source.
 

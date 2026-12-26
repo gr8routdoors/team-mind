@@ -352,11 +352,9 @@ class IngestionPipeline:
             for uri, text in bundle.contents.items():
                 if uri not in bundle.failures:
                     storage.keep_sent_text(uri, processor.name, text)
-                    await storage.let_others_write()
             reported = {uri for event in events or [] for uri in event.uris}
             for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
                 storage.keep_sent_text(uri, processor.name, None)
-                await storage.let_others_write()
         return events
 
     async def _run_processors(
