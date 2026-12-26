@@ -337,6 +337,7 @@ The `documents` table is shared, but your data is yours:
 - The `uri` column identifies the record. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).
 - **A record's identity is `(uri, plugin, record_type)`.** `write_record` keeps one record per identity: a second write to the same three updates the first. When one source yields several records of one type, give each its own URI (`file:///d.md#chunk-0`, `file:///d.md#chunk-1`).
 - **File URIs reach your processor percent-escaped**, as `Path.as_uri()` writes them (`file:///my%20notes.md`), also when they come with inline content. A caller may leave spaces and accents as they are, but has to write a `#`, `?` or `%` in a name as `%23`, `%3F` or `%25`. To open a file URI, use `path_from_uri` from `team_mind_mcp.file_uris`, not the text after `file://`.
+- **A file has one address, whichever path leads to it.** `..` and linked folders are resolved first, also for `submit_structured`, whose reply still names the address as the caller wrote it. A link to a file is a document of its own, because its name tells how to read it. Only the `ingest` command, when it is given a link whose name has no known extension (`latest`), stores the file that the link leads to. If a linked folder is pointed elsewhere (`current` from `v1` to `v2`), its files get new addresses, and the documents under the old ones stay.
 
 ## Querying Data (Yours or Other Plugins')
 
@@ -1098,7 +1099,7 @@ Several things can be stored under one URI, and the reply holds all of them, eac
   - The live source isn't read if every plugin that ingested it keeps a `local_payload`. If the source is gone, the call returns an error, or says so beside what is left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
 - **Every other record** follows. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`.
 
-Texts that are the same come back once. A `file:` URI also finds what is stored under its escaped spelling (`%20` for a space), and that comes first. If nothing is stored under the address of a part of a file or web page (`#part`), the document that it is a part of is looked up. Ingesting such an address without a text stores the whole file or page. A text sent in under it stays a document of its own, next to the file's. A tombstoned record is left out while anything else is stored there.
+Texts that are the same come back once. A `file:` URI also finds what is stored under its canonical address (`%20` for a space, and no `..` or linked folder in the path), and that comes first. If nothing is stored under the address of a part of a file or web page (`#part`), the document that it is a part of is looked up. Ingesting such an address without a text stores the whole file or page. A text sent in under it stays a document of its own, next to the file's. A tombstoned record is left out while anything else is stored there.
 
 When there is no text to send back for a document (`service://billing`), its records come back as JSON too.
 

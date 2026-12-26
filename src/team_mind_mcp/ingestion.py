@@ -151,7 +151,7 @@ class ResourceResolver:
                 next(path.iterdir(), None)  # rglob hides that it can't be listed.
                 for file_path in path.rglob("*"):
                     if file_path.is_file():
-                        resolved.append(file_path.as_uri())
+                        resolved.append(canonical_uri(file_path.as_uri()))
         return list(dict.fromkeys(resolved))
 
     @staticmethod
@@ -557,7 +557,7 @@ class IngestionPipeline:
         errors = validate_record(record, RECORD_SCHEMA)
         if errors:
             return None, errors
-        uri, record_type = record["uri"], record["record_type"]
+        uri, record_type = canonical_uri(record["uri"]), record["record_type"]
         if not uri:
             return None, ["A record requires a non-empty 'uri'."]
 

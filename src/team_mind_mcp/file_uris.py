@@ -29,17 +29,21 @@ def canonical_uri(uri: str) -> str:
     """Return the one spelling of a file URI that documents are stored under.
 
     A path with a space or an accent can be written escaped or as it is. Both
-    name the same file, so both have to give the same document. The result is
-    spelled as :meth:`pathlib.Path.as_uri` spells it. Any other URI, and one
-    that names no absolute path on this computer, is returned unchanged.
+    name the same file, so both have to give the same document. The same goes for
+    a path through ``..`` or a linked folder. A link to a file is a document of its
+    own, though, because its name tells how to read it. The result is spelled as
+    :meth:`pathlib.Path.as_uri` spells it. Any other URI, and one that names no
+    absolute path on this computer, is returned unchanged.
     """
     if not uri.lower().startswith("file:"):
         return uri
     try:
         path = path_from_uri(uri)
+        if not path.is_absolute():
+            return uri
+        # Unlike Path.resolve, this accepts links that lead in a circle.
+        path = Path(os.path.realpath(path.parent), path.name)
     except ValueError:
-        return uri
-    if not path.is_absolute():
         return uri
     parts = urlsplit(uri)
     suffix = urlunsplit(("", "", "", parts.query, parts.fragment))
