@@ -26,6 +26,17 @@ This project uses pure **`pytest`** as the primary testing framework. We reject 
 - Verify actual integrations with external systems or DBs. 
 - For example, database operations should test against a real, ephemeral in-memory SQLite database (`:memory:`) to validate extensions like `sqlite-vec` behave as expected.
 
+### End-to-End Tests (`tests/e2e/`)
+- Each test starts the real command line or the real server in a temporary folder and uses it as a person or an MCP client would. None of them import Team Mind's own classes; the sample plugins in `tests/e2e/plugins/` use only what the plugin developer guide documents.
+- **A roadmap item counts as complete only when one of these tests proves it.** Each file names the roadmap items it covers.
+- **Known gaps:** a test for something Team Mind promises but does not do yet carries `@known_gap("...")`. The run still passes while the gap is open, and fails as soon as the test starts passing. Remove the mark in the same pull request as the fix. List the open gaps with `uv run pytest tests/e2e -rx`.
+
+### Isolation
+- `tests/conftest.py` gives every test an empty home folder, so no test reads or writes the real `~/.team-mind`. Tests that need a data folder use `tmp_path`, never a fixed path such as `/tmp/...`.
+
+### Continuous Integration
+- `.github/workflows/tests.yml` runs the whole suite on every pull request and on `main`, on the oldest supported Python and a current one.
+
 ## Quality Gates
 Test pass rate ensures behavioral correctness, but quality involves more than just passing tests:
 - **Type Checking:** `uv run pyright` must pass completely without ignoring core typing rules.
