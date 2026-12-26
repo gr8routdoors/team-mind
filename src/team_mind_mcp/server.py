@@ -189,8 +189,10 @@ class PluginRegistry:
           - that the schema is valid and describes an object. JSON Schema
             ignores keywords it does not know, so without this a bare property
             map (``{"name": {"type": "string"}}``) would register and then
-            accept any payload; and
-          - that a declared ``default_reliability`` is from 0.0 to 1.0.
+            accept any payload;
+          - that a declared ``default_reliability`` is from 0.0 to 1.0; and
+          - that the spec is not an object that another plugin registered, because
+            a spec holds the name of the one plugin that it belongs to.
 
         Additionally, for each ``submittable`` record type this enforces:
           - no envelope field declared as a schema property; and
@@ -233,6 +235,13 @@ class PluginRegistry:
                 require_reliability(
                     spec.default_reliability, f"{label}: default_reliability"
                 )
+
+            for known in self._record_type_catalog:
+                if known is spec and known.plugin != plugin_name:
+                    raise ValueError(
+                        f"{label} is the same RecordTypeSpec object that plugin "
+                        f"'{known.plugin}' registered: each plugin needs its own."
+                    )
 
             # The remaining guards are inherent to the external push contract.
             if not spec.submittable:
