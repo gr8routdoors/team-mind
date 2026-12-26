@@ -182,9 +182,14 @@ def _is_excluded(path: Path, patterns: list[PurePath]) -> bool:
 
 
 def _exclude_pattern(text: str) -> PurePath:
+    """Read a value of ``--exclude``."""
     pattern = PurePath(text)
-    if not pattern.parts:
+    if not pattern.name or ".." in pattern.parts:
         raise argparse.ArgumentTypeError(f"'{text}' names no file or folder")
+    if "**" in pattern.parts:
+        raise argparse.ArgumentTypeError(
+            f"'**' can't be used in '{text}'; a name alone matches in every folder"
+        )
     return pattern
 
 

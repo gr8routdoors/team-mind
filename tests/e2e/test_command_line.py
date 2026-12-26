@@ -162,17 +162,17 @@ async def test_the_current_folder_is_not_excluded_by_its_name(
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@pytest.mark.parametrize("pattern", ["", "."])
-def test_an_exclusion_that_names_nothing_is_refused(team_mind, notes, pattern):
+@pytest.mark.parametrize("pattern", ["", ".", "..", "/", "**/keys.md"])
+def test_an_exclusion_that_could_not_work_is_refused(team_mind, notes, pattern):
     # Given a folder with a file
     (notes / "keys.md").write_text(KEYS)
 
-    # When the pattern names no file or folder
+    # When the pattern names no file or folder, or has a sign with no meaning here
     done = team_mind.run("ingest", str(notes), "--exclude", pattern)
 
     # Then the command says so and stores nothing
     assert done.returncode != 0
-    assert "names no file or folder" in done.stderr
+    assert "argument --exclude" in done.stderr
 
 
 @pytest.mark.asyncio
