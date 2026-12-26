@@ -157,8 +157,8 @@ def run_reindex(db_path: Path) -> int:
         return 1
     except sqlite3.OperationalError as error:
         print(
-            f"The rebuild stopped: {error}. Close other programs that use this "
-            "database, and run it again.",
+            f"The rebuild stopped: {error}. If another program uses the database, "
+            "close it. Then run this again.",
             file=sys.stderr,
         )
         return 1

@@ -2,7 +2,10 @@
 STORY-004: Markdown Vector Plugin
 """
 
+import threading
+
 import pytest
+from team_mind_mcp import embedding
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
@@ -129,3 +132,29 @@ async def test_an_image_next_to_a_note_is_left_alone(tmp_path, tenants):
     uris = {row[0] for row in storage._conn.execute("SELECT uri FROM documents")}
     assert uris == {note.as_uri(), f"{note.as_uri()}#chunk-0"}
     assert image.as_uri() in bundle.unaccepted
+
+
+@pytest.mark.asyncio
+async def test_a_long_document_is_embedded_in_the_background(tenants, monkeypatch):
+    # Given a document with many paragraphs
+    text = "\n\n".join(f"Paragraph {number}." for number in range(200))
+    embed_texts, calls = embedding.embed_texts, []
+
+    def embed(texts):
+        calls.append((threading.current_thread(), len(texts)))
+        return embed_texts(texts)
+
+    monkeypatch.setattr(embedding, "embed_texts", embed)
+
+    # When it is ingested
+    storage = tenants.get_adapter("default")
+    bundle = IngestionBundle(
+        uris=["notes://long"], contents={"notes://long": text}, storage=storage
+    )
+    await MarkdownPlugin(tenants).process_bundle(bundle)
+
+    # Then other work can go on meanwhile, and stop it before the end
+    threads, sizes = zip(*calls, strict=True)
+    assert threading.current_thread() not in threads
+    assert sum(sizes) == 200
+    assert max(sizes) < 200

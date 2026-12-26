@@ -164,4 +164,4 @@ def test_a_database_in_use_is_reported_without_a_traceback(
 
     # Then it says why it stopped, and what to do
     assert status == 1
-    assert "database is locked. Close other programs" in capsys.readouterr().err
+    assert "database is locked. If another program uses" in capsys.readouterr().err

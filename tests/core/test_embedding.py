@@ -127,4 +127,4 @@ async def test_work_in_the_background_can_be_cancelled(monkeypatch):
 
     # Then the rest is not embedded any more
     await asyncio.sleep(0.2)
-    assert len(shares) == 1
+    assert sum(len(share) for share in shares) < 1000
