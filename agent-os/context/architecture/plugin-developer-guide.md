@@ -363,7 +363,9 @@ results = storage.retrieve_by_vector_similarity(
 #     AND json_extract(metadata, '$.league') = 'nfl'
 ```
 
-Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only).
+Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only). A value matches only a field of the same type, so `"3"` doesn't find the number 3.
+
+Callers can use the same filters in `semantic_search` and `retrieve_documents`. A `semantic_search` without a `query` ranks the records by their score.
 
 **Optional vector query:** `retrieve_by_vector_similarity` always needs a vector. To rank without one, call `retrieve_by_weight`, which takes the same filters, queries the `documents` table directly without a KNN join and ranks results by composite weight score (`usage_score * decay`) descending. All metadata, plugin, and record_type filters still apply.
 

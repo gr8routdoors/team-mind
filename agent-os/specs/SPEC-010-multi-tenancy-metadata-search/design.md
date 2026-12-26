@@ -274,7 +274,7 @@ def retrieve_by_vector_similarity(
     limit: int = 5,
     plugins: list[str] | None = None,
     record_types: list[str] | None = None,
-    metadata_filters: dict[str, str] | None = None,  # NEW
+    metadata_filters: dict[str, str | float | bool] | None = None,  # NEW
 ) -> list[dict]:
 ```
 
@@ -283,6 +283,8 @@ def retrieve_by_vector_similarity(
 AND json_extract(d.metadata, '$.interest_category') = ?
 AND json_extract(d.metadata, '$.league') = ?
 ```
+
+The field's JSON type is compared too, so `1`, `true` and `"1"` are three different values.
 
 **Optional vector:** When `target_vector` is `None`, skip the KNN step entirely. Query documents directly from the `documents` table, ranked by composite weight score:
 
@@ -341,8 +343,8 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
             },
             "metadata_filters": {
                 "type": "object",
-                "additionalProperties": {"type": "string"},
-                "description": "Equality filters on metadata fields."
+                "additionalProperties": {"type": ["string", "number", "boolean"]},
+                "description": "Return only records whose metadata has each of these fields with exactly this value. Field names can hold letters, digits and underscores."
             }
         },
         "required": []
@@ -354,11 +356,11 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
 
 A tenant that exists but can't be read is left out with a warning in the log, so one damaged file doesn't stop every search. If nothing was found and a tenant couldn't be read, the call is an error.
 
-> **As built:** `query` is still required, and `metadata_filters` is offered by `retrieve_documents` instead.
+Without a `query`, results are ranked by weight. An empty `query` is an error, because it is more likely a mistake than a wish to list everything.
 
 ### Retrieval MCP tools
 
-`retrieve_documents` takes the same optional `tenant_ids` and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
+`retrieve_documents` takes the same optional `tenant_ids` and `metadata_filters`, and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
 
 ### ingest_documents MCP tool
 

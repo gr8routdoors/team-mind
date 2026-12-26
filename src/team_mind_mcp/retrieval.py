@@ -1,5 +1,6 @@
 import json
 import urllib.parse
+from typing import Any
 
 from mcp.types import Tool, TextContent
 from team_mind_mcp.embedding import mock_embed
@@ -22,6 +23,16 @@ TENANT_IDS_OPTION = {
     "description": "Search these tenants only (default: all tenants).",
 }
 
+# The option of a search tool that keeps to records with certain metadata.
+METADATA_FILTERS_OPTION = {
+    "type": "object",
+    "additionalProperties": {"type": ["string", "number", "boolean"]},
+    "description": (
+        "Return only records whose metadata has each of these fields with exactly "
+        "this value. Field names can hold letters, digits and underscores."
+    ),
+}
+
 # The option of a tool that reads what one tenant has stored under a URI.
 _TENANT_ID_OPTION = {
     "type": "string",
@@ -31,6 +42,43 @@ _TENANT_ID_OPTION = {
         "'default'."
     ),
 }
+
+
+def search_tenants(
+    tenant_manager: TenantStorageManager,
+    query: str | None,
+    *,
+    limit: int,
+    tenant_ids: list[str] | None = None,
+    **filters: Any,
+) -> list[dict]:
+    """The best records of several tenants, without the whole texts they hold.
+
+    Args:
+        tenant_manager: The storage of every tenant.
+        query: What the records should be about, or None to rank them by score.
+        limit: How many records to return.
+        tenant_ids: The tenants to search, or None for all of them.
+        **filters: The filters that the ``StorageAdapter`` searches take.
+    """
+    if query is None:
+        results = tenant_manager.query_across_tenants(
+            lambda storage: storage.retrieve_by_weight(limit=limit, **filters),
+            sort_key="weight_rank",
+            sort_descending=True,
+            tenant_ids=tenant_ids,
+            limit=limit,
+        )
+    else:
+        vector = mock_embed(query)
+        results = tenant_manager.query_across_tenants(
+            lambda storage: storage.retrieve_by_vector_similarity(
+                vector, limit=limit, **filters
+            ),
+            tenant_ids=tenant_ids,
+            limit=limit,
+        )
+    return without_full_text(results)
 
 
 class DocumentRetrievalPlugin(ToolProvider):
@@ -80,10 +128,7 @@ class DocumentRetrievalPlugin(ToolProvider):
                                 "(no query_text needed)."
                             ),
                         },
-                        "metadata_filters": {
-                            "type": "object",
-                            "description": "Filter results by metadata key-value pairs (AND semantics).",
-                        },
+                        "metadata_filters": METADATA_FILTERS_OPTION,
                         "limit": {
                             "type": "integer",
                             "description": "Maximum number of results (default 10).",
@@ -134,36 +179,18 @@ class DocumentRetrievalPlugin(ToolProvider):
 
     async def _retrieve_documents(self, arguments: dict) -> list[TextContent]:
         """Handle the retrieve_documents tool call."""
-        query_mode = arguments.get("query_mode", "vector")
+        by_weight = arguments.get("query_mode") == "weight"
         query_text = arguments.get("query_text")
-        limit = int(arguments.get("limit", 5))
-        metadata_filters = arguments.get("metadata_filters") or None
-        tenant_ids = arguments.get("tenant_ids")
 
-        if query_mode == "weight":
-            results = self.tenant_manager.query_across_tenants(
-                lambda storage: storage.retrieve_by_weight(
-                    limit=limit, metadata_filters=metadata_filters
-                ),
-                sort_key="weight_rank",
-                sort_descending=True,
-                tenant_ids=tenant_ids,
-                limit=limit,
-            )
-        else:
-            # vector mode (default)
-            if not query_text:
-                raise ValueError("query_text is required for vector mode")
-            vector = mock_embed(query_text)
-            results = self.tenant_manager.query_across_tenants(
-                lambda storage: storage.retrieve_by_vector_similarity(
-                    vector, limit=limit, metadata_filters=metadata_filters
-                ),
-                tenant_ids=tenant_ids,
-                limit=limit,
-            )
-
-        listed = without_full_text(results)
+        if not by_weight and not (query_text or "").strip():
+            raise ValueError("query_text is required for vector mode")
+        listed = search_tenants(
+            self.tenant_manager,
+            None if by_weight else query_text,
+            limit=int(arguments.get("limit", 5)),
+            tenant_ids=arguments.get("tenant_ids"),
+            metadata_filters=arguments.get("metadata_filters"),
+        )
         return [TextContent(type="text", text=json.dumps(listed))]
 
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
