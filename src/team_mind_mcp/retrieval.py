@@ -11,7 +11,7 @@ from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 
 _LIVE_SCHEMES = ("file", "http", "https")
 
-# The metadata that holds a whole text, in the order to look for one.
+# The metadata that holds a whole text.
 _FULL_TEXT_KEYS = (SENT_TEXT, "local_payload")
 
 
@@ -76,8 +76,8 @@ class DocumentRetrievalPlugin(ToolProvider):
             Tool(
                 name="get_full_document",
                 description=(
-                    "Retrieve the complete text content of an ingested document "
-                    "by its URI."
+                    "Retrieve the complete content of everything stored under a "
+                    "URI: the document's text, and each record saved there."
                 ),
                 inputSchema={
                     "type": "object",
@@ -147,7 +147,8 @@ class DocumentRetrievalPlugin(ToolProvider):
 
         uri = arguments.get("uri")
         documents = self._find_stored(uri)
-        return [TextContent(type="text", text=await self._read(uri, documents))]
+        texts = await self._read(uri, documents)
+        return [TextContent(type="text", text=text) for text in texts]
 
     def _get_segments(self, uri: str | None) -> dict:
         """Return the document stored under a URI, with its segments.
@@ -165,9 +166,9 @@ class DocumentRetrievalPlugin(ToolProvider):
     def _find_stored(self, uri: str | None) -> list[dict]:
         """Return the documents stored under a URI, oldest first.
 
-        Each has the shape of ``StorageAdapter.get_document_with_segments``. A
-        segment's URI finds the document that the segment belongs to. A file
-        URI is found however its path is spelled.
+        A segment's URI finds the document that the segment belongs to. A file URI
+        also finds what is stored under its canonical spelling, and that comes first.
+        Each has the shape of ``StorageAdapter.get_document_with_segments``.
 
         Raises:
             ValueError: The URI is missing, or nothing is stored under it.
@@ -177,7 +178,7 @@ class DocumentRetrievalPlugin(ToolProvider):
         find = self.storage.find_root_documents
         documents = [
             self.storage.get_document_with_segments(doc_id)
-            for doc_id in find(canonical_uri(uri)) or find(uri)
+            for doc_id in dict.fromkeys([*find(canonical_uri(uri)), *find(uri)])
         ]
         if not documents:
             raise ValueError(
@@ -185,42 +186,60 @@ class DocumentRetrievalPlugin(ToolProvider):
             )
         return documents
 
-    async def _read(self, uri: str, documents: list[dict]) -> str:
-        """Return the full text of what is stored under a URI.
+    async def _read(self, uri: str, documents: list[dict]) -> list[str]:
+        """Return the full text of everything stored under a URI.
 
-        A stored copy comes first, then the live source. A record that has
-        neither is returned whole, as JSON. A segment without a text of its own
-        is answered by the document that it belongs to.
+        What was retracted is left out while anything else is stored there.
+
+        Raises:
+            ValueError: All that is left is a source that can't be read any more.
         """
-        parents = [document["parent"] for document in documents]
-        segments = [
-            segment
-            for document in documents
-            for segment in document["segments"]
-            if segment["uri"] in (uri, canonical_uri(uri))
+        kept = [d for d in documents if not d["parent"]["tombstoned"]] or documents
+        answers, failures = [], []
+        for stored in _by_address(uri, documents):
+            records = [document for document in stored if document in kept]
+            answers += [text for d in records for text in _segment_texts(uri, d)]
+            records = [d for d in records if not _segment_texts(uri, d)]
+
+            pointers = self._find_pointers(records, stored)
+            try:
+                text = await _read_source_text(pointers, records, stored)
+            except ValueError as gone:
+                failures.append(gone)
+                text = str(gone)
+            if text is not None:
+                answers.append(text)
+                records = [d for d in records if d not in pointers]
+            answers += [_read_record(record) for record in records]
+        if len(answers) == len(failures):
+            raise failures[0]
+        return list(dict.fromkeys(answers))
+
+    def _find_pointers(self, records: list[dict], stored: list[dict]) -> list[dict]:
+        """Return the records that only point to the text they were ingested from.
+
+        A plugin that keeps a text of its own under the address doesn't need the
+        source, even if that text was retracted.
+        """
+        keepers = {
+            document["parent"]["plugin"]
+            for document in stored
+            if self._was_ingested(document["parent"])
+            and _own_text(document["parent"]) is not None
+        }
+        return [
+            record
+            for record in records
+            if self._was_ingested(record["parent"])
+            and record["parent"]["plugin"] not in keepers
         ]
-        texts = _full_texts(segments) + _full_texts(parents)
-        if texts:
-            return texts[0]
-        for parent in parents:
-            if self._has_live_source(parent):
-                return await _read_live(parent["uri"])
-        return json.dumps(documents[0])
 
-    def _has_live_source(self, parent: dict) -> bool:
-        """Whether the document's URI says where its plugin read it from.
+    def _was_ingested(self, parent: dict) -> bool:
+        """Whether a plugin stored the document from what its URI stands for.
 
-        Only an ``IngestProcessor`` reads from URIs. A record type that callers
-        can submit never counts, because its URI is whatever the caller chose.
+        Only an ``IngestProcessor`` does. A record type that callers can submit
+        never counts, because its URI is whatever the caller chose.
         """
-        try:
-            address = urllib.parse.urlparse(parent["uri"])
-        except ValueError:
-            return False  # An identity key that isn't a well-formed address.
-        if address.scheme not in _LIVE_SCHEMES:
-            return False
-        if address.scheme == "file" and address.fragment:
-            return False  # A part of a file, not a file that was ingested.
         return any(
             record_type.name == parent["record_type"] and not record_type.submittable
             for processor in self.registry.get_ingest_processors()
@@ -229,12 +248,82 @@ class DocumentRetrievalPlugin(ToolProvider):
         )
 
 
-def _full_texts(records: list[dict]) -> list[str]:
-    """Return the whole texts that records keep, sent-in ones first."""
-    texts = [
-        record["metadata"].get(key) for key in _FULL_TEXT_KEYS for record in records
-    ]
-    return [text for text in texts if isinstance(text, str)]
+def _is_live(uri: str) -> bool:
+    """Whether a URI leads to a whole document that can be read again."""
+    try:
+        address = urllib.parse.urlparse(uri)
+    except ValueError:
+        return False  # An identity key that isn't a well-formed address.
+    if address.scheme == "file" and address.fragment:
+        return False  # A part of a file, not a file that was ingested.
+    return address.scheme in _LIVE_SCHEMES
+
+
+def _by_address(uri: str, documents: list[dict]) -> list[list[dict]]:
+    """Group documents by their address, with what is stored at the URI first.
+
+    A document at another address is there because one of its segments has the URI.
+    """
+    groups: dict[str, list[dict]] = {}
+    for document in documents:
+        address = canonical_uri(document["parent"]["uri"])
+        groups.setdefault(address, []).append(document)
+    asked = canonical_uri(uri)
+    return [groups[address] for address in sorted(groups, key=lambda a: a != asked)]
+
+
+async def _read_source_text(
+    pointers: list[dict], records: list[dict], stored: list[dict]
+) -> str | None:
+    """Return the text that documents at one address were ingested from, or None.
+
+    Args:
+        pointers: The documents that need the text, because they keep none.
+        records: The documents that are read.
+        stored: All documents at the address, retracted ones included, because one
+            of those can hold the text that was sent in for the others.
+
+    Raises:
+        ValueError: The live source can no longer be read.
+    """
+    for document in stored:
+        sent = document["parent"]["metadata"].get(SENT_TEXT)
+        if isinstance(sent, str) and (pointers or document in records):
+            return sent
+    if pointers and _is_live(pointers[0]["parent"]["uri"]):
+        return await _read_live(pointers[0]["parent"]["uri"])
+    return None
+
+
+def _read_record(document: dict) -> str:
+    """Return the text that a record keeps, or else all of it, as JSON."""
+    parent = document["parent"]
+    text = _own_text(parent)
+    if text is not None:
+        return text
+    # A text that was sent in is answered by itself.
+    metadata = {k: v for k, v in parent["metadata"].items() if k != SENT_TEXT}
+    return json.dumps({**document, "parent": {**parent, "metadata": metadata}})
+
+
+def _segment_texts(uri: str, document: dict) -> list[str]:
+    """Return the texts that a document's segments keep under a URI.
+
+    A segment with its document's own URI holds a part of what the URI names, so
+    it doesn't count.
+    """
+    asked = canonical_uri(uri)
+    if canonical_uri(document["parent"]["uri"]) == asked:
+        return []
+    segments = [s for s in document["segments"] if canonical_uri(s["uri"]) == asked]
+    texts = [_own_text(segment) for segment in segments]
+    return [text for text in texts if text is not None]
+
+
+def _own_text(record: dict) -> str | None:
+    """Return the whole text that a plugin keeps in a record, or None."""
+    text = record["metadata"].get("local_payload")
+    return text if isinstance(text, str) else None
 
 
 def without_full_text(records: list[dict]) -> list[dict]:

@@ -998,17 +998,24 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 "api://weather/2026-03-25"
 ```
 
-The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other. For a stored document it does the first of these that applies:
+The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other.
 
-1. Returns the text that was last sent in with `ingest_documents`, or else a `local_payload` that a plugin stored under the URI. The text is whole, so it includes passages that have been tombstoned since, as a live source does.
-2. Reads the live source of a `file:` or `http(s):` URI, if the document belongs to a registered `IngestProcessor` and its record type is not `submittable`. If the source is gone, it returns an error. A `file:` URI with a `#fragment` names a part of a file, so it isn't read. If your processor writes a `submittable` type, give its records a `local_payload`.
-3. Returns the stored record, with its segments, as JSON. This covers a URI that can't be fetched (`service://billing`, `mem://note/42`) and every other record, whatever its URI looks like.
+Several things can be stored under one URI, and the reply holds all of them, each in a content block of its own:
 
-A segment's URI gives the segment's own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers.
+- **The document's text** comes first, once. It is the text that was last sent in with `ingest_documents`, or else the live source of a `file:` or `http(s):` URI. It answers for every record that a registered `IngestProcessor` stored from the URI (any record type that isn't `submittable`) without keeping a text of its own.
+  - A text that was sent in is whole, so it includes passages that have been tombstoned since, as a live source does.
+  - The live source isn't read if every plugin that ingested it keeps a `local_payload`. If the source is gone, the call returns an error, or says so beside what is left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
+- **Every other record** follows. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`.
+
+Texts that are the same come back once. A `file:` URI also finds what is stored under its escaped spelling (`%20` for a space), and that comes first. A tombstoned record is left out while anything else is stored there.
+
+When there is no text to send back for a document (`service://billing`), its records come back as JSON too.
+
+A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents answers in the same way.
 
 `semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
 
-> **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so step 2 reads that address. Send the text in again to store it.
+> **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so the live source is read. Send the text in again to store it.
 
 > **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`, `get_document_segments`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
 
