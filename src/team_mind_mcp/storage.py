@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
-from team_mind_mcp.sent_texts import note_stored
+from team_mind_mcp.sent_texts import note_deleted, note_stored
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -680,8 +680,6 @@ class StorageAdapter:
         Cascades to children: if a matching document is a parent, all its child
         segments (weights, vectors, document rows) are also deleted.
 
-        A text that was sent in moves to what is left there of the plugin.
-
         Returns the total number of documents deleted (parents + children).
         Used by plugins to wipe old chunks before re-ingesting an updated document.
         """
@@ -726,7 +724,7 @@ class StorageAdapter:
                 all_ids,
             )
             if sent_text is not None:
-                self.keep_sent_text(uri, plugin, sent_text, replace=False)
+                note_deleted(self, uri, plugin, sent_text)
 
             return len(all_ids)
 
@@ -736,7 +734,6 @@ class StorageAdapter:
         If parent (has children): cascades — deletes all children then parent.
         If segment (has parent_id): surgical — deletes only this segment.
         If standalone: deletes just this document.
-        A text that was sent in moves to what is left there of the plugin.
 
         Returns total count of deleted documents. Returns 0 if doc_id not found.
         """
@@ -777,7 +774,7 @@ class StorageAdapter:
                 all_ids,
             )
             if sent_text is not None:
-                self.keep_sent_text(uri, plugin, sent_text, replace=False)
+                note_deleted(self, uri, plugin, sent_text)
 
             return len(all_ids)
 

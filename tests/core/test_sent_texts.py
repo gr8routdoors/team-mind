@@ -21,7 +21,7 @@ class _Plugin(IngestProcessor):
         self.adds_before_it_removes = False
         self.stores_a_draft_first = False
         self.first_try_fails = False
-        self.marks_its_progress = False
+        self.marks_its_progress = None
         self.problem = None
 
     async def process_bundle(self, bundle) -> list[IngestionEvent]:
@@ -42,12 +42,18 @@ class _Plugin(IngestProcessor):
             self._store(bundle.storage, uri, {"made_from": text})
             if self.marks_its_progress:
                 bundle.storage.update_metadata(mark, {"done": True})
-                bundle.storage.delete_by_id(mark)
+                self._delete_mark(bundle.storage, uri, mark)
             if self.problem == "raises":
                 raise RuntimeError("broken")
             if self.problem:
                 bundle.failures[uri] = self.problem
         return [IngestionEvent(self.name, "note", bundle.uris, [])]
+
+    def _delete_mark(self, storage, uri, mark) -> None:
+        if self.marks_its_progress == "by id":
+            storage.delete_by_id(mark)
+        else:
+            storage.delete_by_uri(uri, self.name, "progress")
 
     def _store_and_undo(self, storage, uri, metadata) -> None:
         with pytest.raises(RuntimeError), storage.transaction():
@@ -167,12 +173,13 @@ async def test_a_text_outlives_the_record_that_the_plugin_replaced(
     assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
 
 
+@pytest.mark.parametrize("deleted", ["by id", "by uri"])
 @pytest.mark.asyncio
 async def test_a_text_outlives_a_record_of_the_plugins_progress(
-    storage, plugin, ingest
+    storage, plugin, ingest, deleted
 ):
     # Given a plugin that stores its progress next to its record for a while
-    plugin.marks_its_progress = True
+    plugin.marks_its_progress = deleted
 
     # When a text is sent in
     await ingest(NOTE, "First")
@@ -287,3 +294,35 @@ async def test_a_text_sent_in_during_a_batch_stays(storage, plugin, sent, tmp_pa
 
     # Then the end of the batch leaves it in place
     assert _made_from_and_kept(storage, uris[0]) == [("Newer", "Newer")]
+
+
+@pytest.mark.parametrize("problem", ["raises", "a later step failed"])
+@pytest.mark.asyncio
+async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
+    storage, plugin, ingest, tmp_path, problem
+):
+    # Given a text that was sent in for a file
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+    plugin.adds_before_it_removes = True
+    await ingest(uri, "Stored")
+
+    # When the plugin fails after it replaced the record with one of the file
+    plugin.problem = problem
+    await ingest(uri)
+
+    # Then the new record doesn't get the old text
+    assert _made_from_and_kept(storage, uri) == [("the file", None)]
+
+
+@pytest.mark.asyncio
+async def test_a_text_is_deleted_with_its_record(storage, ingest):
+    # Given a text, and another record of the same plugin
+    await ingest(NOTE, "Stored")
+    storage.save_payload(NOTE, {}, [0.0] * 768, "notes", "fact")
+
+    # When the text's record is deleted, and nothing is being ingested
+    storage.delete_by_uri(NOTE, "notes", "note")
+
+    # Then the text is gone too
+    assert storage.read_sent_text(NOTE) is None

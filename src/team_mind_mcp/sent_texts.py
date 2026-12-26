@@ -45,9 +45,7 @@ class Ingest:
 
     def add_document(self, storage: "StorageAdapter", uri: str, plugin: str) -> None:
         """Keep the text with a document that is being stored, in its transaction."""
-        if self.has_ended or storage is not self._storage or plugin != self._plugin:
-            return
-        if uri not in self._kept:
+        if not self._covers(storage, uri, plugin):
             return
         self._stored.add(uri)
         kept = storage.read_sent_text(uri)
@@ -55,6 +53,24 @@ class Ingest:
             self._kept[uri] = kept
         elif kept != self._texts[uri]:
             storage.keep_sent_text(uri, plugin, self._texts[uri])
+
+    def move_text(
+        self, storage: "StorageAdapter", uri: str, plugin: str, text: str
+    ) -> None:
+        """Move a text to what the plugin has left, as its document was deleted.
+
+        A plugin can delete a helper record, or add its new record before it deletes
+        the old one. What was kept before the plugin read the source is not moved,
+        because it doesn't fit what is stored now.
+        """
+        if not self._covers(storage, uri, plugin):
+            return
+        if uri in self._texts or text != self._kept[uri]:
+            storage.keep_sent_text(uri, plugin, text, replace=False)
+
+    def _covers(self, storage: "StorageAdapter", uri: str, plugin: str) -> bool:
+        is_the_same_plugin = storage is self._storage and plugin == self._plugin
+        return not self.has_ended and is_the_same_plugin and uri in self._kept
 
     def finish(self, reported: set[str], failures: Mapping[str, str]) -> None:
         """Settle which text is kept, after the plugin is done.
@@ -90,6 +106,13 @@ def note_stored(storage: "StorageAdapter", uri: str, plugin: str) -> None:
     ingest = _current.get()
     if ingest is not None:
         ingest.add_document(storage, uri, plugin)
+
+
+def note_deleted(storage: "StorageAdapter", uri: str, plugin: str, text: str) -> None:
+    """Tell the ingest that is running, if any, that a text's document was deleted."""
+    ingest = _current.get()
+    if ingest is not None:
+        ingest.move_text(storage, uri, plugin, text)
 
 
 @contextmanager
