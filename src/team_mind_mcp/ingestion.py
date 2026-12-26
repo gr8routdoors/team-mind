@@ -523,6 +523,13 @@ class IngestionPipeline:
             return None, ["A record requires a non-empty 'uri'."]
         if not isinstance(record_type, str) or not record_type:
             return None, ["A record requires a non-empty 'record_type'."]
+        if not isinstance(payload, dict):
+            return None, ["A record requires a 'payload' that is a JSON object."]
+        reliability_hint: Any = record.get("reliability_hint")
+        if isinstance(reliability_hint, bool) or not isinstance(
+            reliability_hint, int | float | None
+        ):
+            return None, ["A record's 'reliability_hint' must be a number."]
 
         spec = self.registry.get_submittable_spec(record_type)
         if spec is None:
@@ -541,7 +548,7 @@ class IngestionPipeline:
                 uri,
                 tenant_id,
                 spec=spec,
-                reliability_hint=record.get("reliability_hint"),
+                reliability_hint=reliability_hint,
                 context=contexts[uri],
             )
         except RecordValidationError as exc:

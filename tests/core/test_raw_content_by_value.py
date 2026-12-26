@@ -360,6 +360,33 @@ async def test_rejected_items_do_not_stop_the_others(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad, named",
+    [
+        ({"documents": ["text"]}, "item 1 of documents ("),
+        ({"documents": [{"content": "A", "media_type": "text/plain"}]}, "'uri'"),
+        ({"documents": [{"uri": 7}]}, "uri: 7 is not of type 'string'"),
+        ({"documents": [{"uri": ""}]}, "item 1 of documents (it has an empty uri"),
+        ({"documents": [{"uri": "mem://a", "content": 7}]}, "content: 7 is not"),
+        ({"uris": [7], "documents": []}, "item 1 of uris (it is not a string"),
+    ],
+)
+async def test_a_malformed_item_does_not_stop_the_others(bad, named) -> None:
+    # Given an item that isn't what the tool asks for, and a good one
+    plugin, storage = _markdown_gateway()
+    good = {"uri": "mem://good", "content": "Good.", "media_type": "text/markdown"}
+    arguments = bad | {"documents": [*bad["documents"], good]}
+
+    # When they are ingested together
+    [reply] = await plugin.call_tool("ingest_documents", arguments)
+
+    # Then the good one is stored, and the other is named with the reason
+    assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert named in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
 async def test_a_folder_that_cannot_be_listed_is_named(tmp_path) -> None:
     # Given a good text, and a folder that the server may not list
     plugin, storage = _markdown_gateway()

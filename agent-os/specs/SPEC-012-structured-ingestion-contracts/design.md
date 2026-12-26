@@ -115,6 +115,8 @@ This keeps the framework able to write directly (no plugin logic needed). Pushâ†
 }
 ```
 
+The schema above tells callers what to send. The gateway enforces it on the call as a whole, but leaves the items of `records` (and of `uris` and `documents` in `ingest_documents`) to be judged one by one, so a malformed item does not refuse its siblings.
+
 **Batch, matching `ingest_documents`.** Each record is validated and written independently; the response is a **per-record result** list (written `doc_id`, or the errors for a record that was not written). A single record is a one-element list.
 
 Two batch semantics, decided and fixed (for ADR-011):

@@ -2,7 +2,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, best_match
+from jsonschema.validators import validator_for
 from mcp.server import Server
 from mcp.types import Tool, TextContent
 
@@ -42,7 +43,15 @@ ENVELOPE_FIELDS: frozenset[str] = frozenset(
 
 
 class ToolProvider(ABC):
-    """Base interface for plugins that expose MCP Tools."""
+    """Base interface for plugins that expose MCP Tools.
+
+    The gateway checks each call against the tool's ``inputSchema``, and refuses one
+    that doesn't fit. Name an argument in ``lists_judged_by_item`` if ``call_tool``
+    checks each of its items and answers for it. Then a bad item in that list no
+    longer refuses the good ones.
+    """
+
+    lists_judged_by_item: frozenset[str] = frozenset()
 
     @property
     @abstractmethod
@@ -365,6 +374,25 @@ class PluginRegistry:
         return self._submittable_specs.get(record_type)
 
 
+def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> None:
+    """Check a call against the tool's schema, but for items the plugin judges.
+
+    Raises:
+        ValueError: The arguments don't fit.
+    """
+    schemas = {tool.name: tool.inputSchema for tool in plugin.get_tools()}
+    schema = schemas[tool_name]
+    validator = validator_for(schema)
+    validator.check_schema(schema)
+    refusals = []
+    for error in validator(schema).iter_errors(arguments):
+        argument, *inside = error.absolute_path or [None]
+        if not inside or argument not in plugin.lists_judged_by_item:
+            refusals.append(error)
+    if refusals:
+        raise ValueError(f"Input validation error: {best_match(refusals).message}")
+
+
 class MCPGateway:
     """The core MCP server that routes requests to the PluginRegistry."""
 
@@ -378,7 +406,8 @@ class MCPGateway:
         async def handle_list_tools() -> list[Tool]:
             return self.registry.get_all_tools()
 
-        @self.server.call_tool()
+        # The library's own check would refuse a whole list over one bad item.
+        @self.server.call_tool(validate_input=False)
         async def handle_call_tool(
             name: str, arguments: dict | None
         ) -> list[TextContent]:
@@ -387,6 +416,7 @@ class MCPGateway:
                 raise ValueError(f"Unknown tool: {name}")
 
             args = arguments or {}
+            _check_arguments(plugin, name, args)
             return await plugin.call_tool(name, args)
 
     async def run_stdio_async(self):

@@ -3,7 +3,13 @@ STORY-001: MCP Gateway & Plugin Registry
 """
 
 import pytest
-from mcp.types import Tool, TextContent
+from mcp.types import (
+    CallToolRequest,
+    CallToolRequestParams,
+    CallToolResult,
+    TextContent,
+    Tool,
+)
 from team_mind_mcp.server import MCPGateway, ToolProvider
 
 
@@ -81,8 +87,6 @@ async def test_mcp_gateway_rejects_unregistered_tools():
     # When an AI client attempts to call unknown_tool
     # Then the server returns a standard MCP Error response indicating the tool does not exist
     # And the server does not crash
-    from mcp.types import CallToolRequest, CallToolRequestParams, CallToolResult
-
     # We simulate the handler call by fetching the handler and passing the required Pydantic object
     handler = gateway.server.request_handlers[CallToolRequest]
 
@@ -101,3 +105,65 @@ async def test_mcp_gateway_rejects_unregistered_tools():
     assert result.isError is True
     assert len(result.content) == 1
     assert "Unknown tool: unknown_tool" in result.content[0].text
+
+
+class ListPlugin(ToolProvider):
+    """Takes two lists of numbers, and judges the items of one by itself."""
+
+    lists_judged_by_item = frozenset({"judged"})
+
+    @property
+    def name(self) -> str:
+        return "list_plugin"
+
+    def get_tools(self) -> list[Tool]:
+        numbers = {"type": "array", "items": {"type": "number"}}
+        schema = {
+            "type": "object",
+            "properties": {"judged": numbers, "checked": numbers},
+            "required": ["judged"],
+        }
+        return [Tool(name="take_lists", description="Test.", inputSchema=schema)]
+
+    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+        return [TextContent(type="text", text=f"received {arguments['judged']}")]
+
+
+async def _take_lists(arguments: dict) -> CallToolResult:
+    """Call ``take_lists`` through the gateway, as a client would."""
+    gateway = MCPGateway()
+    gateway.registry.register(ListPlugin())
+    params = CallToolRequestParams(name="take_lists", arguments=arguments)
+    handler = gateway.server.request_handlers[CallToolRequest]
+    reply = await handler(CallToolRequest(method="tools/call", params=params))
+    return reply.root
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments, reason",
+    [
+        ({}, "'judged' is a required property"),
+        ({"judged": "1"}, "'1' is not of type 'array'"),
+        ({"judged": [1], "checked": ["one"]}, "'one' is not of type 'number'"),
+    ],
+)
+async def test_a_call_that_does_not_fit_the_schema_is_refused(arguments, reason):
+    # Given a tool with a schema
+    # When a call doesn't fit it
+    result = await _take_lists(arguments)
+
+    # Then the plugin is not called, and the reply says why
+    assert result.isError is True
+    assert result.content[0].text == f"Input validation error: {reason}"
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_can_judge_the_items_of_a_list_by_itself():
+    # Given a plugin that answers for each item of a list
+    # When one item of that list doesn't fit the schema
+    result = await _take_lists({"judged": [1, "two"]})
+
+    # Then the plugin receives the whole list
+    assert result.isError is False
+    assert result.content[0].text == "received [1, 'two']"
