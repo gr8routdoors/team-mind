@@ -23,7 +23,7 @@ At its core, the system acts as an **MCP (Model Context Protocol) Server**, prov
 - Vue.js or Svelte (TBD, prioritizing high developer velocity and low boilerplate).
 
 ## AI / Language Models
-- **Embeddings:** Local embedding models (e.g., `sentence-transformers` / `all-mpnet-base-v2`) to maintain privacy and reduce api costs.
+- **Embeddings:** The local model `sentence-transformers/all-mpnet-base-v2`, to maintain privacy and reduce API costs. It runs in ONNX Runtime, with `tokenizers` to prepare the text, because PyTorch would add far more to the install than the model itself. `huggingface-hub` downloads it once.
 - **LLM / Critic:** Claude or local Ollama instances for the "Validation Gate" and extraction pipelines.
 
 ---

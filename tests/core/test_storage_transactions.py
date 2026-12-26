@@ -168,3 +168,21 @@ def test_an_error_survives_when_sqlite_undoes_everything(storage, tmp_path):
                 raise sqlite3.OperationalError("disk is full")
     _save(storage, "note://later")
     assert _stored(tmp_path) == ["note://later"]
+
+
+def test_a_database_opens_while_another_program_writes(tmp_path):
+    # Given a database without records, and a program that is writing to it
+    path = tmp_path / "database.sqlite"
+    StorageAdapter(path).initialize()
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+
+    # When it is opened again
+    started = time.monotonic()
+    storage = StorageAdapter(path)
+    storage.initialize()
+
+    # Then it doesn't have to wait for that program
+    assert time.monotonic() - started < 5
+    writer.close()
+    storage.close()

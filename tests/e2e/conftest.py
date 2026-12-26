@@ -2,7 +2,7 @@
 
 The command line runs as a separate process, and the server is reached over MCP
 by the official client. Tests here use what a person or an MCP client can see,
-never Team Mind's own classes. The one exception is making a record look older.
+never Team Mind's own classes. The one exception is making data look older.
 """
 
 import functools
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlite_vec
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -145,8 +146,7 @@ class TeamMind:
 
     def let_days_pass(self, days: int, record: dict[str, Any]) -> None:
         """Make a record look ``days`` older, since a test cannot wait."""
-        data_file = self.data_dir / "tenants" / "default" / "data.sqlite"
-        with closing(sqlite3.connect(data_file)) as db, db:
+        with closing(sqlite3.connect(self._data_file)) as db, db:
             changed = db.execute(
                 "UPDATE doc_weights SET created_at = datetime(created_at, ?)"
                 " WHERE doc_id = ?",
@@ -154,6 +154,19 @@ class TeamMind:
             )
             if changed.rowcount != 1:
                 raise RuntimeError(f"No stored score for record {record['id']}")
+
+    def undo_the_search_update(self) -> None:
+        """Give the records what the version before meaning-based search stored."""
+        with closing(sqlite3.connect(self._data_file)) as db, db:
+            db.enable_load_extension(True)
+            sqlite_vec.load(db)
+            old_vector = json.dumps([0.5] * 16 + [0.0] * 752)
+            db.execute("UPDATE vec_documents SET embedding = ?", (old_vector,))
+            db.execute("PRAGMA user_version = 0")
+
+    @property
+    def _data_file(self) -> Path:
+        return self.data_dir / "tenants" / "default" / "data.sqlite"
 
     @property
     def _db_path(self) -> list[str]:

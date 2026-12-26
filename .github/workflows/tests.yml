@@ -28,6 +28,13 @@ jobs:
         run: python -m pip install "uv>=0.11,<0.12"
       - name: Install Team Mind and its locked dependencies
         run: uv sync --locked --python "${{ matrix.python }}"
+      - name: Keep the search model between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: search-model-${{ hashFiles('src/team_mind_mcp/embedding.py') }}
+      - name: Download the search model if it isn't there
+        run: uv run --locked python -c "from team_mind_mcp.embedding import embed_text; embed_text('Ready?')"
       - name: Tests
         run: uv run --locked pytest -rx
       - name: The tests left the home folder alone

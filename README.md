@@ -58,6 +58,7 @@ graph TD
 - **MCP Gateway**: Handles the standard MCP protocol lifecycle and routing between the connected AI client (e.g., Claude) and the internal registry.
 - **Plugin Registry**: Manages registered tools (`ToolProvider`), ingestion processors (`IngestProcessor`), and ingestion observers (`IngestObserver`). Plugins can be added and removed while the server runs, with the tools `register_plugin` and `unregister_plugin`.
 - **Ingestion Pipeline**: A two-phase event-driven loop that resolves URIs, routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2).
+- **Search model**: [all-mpnet-base-v2](https://huggingface.co/sentence-transformers/all-mpnet-base-v2) turns each text and each question into a vector, so that a search finds what means the same in other words. It runs on your computer, and no text leaves it.
 - **Storage Adapter**: An embedded SQLite database utilizing the `sqlite-vec` extension for high-performance semantic vector search and `json1` for metadata.
 
 ## Usage
@@ -77,6 +78,18 @@ uv run team-mind-mcp --db-path ./my-project-brain.sqlite start
 ```
 
 A database is a folder with several SQLite files. `my-project-brain.sqlite` is the name of that folder. The default name, `database.sqlite`, is the one exception: it stands for the folder that it is in, here `~/.team-mind/`.
+
+### The Search Model
+
+The first ingest or search downloads the search model from huggingface.co, about 440 MB. That happens once. On a computer that can't download it, set `TEAM_MIND_MODEL_DIR` to a folder with the model's `tokenizer.json` and `onnx/model.onnx`.
+
+A database from before Team Mind searched by meaning has to be rebuilt once. Until then a search says so. The records, their ids and their ratings stay as they are:
+
+```bash
+uv run team-mind-mcp reindex
+```
+
+Stop every server of the older version first, because it would go on storing records that a search can't find. The command names the record types that it had to leave out, because their plugin isn't registered. Run it again once the plugin is back.
 
 ### Offline Bulk Ingestion
 

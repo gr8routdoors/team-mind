@@ -52,12 +52,13 @@ def write_record(
     *, spec: RecordTypeSpec, reliability_hint: float | None = None,
     context: IngestionContext | None = None, parent_id: int | None = None,
     semantic_type: str | None = None, media_type: str | None = None,
-    plugin_version: str | None = None,
+    plugin_version: str | None = None, vector: list[float] | None = None,
 ) -> int:
     """Canonical record write. Owns, in order:
        - VALIDATION: validate_record(payload, spec.schema) ALWAYS; REJECT on failure (nothing written).
                      The single validation choke point — every record type declares a schema.
-       - embedding: derive text from spec.embed_source (if declared) and embed; else no vector
+       - embedding: derive text from spec.embed_source (if declared) and embed; else no vector.
+                    A `vector` that the caller made from that text beforehand is stored instead.
        - content_hash over the payload
        - reliability seeding ladder: reliability_hint -> spec.default_reliability -> 0.0  (SPEC-007)
          (one outside 0.0 to 1.0 is refused and nothing is written)
@@ -79,7 +80,7 @@ def write_record(
 
 The record type declares an optional **embed source** — the field path(s) whose text is vectorized:
 
-- `spec.embed_source` set → `write_record` embeds that text; the record is vector-searchable.
+- `spec.embed_source` set → `write_record` embeds that text; the record is vector-searchable. On the push path the pipeline embeds it beforehand in a thread and passes the `vector`, so that the server can answer others meanwhile.
 - `spec.embed_source` absent → no vector; the record is a metadata-only document, still findable via SPEC-010 metadata search.
 
 This keeps the framework able to write directly (no plugin logic needed). Push→parent/segment fan-out is **out of scope for v1** — a pushed record is one stored record.

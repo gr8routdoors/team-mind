@@ -456,6 +456,7 @@ try:
         semantic_type=",".join(bundle.semantic_types) or None,  # envelope fields, raw path only
         media_type=media_type,
         plugin_version=self.version,    # pass it, or every re-ingest looks like a version change
+        vector=None,                    # optional — see "Embedding many records at once"
     )
 except RecordValidationError as exc:
     # Payload failed the record type's JSON Schema — nothing was written.
@@ -496,6 +497,25 @@ RecordTypeSpec(
 - `embed_source` set → the record gets a vector and is findable via `semantic_search`.
 - `embed_source` omitted (`None`) → no vector; the record is metadata-only, still findable via SPEC-010 metadata search.
 - List the `embed_source` fields in the schema's `required`. A field missing from a payload is skipped, and if all of them are missing the record is embedded as empty text, which matches nothing useful.
+- The model reads the first 384 tokens of a text, which is about 250 English words. Whatever comes after them doesn't count in a search, so split longer texts into several records.
+
+### Embedding many records at once
+
+Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile, and inside `storage.transaction()` it also keeps other programs from writing. A plugin that stores many records does it beforehand, in the background, and hands the vectors over:
+
+```python
+from team_mind_mcp.embedding import embed_in_background
+from team_mind_mcp.toolkit import text_to_embed
+
+texts = [text_to_embed(payload, spec) or "" for payload in payloads]
+vectors = await embed_in_background(texts)  # one vector for each text, in order
+for uri, payload, vector in zip(uris, payloads, vectors):
+    write_record(bundle.storage, spec.name, payload, uri, bundle.tenant_id, spec=spec, vector=vector)
+```
+
+`text_to_embed` returns the text that `embed_source` names, or `None` without an `embed_source`. A `vector` is ignored for such a record type.
+
+The text of a stored record has to be all that its vector depends on, because `team-mind-mcp reindex` makes the vectors again from the stored records. It does that only for the record types of plugins that are registered at the time.
 
 ## Authoring a Submittable Record Type (Structured Push)
 
@@ -1127,6 +1147,7 @@ sequenceDiagram
     participant DB as Per-Tenant SQLite
 
     Note over Plugin: validate_record(parent_payload, spec.schema)
+    Note over Plugin: embed_in_background(chunks)
     Note over Plugin: transaction() begins
     Plugin->>Storage: save_parent(uri, record_type, metadata, content_hash=source_hash)
     Storage->>DB: INSERT into documents (no vector, no weight)
@@ -1135,7 +1156,7 @@ sequenceDiagram
 
     loop For each chunk (in order)
         Plugin->>Storage: write_record(uri#chunk-N, payload, spec, parent_id=...)
-        Note over Storage: validate + embed + hash + seed
+        Note over Storage: validate + hash + seed
         Storage->>DB: INSERT documents + vec_documents + doc_weights
         DB-->>Storage: segment_id
         Storage-->>Plugin: segment_id
@@ -1148,6 +1169,7 @@ sequenceDiagram
 ### Creating parents and segments
 
 ```python
+from team_mind_mcp.embedding import embed_in_background
 from team_mind_mcp.toolkit import validate_record, write_record, RecordValidationError
 
 source_spec = next(rt for rt in self.record_types if rt.name == "document_source")
@@ -1161,6 +1183,10 @@ parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
 errors = validate_record(parent_payload, source_spec.schema)
 if errors:
     raise RecordValidationError("document_source", errors)
+
+# Embed before the transaction, which would keep other programs from writing.
+vectors = await embed_in_background(chunks)
+
 with bundle.storage.transaction():
     parent_id = bundle.storage.save_parent(
         uri=uri,
@@ -1171,8 +1197,8 @@ with bundle.storage.transaction():
         plugin_version=self.version,
     )
 
-    # SEGMENTS — normal records: go through write_record (validate + embed via
-    # embed_source + hash + reliability + weight row). No raw save_payload.
+    # SEGMENTS — normal records: go through write_record (validate + store the
+    # vector + hash + reliability + weight row). No raw save_payload.
     segment_ids = [
         write_record(
             bundle.storage, "document_chunk",
@@ -1182,8 +1208,9 @@ with bundle.storage.transaction():
             parent_id=parent_id,       # links segment to parent
             reliability_hint=bundle.reliability_hint,
             plugin_version=self.version,
+            vector=vector,
         )
-        for i, chunk in enumerate(chunks)
+        for i, (chunk, vector) in enumerate(zip(chunks, vectors))
     ]
 ```
 

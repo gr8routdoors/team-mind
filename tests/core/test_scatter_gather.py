@@ -20,7 +20,7 @@ from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import IngestProcessor, PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.toolkit import mock_embed
+from team_mind_mcp.embedding import embed_text
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +529,7 @@ async def test_a_search_during_an_ingestion_does_not_break_it(two_tenants, monke
 @pytest.fixture
 def ranked_notes(tenants):
     """Four notes, "1" being the best, with their ranks alternating by tenant."""
-    query_vector = mock_embed("question")
+    query_vector = embed_text("question")
     tenants.create_tenant("acme")
     for rank in [3, 1, 4, 2]:
         tenants.get_adapter("acme" if rank % 2 else "default").save_payload(
@@ -601,7 +601,7 @@ async def test_a_filter_tells_types_apart(tenants, how, value, found):
         tenants.get_adapter("default").save_payload(
             uri=f"note://{number}",
             metadata={"value": stored},
-            vector=mock_embed("question"),
+            vector=embed_text("question"),
             plugin="notes",
             record_type="note",
             initial_score=10.0 - number,

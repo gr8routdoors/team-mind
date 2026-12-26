@@ -276,7 +276,7 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     begin = storage.transaction
 
     def begin_too_late():
-        monkeypatch.undo()
+        monkeypatch.setattr(storage, "transaction", begin)
         with ThreadPoolExecutor() as elsewhere:
             elsewhere.submit(asyncio.run, ingest_elsewhere()).result()
         return begin()
@@ -339,9 +339,8 @@ async def test_other_work_goes_on_during_a_batch(storage, tmp_path, tenants):
     )
     watching.cancel()
 
-    # Then the other work got its turn after each file
-    [first, second] = [(file.as_uri(), None) for file in files]
-    assert {(first,), (first, second)} <= seen
+    # Then the other work got its turn after each source
+    assert {0, 1, 2} <= {len(stored) for stored in seen}
 
     # And it never saw the sent text without the whole of it
     assert not any(("note://1", None) in stored for stored in seen)
