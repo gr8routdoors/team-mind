@@ -590,6 +590,35 @@ async def test_each_plugin_has_its_own_copy_of_the_text(storage, way):
 
 
 @pytest.mark.asyncio
+async def test_a_file_ingest_leaves_a_text_that_another_plugin_stored_meanwhile(
+    storage, tmp_path
+):
+    # Given one plugin that ends up with the file, and one that does with the text
+    uri = (tmp_path / "a.txt").as_uri()
+    (tmp_path / "a.txt").write_text("the file")
+
+    def working(name: str, seconds: dict[str, float]) -> _Storing:
+        async def store(storage, uri, text) -> None:
+            await asyncio.sleep(seconds[text])
+            storage.delete_by_uri(uri, name, "note")
+            _save(storage, uri, name, {"made_from": text})
+
+        return _Storing(name, store)
+
+    first = working("first", {"Sent": 0, "the file": 0.1})
+    second = working("second", {"Sent": 0.05, "the file": 0})
+
+    # When both are ingested at once
+    await asyncio.gather(
+        _ingest_with(storage, uri, None, first, second),
+        _ingest_with(storage, uri, "Sent", first, second),
+    )
+
+    # Then only the second still has its copy
+    assert storage.read_sent_texts(uri) == {"second": "Sent"}
+
+
+@pytest.mark.asyncio
 async def test_an_old_text_goes_if_a_second_store_of_a_file_is_undone(
     storage, tmp_path
 ):
