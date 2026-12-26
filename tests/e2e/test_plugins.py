@@ -167,7 +167,6 @@ async def test_a_plugin_gets_only_the_file_types_it_was_added_for(team_mind, not
         assert [record["metadata"]["name"] for record in names] == ["b.py"]
 
 
-@known_gap("when one plugin fails, the reply says that nothing was stored")
 async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, notes):
     # Given a plugin that breaks on everything
     (notes / "a.md").write_text("Alpha")
@@ -178,10 +177,10 @@ async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, no
         reply = await client.ingest(notes)
         assert len(await client.search("Alpha")) == 1
 
-        # Then the reply does not say that nothing was stored, and names the
-        # plugin that failed
-        assert "Failed to queue any items" not in reply.text
+        # Then the reply says what was stored, and which plugin failed
+        assert "Stored 1 item." in reply.text
         assert "always_fails" in reply.text
+        assert "this plugin is broken" in reply.text
 
 
 @known_gap("a clash of tool names leaves the plugin half added")

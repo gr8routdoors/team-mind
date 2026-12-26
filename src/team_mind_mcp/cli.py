@@ -120,6 +120,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     )
 
     from team_mind_mcp.ingestion import IngestionPipeline
+    from team_mind_mcp.ingestion_report import describe_ingestion
 
     pipeline = IngestionPipeline(gateway.registry, tenant_manager=tenant_manager)
 
@@ -160,15 +161,10 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     except InvalidTenantIdError as error:
         print(error, file=sys.stderr)
         return 2
-    if bundle:
-        print(
-            f"Successfully broadcasted {len(bundle.uris)} items to plugins.",
-            file=sys.stderr,
-        )
-        for uri, reason in bundle.failures.items():
-            print(f"Not stored: {uri} ({reason})", file=sys.stderr)
-        return 1 if bundle.failures else 0
-    return 1
+    print(describe_ingestion(bundle), file=sys.stderr)
+    if bundle is None or bundle.failures or bundle.plugin_errors:
+        return 1
+    return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
 
 
 def main() -> int:

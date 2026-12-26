@@ -4,7 +4,8 @@ from dataclasses import dataclass, field
 from mcp.types import Tool, TextContent
 from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import ToolProvider, PluginRegistry
-from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.media_types import normalize_media_type
 
 
@@ -23,21 +24,6 @@ class _RequestedItems:
         self.contents.pop(uri, None)
         self.declared_media_types.pop(uri, None)
         self.rejected[uri] = reason
-
-
-def _describe_outcome(bundle: IngestionBundle) -> list[str]:
-    """Say how many items went to a processor, and which found none."""
-    skipped = bundle.unprocessed_inline_uris
-    queued = len(bundle.uris) - len(skipped)
-    messages = []
-    if queued:
-        messages.append(f"Successfully queued {queued} items for ingestion.")
-    if skipped:
-        listed = ", ".join(
-            f"{uri} ({bundle.declared_media_types[uri]})" for uri in skipped
-        )
-        messages.append(f"Not stored: no enabled processor accepts {listed}.")
-    return messages
 
 
 class IngestionPlugin(ToolProvider):
@@ -211,7 +197,6 @@ class IngestionPlugin(ToolProvider):
         tenant_id = arguments.get("tenant_id", "default")
 
         items = self._normalize_documents(uris, documents)
-        bundle, error = None, ""
         try:
             bundle = await self.pipeline.ingest(
                 items.uris,
@@ -222,17 +207,15 @@ class IngestionPlugin(ToolProvider):
                 declared_media_types=items.declared_media_types,
             )
         except Exception as e:
-            error = f" Error: {e}"
-
-        if bundle is None:
-            messages = [f"Failed to queue any items or no valid URIs found.{error}"]
-        else:
-            messages = _describe_outcome(bundle)
-        failures = items.rejected | (bundle.failures if bundle else {})
-        if failures:
-            reasons = "; ".join(f"{uri} ({why})" for uri, why in failures.items())
-            messages.append(f"Not stored: {reasons}.")
-        return [TextContent(type="text", text=" ".join(messages))]
+            return [
+                TextContent(
+                    type="text",
+                    text=f"{describe_ingestion(None, items.rejected)} Error: {e}",
+                )
+            ]
+        return [
+            TextContent(type="text", text=describe_ingestion(bundle, items.rejected))
+        ]
 
     async def _call_submit_structured(self, arguments: dict) -> list[TextContent]:
         records = arguments.get("records", [])

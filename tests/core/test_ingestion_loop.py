@@ -4,7 +4,7 @@ STORY-003: URI-based Bundle Ingestion Loop
 
 import pytest
 from team_mind_mcp.server import PluginRegistry, IngestProcessor
-from team_mind_mcp.ingestion import IngestionPipeline, IngestionBundle
+from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver, IngestionBundle
 
 
 class TrackerPlugin(IngestProcessor):
@@ -70,7 +70,10 @@ async def test_ingestion_unsupported_uris():
     # Then the ResourceResolver throws a clear validation error
     # And the bundle is marked as failed without crashing the core engine
     with pytest.raises(ValueError, match="Unsupported URI schema: unknown"):
-        await pipeline.ingest(["unknown://xyz"])
+        ResourceResolver.resolve(["unknown://xyz"])
+    bundle = await pipeline.ingest(["unknown://xyz"])
+    assert bundle.uris == []
+    assert "Unsupported URI schema: unknown" in bundle.failures["unknown://xyz"]
 
 
 @pytest.mark.asyncio

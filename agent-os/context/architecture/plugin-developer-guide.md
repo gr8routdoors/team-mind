@@ -180,7 +180,11 @@ class MyIngestionPlugin(IngestProcessor):
             if uri in bundle.contents:
                 content = bundle.contents[uri]
             else:
-                content = self._fetch(uri)
+                try:
+                    content = self._fetch(uri)
+                except OSError as error:
+                    bundle.failures[uri] = str(error)  # The caller is told why.
+                    continue
             processed_uris.append(uri)
 
             # Pointer mode: store what search needs; the full content stays at
@@ -279,7 +283,9 @@ Phase 2 — Observation (parallel, after Phase 1 completes):
   → Each observer reacts to what was written
 ```
 
-**Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor is different: if one raises, the whole ingestion call fails and no observer runs, although records already written stay.
+**Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor that raises is logged too, and the caller is told which plugin failed and why. What the other processors stored still counts and still reaches the observers, but the failed one's events are lost, although records it had already written stay.
+
+**The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough, and otherwise one that couldn't read it decides.
 
 ## Storage: How Your Data Lives in the Database
 
@@ -545,7 +551,7 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 
 - `content` is a string, so this carries text. Binary formats still need a reference.
 - When `content` is present the pipeline uses it directly — **no fetch** — and `media_type` is **required** (an inline URI has no extension to infer from). The `uri` is still the identity key. Case and parameters in `media_type` are ignored (`Text/Markdown; charset=utf-8` counts as `text/markdown`).
-- If no enabled processor accepts an inline item, nothing is stored and the reply names it.
+- If no enabled processor accepts an item, nothing is stored and the reply names it.
 - One `uri` given twice with different sources (two contents, or a content and a reference) is rejected. Listing the same reference twice ingests it once.
 - Each item is judged by itself. One that is rejected or cannot be read, such as a missing file, is named in the reply with the reason, and the rest of the batch goes ahead.
 - Omit `content` and the item is fetched by reference as before.

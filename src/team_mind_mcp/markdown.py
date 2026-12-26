@@ -166,13 +166,14 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             if uri in bundle.contents:
                 content = bundle.contents[uri]
             else:
+                if not uri.startswith("file://"):
+                    bundle.failures[uri] = "only local files can be read"
+                    continue
                 try:
-                    if uri.startswith("file://"):
-                        req = urllib.request.urlopen(uri)
-                        content = req.read().decode("utf-8")
-                    else:
-                        continue
-                except Exception:
+                    req = urllib.request.urlopen(uri)
+                    content = req.read().decode("utf-8")
+                except Exception as error:
+                    bundle.failures[uri] = f"it could not be read: {error}"
                     continue
 
             # Check ingestion context for idempotent processing

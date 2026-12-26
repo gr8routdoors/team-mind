@@ -269,12 +269,12 @@ async def test_a_plugin_that_fails_loses_no_text(storage):
 
     # When a text is sent to it, and then another, which it doesn't store
     for text in ("Stored", "Not stored"):
-        with pytest.raises(RuntimeError):
-            await IngestionPipeline(registry, storage).ingest(
-                ["note://1"],
-                contents={"note://1": text},
-                declared_media_types={"note://1": "text/plain"},
-            )
+        bundle = await IngestionPipeline(registry, storage).ingest(
+            ["note://1"],
+            contents={"note://1": text},
+            declared_media_types={"note://1": "text/plain"},
+        )
+        assert bundle.plugin_errors == {"retrieval_test": "RuntimeError: broken"}
 
     # Then the text of the stored document can still be read back
     retrieval = DocumentRetrievalPlugin(storage, registry)

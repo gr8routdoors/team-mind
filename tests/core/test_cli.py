@@ -95,9 +95,10 @@ def test_cli_ingest_remote_uri():
         env=env,
     )
 
-    # It attempts to broadcast the URI, should log "Successfully broadcasted 1 items"
-    # because ResourceResolver will successfully pass HTTP URIs
-    assert "Successfully broadcasted 1 items" in result.stderr
+    # The address is passed on, and no plugin reads one yet, which has to be said
+    assert "Resolved 1 URIs" in result.stderr
+    assert f"Not stored: {remote_uri}" in result.stderr
+    assert result.returncode == 1
 
 
 def test_cli_ingest_recursive_directory(tmp_path):
@@ -125,4 +126,4 @@ def test_cli_ingest_recursive_directory(tmp_path):
     )
 
     assert "Resolved 2 URIs" in result.stderr
-    assert "Successfully broadcasted 2 items" in result.stderr
+    assert "Stored 2 items." in result.stderr
