@@ -24,7 +24,10 @@ class TenantPlugin(ToolProvider):
                     "properties": {
                         "tenant_id": {
                             "type": "string",
-                            "description": "Unique identifier for the tenant.",
+                            "description": (
+                                "Unique identifier for the tenant: letters, digits, "
+                                "spaces and . _ - @ +"
+                            ),
                         },
                     },
                     "required": ["tenant_id"],

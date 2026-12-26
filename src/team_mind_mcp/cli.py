@@ -4,7 +4,7 @@ import sys
 import anyio
 from pathlib import Path
 
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.tenant_manager import TenantStorageManager, check_tenant_id
 from team_mind_mcp.server import MCPGateway
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
@@ -164,6 +164,14 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     return 1
 
 
+def _tenant_id_argument(value: str) -> str:
+    """Check a tenant id given on the command line."""
+    try:
+        return check_tenant_id(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def main() -> int:
     """Entry point for the team-mind-mcp CLI."""
     parser = argparse.ArgumentParser(description="Team Mind MCP Server & Utilities")
@@ -213,7 +221,7 @@ def main() -> int:
     ingest_parser.add_argument(
         "--tenant-id",
         dest="tenant_id",
-        type=str,
+        type=_tenant_id_argument,
         default="default",
         help="Tenant to ingest documents into (default: 'default').",
     )

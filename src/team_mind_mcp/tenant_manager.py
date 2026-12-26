@@ -2,6 +2,8 @@ import logging
 import sqlite3
 import json
 import os
+import re
+import unicodedata
 from collections import OrderedDict
 from typing import Callable
 
@@ -10,6 +12,46 @@ from team_mind_mcp.storage import StorageAdapter
 logger = logging.getLogger(__name__)
 
 _MAX_OPEN_ADAPTERS = 64
+
+_MAX_TENANT_ID_BYTES = 200
+_TENANT_ID_PUNCTUATION = " ._-@+"
+# Windows keeps these names for devices, whatever extension follows.
+_DEVICE_NAME = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
+
+
+def check_tenant_id(tenant_id: str) -> str:
+    """Return the tenant id unchanged if it can name the tenant's folder.
+
+    A folder name can't start or end with a dot or a space here, since "." and
+    ".." mean other folders and some systems drop the last ones.
+
+    Raises:
+        ValueError: The id is empty, too long, or not a plain folder name.
+    """
+    if (
+        not all(map(_can_be_in_tenant_id, tenant_id))
+        or not (tenant_id[:1].isalnum() or tenant_id[:1] == "_")
+        or tenant_id[-1] in ". "
+        or len(tenant_id.encode()) > _MAX_TENANT_ID_BYTES
+        or _DEVICE_NAME.fullmatch(tenant_id)
+    ):
+        raise ValueError(
+            f"Invalid tenant id {tenant_id[:50]!r}. Use letters, digits, spaces and "
+            ". _ - @ +, starting with a letter, digit or underscore and not ending "
+            f"with a dot or space, {_MAX_TENANT_ID_BYTES} bytes at most. Names that "
+            "Windows reserves, such as CON, can't be used."
+        )
+    return tenant_id
+
+
+def _can_be_in_tenant_id(char: str) -> bool:
+    is_accent_or_vowel_sign = unicodedata.category(char).startswith("M")
+    return char.isalnum() or char in _TENANT_ID_PUNCTUATION or is_accent_or_vowel_sign
+
+
+def _folder_key(tenant_id: str) -> str:
+    """Return what ids have in common if some disk gives them the same folder."""
+    return unicodedata.normalize("NFC", tenant_id).casefold()
 
 
 class TenantStorageManager:
@@ -85,9 +127,23 @@ class TenantStorageManager:
 
         Idempotent: calling with an already-registered tenant_id does nothing.
         Does NOT create the directory or data.sqlite (lazy).
+
+        Raises ValueError if the tenant id can't name the tenant's folder, or
+        differs only in case from an existing one. Disks that ignore case would
+        give both the same folder.
         """
+        check_tenant_id(tenant_id)
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
+        registered = [tenant["tenant_id"] for tenant in self.list_tenants()]
+        if tenant_id in registered:
+            return
+        for existing in registered:
+            if _folder_key(existing) == _folder_key(tenant_id):
+                raise ValueError(
+                    f"Invalid tenant id {tenant_id!r}: it is too close to the "
+                    f"existing tenant {existing!r}."
+                )
         with self._system_conn:
             self._system_conn.execute(
                 "INSERT OR IGNORE INTO tenants (tenant_id, metadata) VALUES (?, ?)",
@@ -113,11 +169,14 @@ class TenantStorageManager:
     def get_adapter(self, tenant_id: str) -> StorageAdapter:
         """Get or lazily create a StorageAdapter for a tenant.
 
-        Raises ValueError if the tenant is not registered in system.sqlite.
-        Applies LRU eviction when more than 64 adapters are open.
+        Raises ValueError if the tenant is not registered in system.sqlite, or
+        if its id can't name a folder. Applies LRU eviction when more than 64
+        adapters are open.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
+
+        check_tenant_id(tenant_id)
 
         # Verify tenant is registered
         row = self._system_conn.execute(
@@ -255,8 +314,8 @@ class TenantStorageManager:
         for tenant_id in tenant_ids:
             try:
                 adapter = self.get_adapter(tenant_id)
-            except ValueError:
-                logger.warning("query_across_tenants: skipping tenant %r (not registered)", tenant_id)
+            except ValueError as error:
+                logger.warning("query_across_tenants: skipping a tenant. %s", error)
                 continue
             try:
                 rows = query_fn(adapter)

@@ -117,6 +117,8 @@ CREATE TABLE doc_weights (
 
 The composite identity key remains `(uri, plugin, record_type)` — unchanged from the pre-tenancy design. Tenant scoping is structural (file-level), not a query filter.
 
+A tenant's id is also the name of its folder, so `create_tenant` and `get_adapter` refuse an id that can't be one. An id holds letters, digits, spaces and `. _ - @ +`. It starts with a letter, digit or underscore, doesn't end with a dot or space, and takes 200 bytes at most. Names that Windows reserves, such as `CON`, are refused too. So is a new id that differs from an existing one only in case, because disks that ignore case would give both the same folder.
+
 ### 4. `TenantStorageManager`
 
 A new class manages per-tenant database lifecycle and cross-tenant operations:

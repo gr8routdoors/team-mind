@@ -127,8 +127,8 @@ graph LR
 
 **Responsibilities:**
 - Opens `system.sqlite` and ensures `registered_plugins` and `tenants` tables exist on `initialize()`.
-- `get_adapter(tenant_id)` opens the tenant's `data.sqlite` lazily on first access and caches it (LRU eviction, max 64 open connections). Raises `ValueError` for unregistered tenants.
-- `create_tenant(tenant_id)` registers the tenant in `system.sqlite` and creates the tenant directory. Idempotent.
+- `get_adapter(tenant_id)` opens the tenant's `data.sqlite` lazily on first access and caches it (LRU eviction, max 64 open connections). Raises `ValueError` for unregistered tenants, and for an id that can't name a folder.
+- `create_tenant(tenant_id)` registers the tenant in `system.sqlite`; its directory is made on first access. Idempotent. Refuses an id that can't name a folder ([ADR-010](ADRs/ADR-010-tenant-sharding.md)).
 - `IngestionPipeline` auto-creates unregistered tenants on ingest (try → `ValueError` → create → retry).
 - `query_across_tenants` implements scatter-gather: runs `query_fn` on each shard sequentially, injects `tenant_id` into each result dict, merges and re-sorts.
 
