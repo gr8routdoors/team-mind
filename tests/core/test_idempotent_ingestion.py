@@ -381,6 +381,19 @@ async def test_version_changed_context(tmp_path, version, changed):
 
 
 @pytest.mark.asyncio
+async def test_context_passes_on_the_stored_hash_for_the_plugin_to_compare(tmp_path):
+    """STORY-003 AC-003 and AC-004: Unchanged and Changed Content Context"""
+    # Given a page that a plugin stored with the hash "old"
+    # When the plugin gets the page again
+    processor = _ContextTrackingProcessor()
+    _, [context] = await _contexts_of_stored_page(tmp_path, processor.name, processor)
+
+    # Then its context has that hash, and leaves the comparison to the plugin
+    assert (context.is_update, context.previous_content_hash) == (True, "old")
+    assert context.content_changed is None
+
+
+@pytest.mark.asyncio
 async def test_each_processor_gets_its_own_history(tmp_path):
     """AC-003: Multiple Processors Get Independent Contexts"""
     # Given a page that only one of two plugins has stored
