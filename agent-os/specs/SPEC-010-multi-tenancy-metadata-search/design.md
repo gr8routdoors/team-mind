@@ -360,7 +360,7 @@ Without a `query`, results are ranked by weight. An empty `query` is an error, b
 
 ### Retrieval MCP tools
 
-`retrieve_documents` takes the same optional `tenant_ids` and `metadata_filters`, and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
+`retrieve_documents` takes the same optional `tenant_ids` and `metadata_filters`, and searches in the same way, but returns 10 records by default. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
 
 ### ingest_documents MCP tool
 
