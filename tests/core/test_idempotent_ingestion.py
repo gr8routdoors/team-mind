@@ -197,7 +197,7 @@ def test_markdown_plugin_has_version(tmp_path, tenants):
     storage.initialize()
     plugin = MarkdownPlugin(tenants)
 
-    assert plugin.version == "1.0.0"
+    assert plugin.version == "1.1.0"
     storage.close()
 
 
@@ -519,7 +519,7 @@ async def test_markdown_reprocesses_on_version_change(tmp_path, tenants):
         plugin_version="0.9.0",  # Old version
     )
 
-    # Now ingest with current MarkdownPlugin (version 1.0.0)
+    # Now ingest with current MarkdownPlugin (version 1.1.0)
     plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
@@ -527,16 +527,16 @@ async def test_markdown_reprocesses_on_version_change(tmp_path, tenants):
 
     bundle = await pipeline.ingest([md_file.as_uri()])
 
-    # Should re-process because version changed (0.9.0 → 1.0.0)
+    # Should re-process because version changed (0.9.0 → 1.1.0)
     # Returns 2 events: markdown_source + markdown_chunk
     assert len(bundle.events) == 2
 
     # Old parent deleted (cascade deletes children), new parent + chunk created
     with storage._conn:
         rows = storage._conn.execute("SELECT plugin_version FROM documents").fetchall()
-    # 1 parent + 1 chunk = 2 rows, all with version 1.0.0
+    # 1 parent + 1 chunk = 2 rows, all with version 1.1.0
     assert len(rows) == 2
-    assert all(row[0] == "1.0.0" for row in rows)
+    assert all(row[0] == "1.1.0" for row in rows)
     storage.close()
 
 
@@ -566,7 +566,7 @@ async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path, tenants):
         ).fetchone()
 
     assert row[0] is not None  # content_hash set
-    assert row[1] == "1.0.0"  # plugin version set
+    assert row[1] == "1.1.0"  # plugin version set
     storage.close()
 
 

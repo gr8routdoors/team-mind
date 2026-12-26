@@ -23,7 +23,7 @@ This MVP establishes the "Core Engine" backend in Python. It centers around a pl
 2. `IngestionPipeline` uses the `ResourceResolver` to expand folders and check the URIs. One that can't be used is listed in `failures`, and the others go on.
 3. `IngestionPipeline` asks the `PluginRegistry` which processors (e.g., `MarkdownPlugin`) are enabled for the semantic types.
 4. `IngestionPipeline` creates an `IngestionBundle` for each of them, with only the URIs whose media type it takes, and calls its `.process_bundle(bundle)`.
-5. `MarkdownPlugin` uses `read_source` to fetch the text of each URI, and splits it into paragraphs.
+5. `MarkdownPlugin` uses `read_source` to fetch the text of each URI, and splits it into paragraphs at the blank lines.
 6. `MarkdownPlugin` stores the Source Pointer (URI) with `save_parent`, and each paragraph and its vector with `write_record`. Both write through the `StorageAdapter`.
 
 ### Retrieval Flow
