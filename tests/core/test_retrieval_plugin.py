@@ -324,3 +324,53 @@ async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(storage):
         # Then it can be read back each time
         [reply] = await retrieval.call_tool("get_full_document", {"uri": "note://1"})
         assert reply.text == "Sent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", ["file:///my scan.pdf#1", "file:///my%20scan.pdf#1"])
+async def test_a_segment_is_found_however_its_path_is_spelled(storage, asked):
+    # Given a page with its own text, stored under the escaped path
+    parent = storage.save_parent("file:///my%20scan.pdf", "scans", "scan", {})
+    storage.save_payload(
+        "file:///my%20scan.pdf#1",
+        {"local_payload": "Page one"},
+        [0.0] * 768,
+        "scans",
+        "page",
+        parent_id=parent,
+    )
+
+    # When it is read under either spelling
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": asked})
+
+    # Then its text comes back
+    assert reply.text == "Page one"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uri", ["file:///my scan.pdf", "note://[2026] plan"])
+async def test_a_record_stored_under_an_unusual_uri_is_still_found(storage, uri):
+    # Given a record whose URI was kept as the caller wrote it
+    storage.save_payload(uri, {"title": "Kept"}, [0.0] * 768, "scans", "scan")
+
+    # When it is read as it is spelled
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": uri})
+
+    # Then it comes back
+    assert json.loads(reply.text)["parent"]["metadata"] == {"title": "Kept"}
+
+
+@pytest.mark.asyncio
+async def test_the_escaped_spelling_goes_first(storage):
+    # Given an old entry under an unescaped path, and a newer one
+    for uri, text in (("file:///my a.md", "Old"), ("file:///my%20a.md", "New")):
+        storage.save_payload(uri, {"local_payload": text}, [0.0] * 768, "p", "doc")
+
+    # When the path is read as it was spelled
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": "file:///my a.md"})
+
+    # Then the newer one answers
+    assert reply.text == "New"

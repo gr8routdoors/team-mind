@@ -1,6 +1,7 @@
 import json
 
 from mcp.types import Tool, TextContent
+from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import ToolProvider, PluginRegistry
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.media_types import normalize_media_type
@@ -30,7 +31,12 @@ class IngestionPlugin(ToolProvider):
                         "uris": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "List of URIs to ingest by reference (e.g., file:///path/to/docs, https://example.com/api.md)",
+                            "description": (
+                                "List of URIs to ingest by reference (e.g., "
+                                "file:///path/to/docs, https://example.com/api.md). "
+                                "In a file name, write # as %23, ? as %3F and % as "
+                                "%25."
+                            ),
                         },
                         "documents": {
                             "type": "array",
@@ -139,7 +145,7 @@ class IngestionPlugin(ToolProvider):
                 sources (two contents, or a content and a reference). The uri is
                 the identity key, so only one of them could be kept.
         """
-        norm_uris: list[str] = list(uris)
+        norm_uris: list[str] = [canonical_uri(uri) for uri in uris]
         contents: dict[str, str] = {}
         declared_media_types: dict[str, str] = {}
 
@@ -147,6 +153,7 @@ class IngestionPlugin(ToolProvider):
             uri = item.get("uri")
             if not uri:
                 raise ValueError("Each document item requires a 'uri'.")
+            uri = canonical_uri(uri)
             content = item.get("content")
             media_type = normalize_media_type(item.get("media_type") or "")
             if content is not None and not media_type:

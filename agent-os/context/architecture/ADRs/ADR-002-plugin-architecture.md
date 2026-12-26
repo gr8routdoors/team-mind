@@ -92,7 +92,7 @@ The `PluginRegistry` manages all plugin lifecycle:
 When documents are ingested:
 
 1. `IngestionPipeline` receives a list of URIs and `semantic_types` (e.g., `["architecture_docs"]`).
-2. `ResourceResolver` expands directories, validates schemes (`file://`, `http://`, `https://`).
+2. The pipeline gives each file URI one spelling, so `my notes.md` and `my%20notes.md` are one document, whether it is read from disk or sent in. `ResourceResolver` then expands directories and validates schemes (`file://`, `http://`, `https://`).
 3. An `IngestionBundle` (list of resolved URIs + semantic types) is created.
 4. **Phase 1:** The pipeline queries the registry for processors registered for those semantic types. The bundle is routed only to matching processors via `asyncio.gather`. Within the routed set, each processor further filters by its declared `supported_media_types`. Each processor returns `IngestionEvent` objects (now including `semantic_types`) describing what it wrote.
 5. **Phase 2:** The collected events are broadcast to all registered `IngestObserver` plugins via `asyncio.gather`. Observers filter by their `EventFilter` (which now supports `semantic_types` filtering).

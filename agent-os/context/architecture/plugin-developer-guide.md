@@ -308,6 +308,7 @@ The `documents` table is shared, but your data is yours:
 - The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is exactly the validated payload, 1:1.
 - The `uri` column identifies the record. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).
 - **A record's identity is `(uri, plugin, record_type)`.** `write_record` keeps one record per identity: a second write to the same three updates the first. When one source yields several records of one type, give each its own URI (`file:///d.md#chunk-0`, `file:///d.md#chunk-1`).
+- **File URIs reach your processor percent-escaped**, as `Path.as_uri()` writes them (`file:///my%20notes.md`), also when they come with inline content. A caller may leave spaces and accents as they are, but has to write a `#`, `?` or `%` in a name as `%23`, `%3F` or `%25`. To open a file URI, use `path_from_uri` from `team_mind_mcp.file_uris`, not the text after `file://`.
 
 ## Querying Data (Yours or Other Plugins')
 

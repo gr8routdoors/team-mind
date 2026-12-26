@@ -1,10 +1,10 @@
 import asyncio
 import logging
-import pathlib
 from dataclasses import dataclass, field
 from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
+from team_mind_mcp.file_uris import canonical_uri, path_from_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type
 
 if TYPE_CHECKING:
@@ -72,7 +72,8 @@ class ResourceResolver:
 
         A URI reached more than once (listed twice, or listed next to its own
         directory) is returned once, at its first position, so that no processor
-        writes the same document twice in one call.
+        writes the same document twice in one call. File URIs come back in their
+        canonical spelling, so that two spellings of one path are one document.
 
         Args:
             uris: The URIs to resolve, in input order.
@@ -97,12 +98,13 @@ class ResourceResolver:
             if parsed.scheme != "file":
                 raise ValueError(f"Unsupported URI schema: {parsed.scheme} in {uri}")
 
-            path = pathlib.Path(parsed.path)
-            if not path.exists():
+            path = path_from_uri(uri)
+            # A relative path would be looked up in the server's own folder.
+            if not path.is_absolute() or not path.exists():
                 raise FileNotFoundError(f"URI path does not exist: {uri}")
 
             if path.is_file():
-                resolved.append(uri)
+                resolved.append(canonical_uri(uri))
             elif path.is_dir():
                 for file_path in path.rglob("*"):
                     if file_path.is_file():
@@ -209,8 +211,12 @@ class IngestionPipeline:
 
         Returns the bundle with collected events, or None if no valid URIs.
         """
-        contents = contents or {}
-        declared_media_types = declared_media_types or {}
+        uris = [canonical_uri(uri) for uri in uris]
+        contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
+        declared_media_types = {
+            canonical_uri(uri): media_type
+            for uri, media_type in (declared_media_types or {}).items()
+        }
         resolved_uris = ResourceResolver.resolve(uris, inline_uris=set(contents.keys()))
 
         if not resolved_uris:

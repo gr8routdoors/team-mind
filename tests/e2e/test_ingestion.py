@@ -166,7 +166,6 @@ async def test_good_files_are_kept_when_one_is_missing(team_mind, notes):
         assert "missing.md" in reply.text
 
 
-@known_gap("a path with a space or an accent is not found")
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])
 async def test_ordinary_file_names_work(team_mind, notes, name):
     # Given a file whose name has a space or an accent
@@ -178,6 +177,78 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
 
         # Then it is found and reads back
         assert [r["metadata"]["chunk"] for r in await client.search(KEYS)] == [KEYS]
+        whole = await client.call("get_full_document", uri=page.as_uri())
+        assert whole.text == KEYS
+
+
+@pytest.mark.parametrize("name", ["my notes.md", "café.md"])
+async def test_two_spellings_of_one_path_are_one_document(team_mind, notes, name):
+    # Given a file whose path can be written escaped or as it is
+    page = notes / name
+    page.write_text(KEYS)
+    as_written = f"file://{page}"
+    async with team_mind.server() as client:
+        # When both spellings are ingested
+        await client.call("ingest_documents", uris=[as_written, page.as_uri()])
+        await client.call("ingest_documents", uris=[as_written])
+
+        # Then there is one copy, and both spellings read it back
+        assert [r["metadata"]["chunk"] for r in await client.search(KEYS)] == [KEYS]
+        for spelling in (as_written, page.as_uri()):
+            whole = await client.call("get_full_document", uri=spelling)
+            assert whole.text == KEYS
+
+
+async def test_a_file_replaces_text_sent_under_another_spelling(team_mind, notes):
+    # Given a text sent in under the unescaped address of a file
+    page = notes / "my notes.md"
+    page.write_text(WHALES)
+    as_written = f"file://{page}"
+    note = {"uri": as_written, "content": KEYS, "media_type": "text/markdown"}
+    async with team_mind.server() as client:
+        await client.call("ingest_documents", documents=[note])
+        whole = await client.call("get_full_document", uri=as_written)
+        assert whole.text == KEYS
+
+        # When the file is ingested
+        await client.call("ingest_documents", uris=[as_written])
+
+        # Then both spellings give the file, and the text is gone
+        for spelling in (as_written, page.as_uri()):
+            whole = await client.call("get_full_document", uri=spelling)
+            assert whole.text == WHALES
+        assert KEYS not in [r["metadata"]["chunk"] for r in await client.search(KEYS)]
+
+
+async def test_two_spellings_with_different_texts_are_refused(team_mind, notes):
+    # Given two texts for one path, which is spelled in two ways
+    page = notes / "my notes.md"
+    documents = [
+        {"uri": uri, "content": text, "media_type": "text/markdown"}
+        for uri, text in ((page.as_uri(), KEYS), (f"file://{page}", WHALES))
+    ]
+
+    # When both are sent in one call
+    async with team_mind.server() as client:
+        reply = await client.call("ingest_documents", documents=documents)
+
+        # Then neither is stored
+        assert "different sources" in reply.text
+        assert await client.search(KEYS) == []
+
+
+@pytest.mark.parametrize("name", ["c#.md", "why?.md", "100%20.md", "a;b.md"])
+async def test_names_with_reserved_characters_work_escaped(team_mind, notes, name):
+    # Given a file whose name holds a character that means something in a URI
+    page = notes / name
+    page.write_text(KEYS)
+    async with team_mind.server() as client:
+        # When it is ingested with its folder, and by its escaped address
+        await client.ingest(notes)
+        await client.ingest(page)
+
+        # Then there is one copy, and it reads back
+        assert len(await client.search(KEYS)) == 1
         whole = await client.call("get_full_document", uri=page.as_uri())
         assert whole.text == KEYS
 
