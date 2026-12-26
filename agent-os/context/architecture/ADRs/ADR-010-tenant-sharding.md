@@ -37,7 +37,7 @@ Within a tenant's shard, the remaining filters (hidden records, plugin, record t
 
 ## Decision
 
-We shard tenant data at the SQLite file level. Each tenant gets its own database file containing `documents`, `vec_documents`, and `doc_weights`. Global system state (plugin registry, tenant directory) lives in a separate `system.sqlite` file.
+We shard tenant data at the SQLite file level. Each tenant gets its own database file containing `documents`, `vec_documents`, `doc_weights`, and `feedback_log` (ADR-003). Global system state (plugin registry, tenant directory) lives in a separate `system.sqlite` file.
 
 ### 1. File Layout
 
@@ -219,7 +219,7 @@ The composite identity key stays at `(uri, plugin, record_type)`. Tenant isolati
 
 - `ingest_documents` retains `tenant_id` parameter (default `"default"`). Routes to the correct shard.
 - `semantic_search` retains `tenant_ids` parameter. It limits the scatter-gather to those tenants. When omitted, all tenants are searched.
-- `provide_feedback(doc_id, signal)` needs `tenant_id` to know which shard contains the document. Added as parameter.
+- `provide_feedback(doc_id, signal)` needs `tenant_id` to know which shard contains the document. Added as parameter. `list_feedback(uri)` needs it too, since a tenant's feedback is in its shard.
 
 ### 10. `registered_plugins` Migration
 

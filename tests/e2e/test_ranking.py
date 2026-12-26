@@ -263,6 +263,36 @@ async def test_feedback_stays_with_its_paragraph(team_mind, notes):
         assert found == {rotate: 4, "Welcome to the handbook.": 0}
 
 
+async def test_the_reasons_for_feedback_can_be_read_later(team_mind, notes):
+    # Given a page with a rated and a hidden paragraph
+    page = notes / "my page.md"
+    rotate = "Rotate the signing keys every quarter."
+    lunch = "The office lunch is on Friday."
+    page.write_text(f"{rotate}\n\n{lunch}")
+    async with team_mind.server() as client:
+        await client.ingest(page)
+        found = {r["metadata"]["chunk"]: r for r in await client.search("page")}
+        await client.rate(found[rotate], 4, reason="Matches the policy")
+        await client.rate(found[lunch], 0, tombstone=True, reason="Not our office")
+
+    # When the hidden one is removed, the other moves down, and the server restarts
+    page.write_text(f"Welcome to the handbook.\n\n{rotate}")
+    async with team_mind.server() as client:
+        await client.ingest(page)
+        kept = await client.feedback_on(page.as_uri())
+        [moved] = [r for r in await client.by_score() if r["usage_score"] == 4]
+        by_paragraph = await client.feedback_on(moved["uri"])
+        by_plain_path = await client.feedback_on(f"file://{page}")
+
+    # Then both reasons are there, and the first one is about the moved paragraph
+    assert [entry["reason"] for entry in kept] == [
+        "Not our office",
+        "Matches the policy",
+    ]
+    assert kept[1]["doc_id"] == moved["id"] != found[rotate]["id"]
+    assert by_paragraph == by_plain_path == kept
+
+
 async def test_only_searchable_pieces_are_ranked_by_score(team_mind, notes):
     # Given an ingested note
     (notes / "a.md").write_text("Alpha\n\nBeta")

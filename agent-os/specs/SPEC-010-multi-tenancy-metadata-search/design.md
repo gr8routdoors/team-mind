@@ -22,7 +22,7 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
 |-----------|------|--------|
 | TenantStorageManager | Storage | **New** — Manages per-tenant databases, scatter-gather, tenant lifecycle. |
 | system.sqlite | Storage | **New** — Global database for `registered_plugins` and `tenants` tables. |
-| Per-tenant data.sqlite | Storage | **New** — Per-tenant `documents`, `vec_documents`, `doc_weights`. |
+| Per-tenant data.sqlite | Storage | **New** — Per-tenant `documents`, `vec_documents`, `doc_weights`, `feedback_log`. |
 | StorageAdapter | Storage | Operates on a single database. No `tenant_id` parameters. |
 | StorageAdapter.retrieve_by_vector_similarity | Storage | **Extended** — `metadata_filters` parameter. |
 | StorageAdapter.retrieve_by_weight | Storage | **New** — Retrieval without a vector, ranked by weight, with the same filters. |
@@ -117,6 +117,8 @@ CREATE TABLE doc_weights (
 
 CREATE INDEX idx_doc_weights_tombstoned ON doc_weights(tombstoned);
 ```
+
+The fourth table, `feedback_log`, is described in the design of SPEC-004.
 
 ### TenantStorageManager
 
@@ -423,7 +425,7 @@ The full schema is in `ingestion_plugin.py`. It requires nothing by itself, but 
 }
 ```
 
-`tenant_id` is required on `provide_feedback` because `doc_id` is only unique within a shard.
+`tenant_id` is required on `provide_feedback` because `doc_id` is only unique within a shard. `list_feedback` (SPEC-004) requires it too.
 
 ### CLI extension
 

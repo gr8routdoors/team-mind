@@ -32,11 +32,10 @@ stories:
       Build a FeedbackPlugin (ToolProvider) that exposes provide_feedback(doc_id,
       signal, reason?) as an MCP tool. Signals range from -5 to +5. The tool
       updates usage_score and last_accessed in doc_weights.
-    status: failing
+    status: passing
     verified_by:
       - tests/e2e/test_ranking.py
       - tests/core/test_feedback_tool.py
-      - "AC-006 is not met: the reason is returned, but not kept"
 
   STORY-004:
     name: Decay Policy on DoctypeSpec

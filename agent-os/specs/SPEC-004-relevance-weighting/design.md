@@ -9,9 +9,10 @@ Platform-managed relevance weighting that combines usage feedback signals with t
 | Component | Type | Change |
 |-----------|------|--------|
 | doc_weights table | Storage | **New** — Separate table for usage scores, signal counts, timestamps, tombstone flags. |
+| feedback_log table | Storage | **New** — Every feedback call, with its reason. |
 | RecordTypeSpec | Data Model | **Extended** — Optional `decay_half_life_days` field. |
 | StorageAdapter | Abstraction | **Extended** — Weight row creation on save, composite scoring on retrieval. |
-| FeedbackPlugin | Plugin | **New** — ToolProvider exposing `provide_feedback` MCP tool. |
+| FeedbackPlugin | Plugin | **New** — ToolProvider exposing the `provide_feedback` and `list_feedback` MCP tools. |
 | PluginRegistry | Core Manager | **Unchanged** — FeedbackPlugin registers like any other ToolProvider. |
 
 ## Spike: STORY-001
@@ -150,6 +151,29 @@ class RecordTypeSpec:
 
 Signals are averaged, not added up (STORY-007). A new record has a `signal_count` of 0 and a starting `usage_score`: the caller's `reliability_hint`, or else the record type's `default_reliability`, or else 0.0 (since SPEC-007). Every signal raises `signal_count` by one, with the exception below. The first is added to the starting score, and each later one moves the score by `(signal - usage_score) / signal_count`. So a signal of +1 lowers a score of 4. The score always stays from -5 to +5. A signal other than 0 that is sent along with a tombstone flag counts too. A 0 sent along with one is no rating: only the flag changes. A 0 on its own is a rating, and pulls the score towards 0.
 
+## Feedback Log
+
+The score is an average, so it can't say why a record stands where it does. Each accepted call is therefore also kept by itself, in the same transaction as the change of the score:
+
+```sql
+CREATE TABLE feedback_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id INTEGER NOT NULL,        -- the rated record, or the one that took over its feedback
+    uri TEXT NOT NULL,              -- of the whole document, also for a segment
+    plugin TEXT NOT NULL,           -- of the rated record
+    record_type TEXT NOT NULL,      -- of the rated record
+    signal INTEGER NOT NULL,
+    tombstone INTEGER,              -- 1 hid the record, 0 showed it again, NULL neither
+    reason TEXT,                    -- nullable
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+- The score never reads this table.
+- A segment's entry has the URI of its parent, because the URI of a segment can change with every edit of the document.
+- An entry has no foreign key and outlives its record. When a re-ingested document gives the feedback of an old segment to a new one (`restore_feedback`), the entries get the `doc_id` of the new one.
+- A database from before this table gets it, empty, the next time it is opened.
+
 ## Composite Scoring Formula
 
 ```
@@ -162,17 +186,25 @@ final_rank = vector_distance - (effective_score * weight_influence)
 
 Lower `final_rank` is better (closer match + higher weight). The `weight_influence` constant (0.1) controls how much weight affects ranking relative to vector distance.
 
-## MCP Tool
+## MCP Tools
 
 ```
 provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombstone?: bool)
 ```
 
 - `signal`: integer from -5 to +5
-- `reason`: optional freeform text, which is repeated in the reply and not stored
+- `reason`: optional freeform text, which is repeated in the reply and kept in `feedback_log`
 - `tombstone`: if true, sets tombstoned flag regardless of signal value; if false, clears it
 - Returns confirmation with the new usage_score, signal_count and tombstoned flag
-- Fails for a document without a weight row, such as a segment parent (SPEC-011)
+- Fails for a document without a weight row, such as a segment parent (SPEC-011), and then keeps nothing
+
+```
+list_feedback(uri: str, tenant_id: str, limit?: int)
+```
+
+- `uri`: a document, or a segment that it has now. Both give the feedback on the whole document
+- `limit`: at most this many entries, 50 by default
+- Returns the entries of `feedback_log`, newest first, or an empty list
 
 ## Execution Plan
 
@@ -190,7 +222,7 @@ provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombsto
 
 ### Task 3: Feedback Tool
 - Build FeedbackPlugin.
-- Expose provide_feedback MCP tool.
+- Expose the provide_feedback and list_feedback MCP tools.
 - Wire into CLI.
 - *Stories:* STORY-003
 

@@ -28,6 +28,7 @@ async def test_server_starts_and_lists_its_tools(team_mind):
         "submit_structured",
         "list_record_types",
         "provide_feedback",
+        "list_feedback",
         "register_plugin",
         "unregister_plugin",
         "list_plugins",

@@ -257,3 +257,24 @@ def test_a_database_from_before_the_rename_is_brought_up_to_date(tmp_path):
     # And the new indexes took the place of the old ones
     assert indexes.isdisjoint(old_indexes)
     assert {name.replace("doctype", "record_type") for name in old_indexes} <= indexes
+
+
+def test_a_database_from_before_the_feedback_log_gets_it(tmp_path):
+    # Given a database with a record, from before each feedback was kept
+    db_path = str(tmp_path / "test.db")
+    adapter = StorageAdapter(db_path)
+    adapter.initialize()
+    doc_id = adapter.save_payload("file:///a.md", {}, [0.1] * 768, "p", "t")
+    adapter.close()
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute("DROP TABLE feedback_log")
+
+    # When it is opened and the record is rated
+    adapter = StorageAdapter(db_path)
+    adapter.initialize()
+    adapter.update_weight(doc_id, 3, reason="right")
+    kept = adapter.read_feedback_log(["file:///a.md"], limit=5)
+    adapter.close()
+
+    # Then the reason is kept
+    assert [entry["reason"] for entry in kept] == ["right"]

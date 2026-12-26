@@ -9,8 +9,9 @@ Adds platform-managed relevance weighting to Team Mind's retrieval system. Docum
 **In scope:**
 - Technical spike: validate sqlite-vec composite scoring feasibility.
 - `doc_weights` table with usage_score, signal_count, timestamps, tombstone flag, and decay half-life.
+- `feedback_log` table, which keeps every feedback call with its reason.
 - Weighted signal model (+5 to -5 magnitude, averaged into the score, plus tombstone).
-- `provide_feedback` MCP tool for AI agents and humans.
+- `provide_feedback` MCP tool for AI agents and humans, and `list_feedback` to read the feedback back.
 - Decay policy via `decay_half_life_days` on RecordTypeSpec.
 - Composite scoring integration into `retrieve_by_vector_similarity`.
 - Weight creation during ingestion (auto-populated from the decay policy of the record type).
@@ -46,7 +47,7 @@ See `stories.yml` for current status.
 |----|-------|--------|
 | STORY-001 | Spike: sqlite-vec Composite Scoring Feasibility | passing |
 | STORY-002 | Doc Weights Table & Ingestion Hook | passing |
-| STORY-003 | Provide Feedback MCP Tool | failing |
+| STORY-003 | Provide Feedback MCP Tool | passing |
 | STORY-004 | Decay Policy on DoctypeSpec | passing |
 | STORY-005 | Composite Scoring in Retrieval | passing |
 | STORY-006 | Tombstone Support | passing |

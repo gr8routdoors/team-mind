@@ -101,6 +101,14 @@ class Client:
             raise RuntimeError(f"Feedback failed: {reply.text}")
         return reply.data
 
+    async def feedback_on(self, uri: str, **options: Any) -> list[dict[str, Any]]:
+        """List the feedback given on a document, newest first."""
+        options = {"tenant_id": "default", **options}
+        reply = await self.call("list_feedback", uri=uri, **options)
+        if reply.is_error:
+            raise RuntimeError(f"Listing feedback failed: {reply.text}")
+        return reply.data
+
 
 @dataclass
 class TeamMind:

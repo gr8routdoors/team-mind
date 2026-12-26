@@ -26,6 +26,14 @@ def manager_with_doc(tmp_path):
     mgr.close()
 
 
+async def list_feedback(plugin: FeedbackPlugin, **options) -> list[dict]:
+    """The feedback that the tool lists, in the default tenant unless stated."""
+    [reply] = await plugin.call_tool(
+        "list_feedback", {"tenant_id": "default", **options}
+    )
+    return json.loads(reply.text)
+
+
 def test_feedback_tool_registered(manager_with_doc):
     """
     AC-001: Tool Registered
@@ -115,6 +123,92 @@ async def test_reason_stored(manager_with_doc):
 
     assert result["reason"] == "very helpful"
     assert result["usage_score"] == 1.0
+
+    [kept] = await list_feedback(plugin, uri="file:///test.md")
+    assert kept.pop("created_at")
+    assert kept == {
+        "doc_id": doc_id,
+        "uri": "file:///test.md",
+        "plugin": "test_plugin",
+        "record_type": "test_type",
+        "signal": 1,
+        "tombstone": None,
+        "reason": "very helpful",
+    }
+
+
+@pytest.mark.asyncio
+async def test_each_feedback_is_kept_newest_first(manager_with_doc):
+    # Given a record rated with a reason, then hidden, then shown without one
+    mgr, _, doc_id = manager_with_doc
+    plugin = FeedbackPlugin(mgr)
+    for feedback in (
+        {"signal": 4, "reason": "right"},
+        {"signal": 0, "reason": "outdated", "tombstone": True},
+        {"signal": 0, "reason": "", "tombstone": False},
+    ):
+        await plugin.call_tool("provide_feedback", {"doc_id": doc_id, **feedback})
+
+    # When the feedback is listed, whole and up to a limit
+    everything = await list_feedback(plugin, uri="file:///test.md")
+    newest = await list_feedback(plugin, uri="file:///test.md", limit=1)
+
+    # Then each one is there with what was said, the last one first
+    assert [(e["signal"], e["tombstone"], e["reason"]) for e in everything] == [
+        (0, False, None),
+        (0, True, "outdated"),
+        (4, None, "right"),
+    ]
+    assert newest == everything[:1]
+
+
+@pytest.mark.asyncio
+async def test_refused_feedback_is_not_kept(manager_with_doc):
+    # Given a document whose text is in a segment, so that it can't be rated itself
+    mgr, adapter, _ = manager_with_doc
+    plugin = FeedbackPlugin(mgr)
+    parent = adapter.save_parent("file:///parent.md", "p", "source")
+
+    # When it is rated
+    with pytest.raises(ValueError, match="No weight entry"):
+        await plugin.call_tool(
+            "provide_feedback", {"doc_id": parent, "signal": 1, "reason": "good"}
+        )
+
+    # Then nothing is kept
+    assert await list_feedback(plugin, uri="file:///parent.md") == []
+
+
+@pytest.mark.asyncio
+async def test_feedback_outlives_its_record(manager_with_doc):
+    # Given a rated record
+    mgr, adapter, doc_id = manager_with_doc
+    plugin = FeedbackPlugin(mgr)
+    await plugin.call_tool(
+        "provide_feedback", {"doc_id": doc_id, "signal": -5, "reason": "wrong"}
+    )
+
+    # When the record is deleted
+    adapter.delete_by_uri("file:///test.md", "test_plugin", "test_type")
+
+    # Then what was said about it can still be read
+    [kept] = await list_feedback(plugin, uri="file:///test.md")
+    assert (kept["doc_id"], kept["reason"]) == (doc_id, "wrong")
+
+
+@pytest.mark.asyncio
+async def test_feedback_is_kept_in_its_tenant(manager_with_doc):
+    # Given a record in the default tenant that is rated, and another tenant
+    mgr, _, doc_id = manager_with_doc
+    mgr.create_tenant("other")
+    plugin = FeedbackPlugin(mgr)
+    await plugin.call_tool("provide_feedback", {"doc_id": doc_id, "signal": 1})
+
+    # When the feedback is listed in the other tenant, and in one that is missing
+    # Then the one has none, and the other is refused
+    assert await list_feedback(plugin, uri="file:///test.md", tenant_id="other") == []
+    with pytest.raises(ValueError, match="missing"):
+        await list_feedback(plugin, uri="file:///test.md", tenant_id="missing")
 
 
 @pytest.mark.asyncio

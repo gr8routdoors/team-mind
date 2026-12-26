@@ -90,16 +90,16 @@ graph TD
     subgraph "~/.team-mind/"
         SYS[(system.sqlite<br/>registered_plugins<br/>tenants)]
         subgraph "tenants/"
-            D[(default/data.sqlite<br/>documents<br/>vec_documents<br/>doc_weights)]
-            U1[(user-123/data.sqlite<br/>documents<br/>vec_documents<br/>doc_weights)]
-            U2[(user-456/data.sqlite<br/>documents<br/>vec_documents<br/>doc_weights)]
+            D[(default/data.sqlite<br/>documents<br/>vec_documents<br/>doc_weights<br/>feedback_log)]
+            U1[(user-123/data.sqlite<br/>documents<br/>vec_documents<br/>doc_weights<br/>feedback_log)]
+            U2[(user-456/data.sqlite<br/>documents<br/>vec_documents<br/>doc_weights<br/>feedback_log)]
         end
     end
 ```
 
 **Key rules:**
 - `system.sqlite` holds plugin registry (`registered_plugins`) and tenant directory (`tenants`). Plugins are global — registered once, available to all tenants.
-- Each tenant's `data.sqlite` holds `documents`, `vec_documents`, and `doc_weights`. No `tenant_id` column — the file *is* the tenant scope.
+- Each tenant's `data.sqlite` holds `documents`, `vec_documents`, `doc_weights`, and `feedback_log`. No `tenant_id` column — the file *is* the tenant scope.
 - The default tenant `"default"` is auto-created on startup. Single-tenant deployments use it and never think about sharding.
 
 ### TenantStorageManager
@@ -157,7 +157,7 @@ sequenceDiagram
 
 When `tenant_ids` is omitted, all registered tenants are queried (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
 
-`semantic_search` and `retrieve_documents` always go through this query. `get_full_document`, `get_document_segments` and `provide_feedback` act on one tenant, given by `tenant_id`, because a URI or an id is unique only within a tenant. Only `provide_feedback` requires it; the others use `"default"` when it is left out.
+`semantic_search` and `retrieve_documents` always go through this query. `get_full_document`, `get_document_segments`, `provide_feedback` and `list_feedback` act on one tenant, given by `tenant_id`, because a URI or an id is unique only within a tenant. The two feedback tools require it; the others use `"default"` when it is left out.
 
 A tenant that can't be read is left out with a warning in the log, if another one has results. If nothing was found and a tenant couldn't be read, the call is an error.
 

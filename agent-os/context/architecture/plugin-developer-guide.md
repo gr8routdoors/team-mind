@@ -28,6 +28,7 @@ You don't build these — they're shared infrastructure:
 - **The `documents` table** — A per-tenant table with columns: `id`, `uri`, `plugin`, `record_type`, `metadata` (JSON), plus `content_hash`, `plugin_version`, `semantic_type`, `media_type`, and `parent_id`. Your plugin writes rows tagged with your plugin name and record type. Other plugins can read your data by querying your record type.
 - **The `vec_documents` table** — Vector embeddings linked to document rows. Used for semantic (KNN) search.
 - **The `doc_weights` table** — Per-document relevance scores, decay configuration, and tombstone flag. Platform-managed.
+- **The `feedback_log` table** — Every feedback call, with its reason. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
 - **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
 - **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.storage`. Tools ask it for an adapter (see below).
@@ -928,6 +929,23 @@ doc_weights
 
 There is **one row per document**, not one row per feedback event. The running average is maintained via `signal_count` — no compaction or aggregation needed at scale.
 
+### The `feedback_log` table
+
+Each `provide_feedback` call is also kept by itself, so that you can see later why a record was promoted, demoted or hidden. The score never reads this table.
+
+```
+feedback_log
+├── doc_id          → The rated record, or the one that took over its feedback
+├── uri             → URI of the whole document, also when a segment was rated
+├── plugin, record_type → Of the rated record
+├── signal          → As given, -5 to +5
+├── tombstone       → 1 hid the record, 0 showed it again, NULL neither
+├── reason          → As given (nullable)
+└── created_at      → When the feedback was given
+```
+
+The `list_feedback(uri, tenant_id)` tool returns the entries of a document and its segments, newest first. An entry outlives its record, so feedback on deleted text is listed too.
+
 ### Idempotent ingestion (content hashing & plugin versioning)
 
 When the pipeline hands your processor a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. It tells your processor what is already stored under **that exact URI**: `is_update`, `previous_doc_ids`, `previous_content_hash`, `previous_plugin_version`, and `plugin_version_changed`. The platform can't tell whether the content changed, because only your plugin reads it, so `content_changed` is `None`: comparing is your job.
@@ -1030,7 +1048,7 @@ This also forgets the ratings, and brings back what a user has hidden. If your u
 
 If anything inside the block raises, or the process stops, none of it happened and the old version is still there. Read, parse and `await` before the block, never inside it: other work would run in the meantime, and its writes would become part of your step.
 
-`delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together.
+`delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together. The `feedback_log` entries stay.
 
 **Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use wipe-and-replace.
 
@@ -1090,7 +1108,7 @@ A segment with a URI of its own gives its own `local_payload`, if it has one and
 
 `semantic_search` and `retrieve_documents` look in every tenant, or only in the ones that `tenant_ids` lists. A tenant that doesn't exist holds nothing, so naming one is not an error. Each result has a `tenant_id`.
 
-An `id` and a `uri` are unique only within a tenant, so pass a result's `tenant_id` on to `get_full_document`, `get_document_segments` or `provide_feedback`. `provide_feedback` requires it, because the same `id` can be another document in another tenant. The other two use the default tenant when none is given.
+An `id` and a `uri` are unique only within a tenant, so pass a result's `tenant_id` on to `get_full_document`, `get_document_segments`, `provide_feedback` or `list_feedback`. The two feedback tools require it, because the same `id` can be another document in another tenant. The other two use the default tenant when none is given.
 
 If your own tool searches, do the same with `TenantStorageManager.query_across_tenants`:
 
@@ -1255,6 +1273,8 @@ with bundle.storage.transaction():
 Removing a piece and adding a similar one looks the same as an edit, for example when the line about one endpoint gives way to a line about another. The new piece then takes over the feedback, and is hidden if the old one was.
 
 A segment that was never rated or hidden has no feedback to keep, so it takes the starting score of the new ingestion. The age that decay counts from starts again for every new segment.
+
+`restore_feedback` also makes the old segment's `feedback_log` entries point to the new one. The entries of a segment without a match keep its old `doc_id`.
 
 MarkdownPlugin does this for its paragraphs.
 

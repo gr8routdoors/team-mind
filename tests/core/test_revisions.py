@@ -126,8 +126,11 @@ def test_feedback_can_be_read_and_given_to_the_new_segment(storage):
     assert segments[0]["feedback"] is None
     [_, after] = storage.read_segment_feedback("file:///a", "p", "source")
     assert after["feedback"] == {
-        key: before[key]
-        for key in ("usage_score", "signal_count", "tombstoned", "last_accessed")
+        "doc_id": new_id,
+        "usage_score": before["usage_score"],
+        "signal_count": before["signal_count"],
+        "tombstoned": before["tombstoned"],
+        "last_accessed": before["last_accessed"],
     }
     assert storage.update_weight(new_id, 0)["usage_score"] == 2.25
 
@@ -157,6 +160,7 @@ def test_only_the_feedback_of_that_plugin_is_read(storage):
 def test_feedback_for_a_missing_record_is_refused(storage):
     # Given feedback on a record that is gone
     feedback = {
+        "doc_id": 98,
         "usage_score": 4,
         "signal_count": 1,
         "tombstoned": False,
