@@ -99,7 +99,8 @@ class EventFilter:
 2. Pipeline finds processors registered for "architecture_docs"
    (also includes processors with semantic_types=["*"])
 3. For each matched processor:
-   a. Filter URIs by processor's supported_media_types
+   a. Filter URIs by the supported_media_types given at registration, or else
+      by those the processor declares
    b. Build IngestionContext per filtered URI
    c. Call process_bundle with filtered bundle
 4. Collect events, broadcast to observers (with semantic_types filter support)

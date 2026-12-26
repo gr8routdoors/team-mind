@@ -147,7 +147,6 @@ async def test_a_misspelled_event_filter_is_refused(team_mind, log):
         assert "'record_type' was unexpected" in reply.text
 
 
-@known_gap("an event filter given at registration is ignored")
 async def test_an_observer_hears_only_what_it_asked_for(team_mind, notes, log):
     # Given an observer added for journal entries only
     (notes / "a.md").write_text("Alpha")
@@ -158,14 +157,26 @@ async def test_an_observer_hears_only_what_it_asked_for(team_mind, notes, log):
             event_filter={"record_types": ["journal_entry"]},
         )
 
-        # When a markdown file is ingested
+        # When a markdown file and a journal entry are stored
         await client.ingest(notes)
+        await client.add_plugin("Journal")
+        entry = {
+            "uri": "journal://1",
+            "record_type": "journal_entry",
+            "payload": {"text": "Alpha"},
+        }
+        await client.call("submit_structured", records=[entry])
 
-        # Then the observer is not told
-        assert logged(log) == []
+        # Then the observer is told about the entry only
+        assert logged(log) == ["journal_entry"]
+
+    # And the same holds after a restart
+    async with team_mind.server() as client:
+        (notes / "b.md").write_text("Beta")
+        await client.ingest(notes)
+        assert logged(log) == ["journal_entry"]
 
 
-@known_gap("the file types given at registration are ignored")
 async def test_a_plugin_gets_only_the_file_types_it_was_added_for(team_mind, notes):
     # Given a plugin added for Python files only
     (notes / "a.md").write_text("Alpha")
@@ -181,6 +192,43 @@ async def test_a_plugin_gets_only_the_file_types_it_was_added_for(team_mind, not
         # Then it saw the Python file only
         names = await client.search("b.py", plugins=["file_names"])
         assert [record["metadata"]["name"] for record in names] == ["b.py"]
+
+    # And the same holds after a restart
+    (notes / "c.md").write_text("Gamma")
+    (notes / "d.py").write_text("print('bye')")
+    async with team_mind.server() as client:
+        await client.ingest(notes)
+        names = await client.search("b.py", plugins=["file_names"])
+        assert {record["metadata"]["name"] for record in names} == {"b.py", "d.py"}
+
+
+@pytest.mark.parametrize(
+    ("plugin", "option"),
+    [
+        ("FileNames", {"event_filter": {"plugins": ["markdown_plugin"]}}),
+        ("EventLog", {"supported_media_types": ["text/x-python"]}),
+    ],
+)
+async def test_an_option_that_a_plugin_has_no_use_for_is_refused(
+    team_mind, log, plugin, option
+):
+    # Given a running server
+    config = {"config": {"path": str(log)}} if plugin == "EventLog" else {}
+    async with team_mind.server() as client:
+        # When a plugin is added with an option that couldn't change anything
+        reply = await client.call(
+            "register_plugin",
+            module_path=f"sample_plugins.{plugin}",
+            **config,
+            **option,
+        )
+
+        # Then the caller is told, and the plugin isn't added
+        assert reply.is_error
+        [name] = option
+        assert f"takes no {name}" in reply.text
+        listed = (await client.call("list_plugins")).data
+        assert not {"file_names", "event_log"} & {found["name"] for found in listed}
 
 
 async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, notes):

@@ -13,9 +13,10 @@ import pytest
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.server import (
     ToolProvider,
-    IngestObserver,
-    PluginRegistry,
     EventFilter,
+    IngestObserver,
+    IngestProcessor,
+    PluginRegistry,
 )
 from team_mind_mcp.lifecycle import (
     LifecyclePlugin,
@@ -50,16 +51,9 @@ class SampleToolPlugin(ToolProvider):
 
 
 class SampleObserverPlugin(IngestObserver):
-    def __init__(self):
-        self._event_filter_override = None
-
     @property
     def name(self) -> str:
         return "sample_observer"
-
-    @property
-    def event_filter(self) -> EventFilter | None:
-        return getattr(self, "_event_filter_override", None)
 
 
 # --- STORY-003: Plugin State Persistence Table ---
@@ -434,7 +428,7 @@ def test_event_filters_restored(tmp_path):
 
     observers = registry.get_ingest_observers()
     assert len(observers) == 1
-    ef = observers[0].event_filter
+    ef = registry.get_event_filter(observers[0])
     assert ef is not None
     assert ef.plugins == ["java_plugin"]
     assert ef.record_types == ["code_sig"]
@@ -469,4 +463,59 @@ def test_core_plugins_unaffected(tmp_path):
     tool_names = [t.name for t in tools]
     assert "semantic_search" in tool_names  # core
     assert "sample_action" in tool_names  # dynamic
+    storage.close()
+
+
+class PickyPlugin(IngestProcessor, IngestObserver):
+    """Declares both the files that it reads and the events that it hears."""
+
+    @property
+    def name(self) -> str:
+        return "picky"
+
+    @property
+    def supported_media_types(self) -> list[str]:
+        return ["text/markdown"]
+
+    @property
+    def event_filter(self) -> EventFilter:
+        return EventFilter(plugins=["markdown_plugin"])
+
+
+def test_registration_options_replace_what_a_plugin_declares():
+    # Given a plugin registered with options of its own
+    registry = PluginRegistry()
+    plugin = PickyPlugin()
+    given = EventFilter(record_types=["note"])
+    registry.register(
+        plugin, supported_media_types=["Text/HTML; charset=utf-8"], event_filter=given
+    )
+
+    # Then those count
+    assert registry.get_media_types(plugin) == ["text/html"]
+    assert registry.get_event_filter(plugin) == given
+
+    # When it is registered again without them, then what it declares counts
+    registry.unregister("picky")
+    registry.register(plugin)
+    assert registry.get_media_types(plugin) == ["text/markdown"]
+    assert registry.get_event_filter(plugin) == plugin.event_filter
+
+
+def test_an_empty_event_filter_survives_a_restart(tmp_path):
+    # Given an observer that was registered to hear everything
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+    storage.initialize()
+    storage.save_plugin_record(
+        "sample_observer",
+        "ingest_observer",
+        "team_mind_mcp.test_plugins.SampleObserverPlugin",
+        event_filter_json={},
+    )
+
+    # When the plugins are loaded, then it still is
+    registry = PluginRegistry()
+    load_persisted_plugins(storage, registry)
+    [observer] = registry.get_ingest_observers()
+    assert registry.get_event_filter(observer) == EventFilter()
     storage.close()

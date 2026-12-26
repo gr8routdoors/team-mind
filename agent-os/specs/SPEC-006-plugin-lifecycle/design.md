@@ -92,9 +92,9 @@ Phase 2 (updated):
 3. For each row:
    a. Import module_path
    b. Instantiate with config
-   c. Set event_filter if present
-   d. Register with PluginRegistry
-   e. On failure: log warning, skip (don't block startup)
+   c. Register with PluginRegistry, with its stored event_filter,
+      semantic_types and supported_media_types
+   d. On failure: log warning, skip (don't block startup)
 ```
 
 ## API Contracts

@@ -5,7 +5,6 @@ from team_mind_mcp.server import (
     ToolProvider,
     IngestObserver,
     IngestProcessor,
-    EventFilter,
 )
 
 
@@ -28,16 +27,9 @@ class SampleToolPlugin(ToolProvider):
 
 
 class SampleObserverPlugin(IngestObserver):
-    def __init__(self):
-        self._event_filter_override = None
-
     @property
     def name(self) -> str:
         return "sample_observer"
-
-    @property
-    def event_filter(self) -> EventFilter | None:
-        return getattr(self, "_event_filter_override", None)
 
 
 class SampleIngestProcessor(IngestProcessor):

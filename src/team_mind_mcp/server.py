@@ -8,6 +8,7 @@ from jsonschema.validators import validator_for
 from mcp.server import Server
 from mcp.types import Tool, TextContent
 
+from team_mind_mcp.media_types import normalize_media_type
 
 from abc import ABC, abstractmethod
 
@@ -157,6 +158,8 @@ class PluginRegistry:
         self._record_type_catalog: List[RecordTypeSpec] = []
         self._record_types_by_plugin: Dict[str, List[RecordTypeSpec]] = {}
         self._processor_semantic_types: Dict[str, list[str] | None] = {}
+        self._processor_media_types: Dict[str, list[str]] = {}
+        self._observer_event_filters: Dict[str, EventFilter] = {}
         self._submittable_specs: Dict[str, RecordTypeSpec] = {}
 
     def _guard_record_types(
@@ -239,8 +242,24 @@ class PluginRegistry:
                 )
             submittable_names.add(spec.name)
 
-    def register(self, plugin: Any, semantic_types: list[str] | None = None) -> None:
-        """Register a new plugin (Tools, Processors, Observers, or any combination)."""
+    def register(
+        self,
+        plugin: Any,
+        semantic_types: list[str] | None = None,
+        *,
+        supported_media_types: list[str] | None = None,
+        event_filter: EventFilter | None = None,
+    ) -> None:
+        """Register a new plugin (Tools, Processors, Observers, or any combination).
+
+        Args:
+            plugin: The plugin to register.
+            semantic_types: The semantic types that a processor receives.
+            supported_media_types: The media types that a processor receives, in
+                place of those it declares.
+            event_filter: The events that an observer hears, in place of those it
+                declares.
+        """
         # Validate declared record types up front so a rejected plugin leaves no
         # partial state behind (SPEC-012 STORY-001).
         declared_record_types = (
@@ -262,9 +281,16 @@ class PluginRegistry:
         if isinstance(plugin, IngestProcessor):
             self._ingest_processors.append(plugin)
             self._processor_semantic_types[plugin.name] = semantic_types
+            if supported_media_types is not None:
+                self._processor_media_types[plugin.name] = [
+                    normalize_media_type(media_type)
+                    for media_type in supported_media_types
+                ]
 
         if isinstance(plugin, IngestObserver):
             self._ingest_observers.append(plugin)
+            if event_filter is not None:
+                self._observer_event_filters[plugin.name] = event_filter
 
         # Collect record types from any interface that declares them
         if isinstance(plugin, (ToolProvider, IngestProcessor)):
@@ -301,6 +327,8 @@ class PluginRegistry:
         ]
         self._record_types_by_plugin.pop(plugin_name, None)
         self._processor_semantic_types.pop(plugin_name, None)
+        self._processor_media_types.pop(plugin_name, None)
+        self._observer_event_filters.pop(plugin_name, None)
         self._submittable_specs = {
             name: spec
             for name, spec in self._submittable_specs.items()
@@ -346,9 +374,19 @@ class PluginRegistry:
                 result.append(proc)
         return result
 
+    def get_media_types(self, processor: IngestProcessor) -> list[str] | None:
+        """The media types a processor receives, or None for all of them."""
+        return self._processor_media_types.get(
+            processor.name, processor.supported_media_types
+        )
+
     def get_ingest_observers(self) -> List[IngestObserver]:
         """Return the ordered list of ingestion observers."""
         return self._ingest_observers
+
+    def get_event_filter(self, observer: IngestObserver) -> EventFilter | None:
+        """The events an observer hears, or None for all of them."""
+        return self._observer_event_filters.get(observer.name, observer.event_filter)
 
     def get_record_type_catalog(self) -> List[RecordTypeSpec]:
         """All record types across all registered plugins."""
