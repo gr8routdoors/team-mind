@@ -1,10 +1,9 @@
 import argparse
 import os
 import sys
-from fnmatch import fnmatch
 
 import anyio
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
@@ -128,8 +127,8 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     for t in args.targets:
         target_path = Path(t).resolve()
-        name = Path(os.path.abspath(t)).name
-        if _is_excluded(Path(name), args.exclude):
+        name = Path(t).name
+        if name != ".." and _is_excluded(Path(name), args.exclude):
             continue
         if target_path.is_dir():
             found = target_path.rglob("*") if args.recursive else target_path.iterdir()
@@ -167,19 +166,26 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
 
 
-def _is_excluded(path: Path, patterns: list[str]) -> bool:
+def _is_excluded(path: Path, patterns: list[PurePath]) -> bool:
     """Whether a file is left out, by its path within the folder that was named.
 
-    A pattern can stand for the file or for a folder that it is in, and can give
-    either its name or its whole path.
+    A pattern can stand for the file or for a folder that it is in. One with several
+    parts is compared with the whole path, and any other with the name alone.
     """
-    file_and_folders = [path, *path.parents[:-1]]
+    root = PurePath("/")
+    file_and_folders = [root / path, *(root / path).parents][:-1]
     return any(
-        fnmatch(name, os.path.normpath(pattern))
+        each.match(str(root / pattern if len(pattern.parts) > 1 else pattern))
         for pattern in patterns
         for each in file_and_folders
-        for name in (each.name, str(each))
     )
+
+
+def _exclude_pattern(text: str) -> PurePath:
+    pattern = PurePath(text)
+    if not pattern.parts:
+        raise argparse.ArgumentTypeError(f"'{text}' names no file or folder")
+    return pattern
 
 
 def _reliability(text: str) -> float:
@@ -221,6 +227,7 @@ def main() -> int:
     )
     ingest_parser.add_argument(
         "--exclude",
+        type=_exclude_pattern,
         action="append",
         default=[],
         metavar="PATTERN",

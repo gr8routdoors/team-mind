@@ -116,7 +116,7 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
 
 
 @pytest.mark.parametrize(
-    "pattern", ["draft-*", "sea", "sea/*.md", "sea/deep", "sea/deep/", "./sea"]
+    "pattern", ["draft-*", "sea", "sea/*/*.md", "sea/deep", "sea/deep/", "./sea"]
 )
 @pytest.mark.asyncio
 async def test_excluded_files_are_left_out(team_mind, notes, pattern):
@@ -131,6 +131,48 @@ async def test_excluded_files_are_left_out(team_mind, notes, pattern):
     # Then only the other is stored
     assert done.returncode == 0, done.stderr
     assert await stored_chunks(team_mind) == {KEYS}
+
+
+@pytest.mark.parametrize("pattern", ["a*.md", "archive/*.md", "deep/plan.md"])
+@pytest.mark.asyncio
+async def test_a_star_stays_within_one_folder(team_mind, notes, pattern):
+    # Given a file deep in a folder whose name starts like the pattern
+    (notes / "archive" / "deep").mkdir(parents=True)
+    (notes / "archive" / "deep" / "plan.md").write_text(KEYS)
+
+    # When a pattern matches only part of its path
+    team_mind.run("ingest", str(notes), "--exclude", pattern)
+
+    # Then the file is stored
+    assert await stored_chunks(team_mind) == {KEYS}
+
+
+@pytest.mark.asyncio
+async def test_the_current_folder_is_not_excluded_by_its_name(
+    team_mind, notes, monkeypatch
+):
+    # Given a file in the current folder
+    (notes / "keys.md").write_text(KEYS)
+    monkeypatch.chdir(notes)
+
+    # When that folder is ingested as ".", with a pattern that matches its name
+    team_mind.run("ingest", ".", "--exclude", notes.name)
+
+    # Then the file is stored
+    assert await stored_chunks(team_mind) == {KEYS}
+
+
+@pytest.mark.parametrize("pattern", ["", "."])
+def test_an_exclusion_that_names_nothing_is_refused(team_mind, notes, pattern):
+    # Given a folder with a file
+    (notes / "keys.md").write_text(KEYS)
+
+    # When the pattern names no file or folder
+    done = team_mind.run("ingest", str(notes), "--exclude", pattern)
+
+    # Then the command says so and stores nothing
+    assert done.returncode != 0
+    assert "names no file or folder" in done.stderr
 
 
 @pytest.mark.asyncio
