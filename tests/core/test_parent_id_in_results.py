@@ -287,28 +287,32 @@ def test_ac003_weight_existing_fields_still_correct(adapter):
 # --- AC-004: parent documents do not appear in results ---
 
 
-def test_ac004_parent_document_weight_result_has_parent_id_none(adapter):
+def test_ac004_parent_document_does_not_appear_in_weight_results(adapter):
     """
-    AC-004: A parent document (created via save_parent) has parent_id=NULL in
-    the documents table, so its result dict should have parent_id=None.
-    retrieve_by_weight uses a LEFT JOIN so parent docs without weight rows may
-    still appear — but when they do, parent_id must be None (they have no parent
-    themselves).
+    AC-004: A parent document has no doc_weights row, so it is never ranked by
+    weight. Its segments are.
     """
-    # Given only a parent document (no segment)
-    parent_doc_id = adapter.save_parent(
+    # Given a parent document with a segment that was rated down
+    parent_id = adapter.save_parent(
         uri="file:///docs/parent.md",
         plugin="markdown",
         record_type="document",
     )
+    segment_id = adapter.save_payload(
+        uri="file:///docs/parent.md#1",
+        metadata={"chunk": "one"},
+        vector=[0.1] * 768,
+        plugin="markdown",
+        record_type="chunk",
+        parent_id=parent_id,
+    )
+    adapter.update_weight(segment_id, signal=-5)
 
     # When retrieving by weight
     results = adapter.retrieve_by_weight(limit=5)
 
-    # Then if the parent document appears, its own parent_id is None
-    result_by_id = {r["id"]: r for r in results}
-    if parent_doc_id in result_by_id:
-        assert result_by_id[parent_doc_id]["parent_id"] is None
+    # Then only the segment is found
+    assert [r["id"] for r in results] == [segment_id]
 
 
 def test_ac004_parent_document_does_not_appear_in_vector_results(adapter):

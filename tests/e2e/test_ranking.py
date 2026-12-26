@@ -170,8 +170,7 @@ async def test_a_starting_score_still_counts_after_feedback(team_mind, notes, si
             await client.rate(record, signal)
 
         # Then the reliable one still ranks higher
-        found = await client.by_score(limit=10)
-        [best, other] = [r for r in found if r["parent_id"]]
+        [best, other] = await client.by_score()
         assert texts([best, other]) == ["Manual", "Rumour"]
         assert best["usage_score"] > other["usage_score"]
 
@@ -244,7 +243,6 @@ async def test_hidden_text_stays_hidden_after_an_edit(team_mind, notes):
         assert await client.search("keys") == []
 
 
-@known_gap("whole documents are listed among their paragraphs")
 async def test_only_searchable_pieces_are_ranked_by_score(team_mind, notes):
     # Given an ingested note
     (notes / "a.md").write_text("Alpha\n\nBeta")
