@@ -52,7 +52,7 @@ Record writes go through **one** method — `team_mind_mcp.toolkit.write_record`
 2. **Embedding** — if the record type declares an `embed_source`, the text at those field paths is concatenated and vectorized; otherwise the record is stored with no vector (metadata-only, still findable via SPEC-010 metadata search).
 3. **content_hash** over the canonical payload.
 4. **Reliability ladder** (SPEC-007) — `reliability_hint` → `spec.default_reliability` → `0.0`.
-5. **Idempotency** (SPEC-005) — insert a new row, or update the existing one in place (preserving `doc_id` and its weight row). A record's identity is `(uri, plugin, record_type)`; an `IngestionContext` can only pick among rows with that identity.
+5. **Idempotency** (SPEC-005) — insert a new row, or update the existing one in place (preserving `doc_id` and its earned weight; the declared decay is copied again). A record's identity is `(uri, plugin, record_type)`; an `IngestionContext` can only pick among rows with that identity.
 6. **Write** — payload stored 1:1 as `metadata`; envelope fields on the row.
 
 **One exception: SPEC-011 parents.** A parent has no vector and no weight row, and `write_record` always creates a weight row. A plugin therefore checks the parent's payload with `validate_record` and stores it with `save_parent`. Here the validation is the plugin's duty, not the storage layer's.

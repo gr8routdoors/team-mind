@@ -637,6 +637,19 @@ class StorageAdapter:
             if drop_vector:
                 self._conn.execute("DELETE FROM vec_documents WHERE id = ?", (doc_id,))
 
+    def set_decay_half_life(self, doc_id: int, days: float | None) -> None:
+        """Set how fast a record's score fades; its score and age stay as they are.
+
+        Args:
+            doc_id: The record's id. A segment parent has no score, so it is skipped.
+            days: The half-life in days, or None for a score that doesn't fade.
+        """
+        with self.transaction():
+            self._conn.execute(
+                "UPDATE doc_weights SET decay_half_life_days = ? WHERE doc_id = ?",
+                (days, doc_id),
+            )
+
     def delete_by_uri(
         self,
         uri: str,

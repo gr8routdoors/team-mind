@@ -63,12 +63,14 @@ def write_record(
        - reliability seeding ladder: reliability_hint -> spec.default_reliability -> 0.0  (SPEC-007)
          (one outside 0.0 to 1.0 is refused and nothing is written)
        - idempotency: update the row with the same (uri, plugin, record_type), else insert.
-         `context` only picks among matching rows. An update keeps doc_id and the weight row.
+         `context` only picks among matching rows. An update keeps doc_id, and the score, age and
+         tombstone in the weight row.
        - store the payload 1:1 as the metadata sub-document: save_payload / update_payload
          with a vector, save_metadata_record / update_metadata without one
        - envelope fields: given ones are written; omitted ones get defaults on insert and
          are left unchanged on update
-       - decay: spec.decay_half_life_days is copied to the weight row on insert
+       - decay: spec.decay_half_life_days is copied to the weight row on insert and
+         on update
     """
 ```
 

@@ -86,7 +86,7 @@ CREATE TABLE doc_weights (
     last_accessed TEXT,             -- UTC time of the last feedback
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     tombstoned INTEGER DEFAULT 0,   -- boolean flag
-    decay_half_life_days REAL       -- copied from the record type at creation, nullable
+    decay_half_life_days REAL       -- copied from the record type at each write, nullable
 );
 ```
 

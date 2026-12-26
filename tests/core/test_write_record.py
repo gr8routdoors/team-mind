@@ -461,6 +461,58 @@ def test_declared_decay_is_copied_to_the_weight_row(storage, embed_source):
     assert row[0] == pytest.approx(30.0)
 
 
+@pytest.mark.parametrize("embed_source", [["summary"], None])
+@pytest.mark.parametrize(("before", "after"), [(30.0, 7.0), (None, 7.0), (30.0, None)])
+def test_an_update_takes_the_declared_decay_and_keeps_the_rest(
+    storage, embed_source, before, after
+):
+    # Given a rated record whose type has changed its half-life since
+    spec = _embed_spec(embed_source=embed_source)
+    spec.decay_half_life_days = before
+    write = {"uri": "uri://decay", "tenant_id": "default", "spec": spec}
+    doc_id = write_record(storage, "fact", {"summary": "v1"}, **write)
+    storage.update_weight(doc_id, 4, tombstone=True)
+    with storage.transaction():
+        storage._conn.execute(
+            "UPDATE doc_weights SET created_at = '2020-01-01' WHERE doc_id = ?",
+            (doc_id,),
+        )
+    earned = _weight(storage, doc_id)
+    spec.decay_half_life_days = after
+
+    # When the record is written again
+    write_record(storage, "fact", {"summary": "v2"}, **write)
+
+    # Then it has the new half-life, and its score, age and tombstone are kept
+    assert earned["decay_half_life_days"] == before
+    assert _weight(storage, doc_id) == earned | {"decay_half_life_days": after}
+
+
+def test_a_failed_decay_update_undoes_the_whole_update(storage, monkeypatch):
+    # Given a stored record, and a weight row that can't be written
+    write = {"uri": "uri://decay", "tenant_id": "default", "spec": _embed_spec()}
+    doc_id = write_record(storage, "fact", {"summary": "v1"}, **write)
+
+    def fail(*_: object) -> None:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(storage, "set_decay_half_life", fail)
+
+    # When the record is written again
+    with pytest.raises(RuntimeError, match="disk full"):
+        write_record(storage, "fact", {"summary": "v2"}, **write)
+
+    # Then it is as it was
+    assert _metadata(storage, doc_id) == {"summary": "v1"}
+
+
+def _weight(adapter: StorageAdapter, doc_id: int) -> dict:
+    cursor = adapter._conn.execute(
+        "SELECT * FROM doc_weights WHERE doc_id = ?", (doc_id,)
+    )
+    return dict(zip([column[0] for column in cursor.description], cursor.fetchone()))
+
+
 def _envelope(adapter: StorageAdapter, doc_id: int) -> tuple:
     return adapter._conn.execute(
         "SELECT plugin_version, semantic_type, media_type FROM documents WHERE id = ?",

@@ -465,7 +465,7 @@ except RecordValidationError as exc:
     ...
 ```
 
-What `write_record` does, in order: **(1) validate** the payload against `spec.schema` (reject on failure, write nothing); **(2) embed** the text at `spec.embed_source` if declared, else store no vector; **(3) content_hash** the payload; **(4) seed reliability** via the SPEC-007 ladder (`reliability_hint` → `spec.default_reliability` → `0.0`); **(5) idempotency** — insert a new row, or update the existing one in place (preserving its `doc_id` and weight); **(6) store** the payload 1:1 as `metadata`. It returns the `doc_id`.
+What `write_record` does, in order: **(1) validate** the payload against `spec.schema` (reject on failure, write nothing); **(2) embed** the text at `spec.embed_source` if declared, else store no vector; **(3) content_hash** the payload; **(4) seed reliability** via the SPEC-007 ladder (`reliability_hint` → `spec.default_reliability` → `0.0`); **(5) idempotency** — insert a new row, or update the existing one in place (preserving its `doc_id` and its earned weight); **(6) store** the payload 1:1 as `metadata`. It returns the `doc_id`.
 
 **Insert or update** is decided by identity: if a row with the same `(uri, plugin, record_type)` exists, it is updated. `context` only says which row to prefer if there are several; leaving it out does **not** force an insert. To start fresh, delete the old row first (see [Updating and replacing documents](#updating-and-replacing-documents)).
 
@@ -474,7 +474,7 @@ What `write_record` does, in order: **(1) validate** the payload against `spec.s
 | payload, `content_hash`, vector | written | replaced (the vector is added or removed if `embed_source` was) |
 | `plugin_version`, `semantic_type`, `media_type`, `parent_id` | written; if omitted, `"0.0.0"`, empty, empty, `NULL` | replaced if passed, otherwise unchanged |
 | reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays (one out of range is still refused) |
-| `decay_half_life_days` | copied from the spec | unchanged |
+| `decay_half_life_days` | copied from the spec | copied from the spec again |
 
 > Parents are the one exception: a SPEC-011 parent (via `save_parent`) has no vector and no weight row, so it is not written through `write_record`. Validate the parent payload explicitly with `validate_record(payload, spec.schema)` (as MarkdownPlugin does), then call `save_parent`. Segments go through `write_record` as normal.
 
@@ -897,7 +897,7 @@ RecordTypeSpec(
 
 - `None` (default) = no decay. Usage score stays at full value forever.
 - A number = half-life in days. After that many days, the effective score is halved.
-- `write_record` copies the value onto the record when it is first written. Changing the declaration later affects new records only.
+- `write_record` copies the value onto the record each time it writes it. If you change the declaration later, a stored record keeps its old half-life until it is written again. Its score and its age stay as they are, so an old record can fade a lot at once.
 
 ### How scoring works
 
@@ -924,7 +924,7 @@ doc_weights
 ├── created_at      → When the doc was ingested
 ├── last_accessed   → Last feedback timestamp
 ├── tombstoned      → 0 or 1
-└── decay_half_life_days → Copied from RecordTypeSpec (nullable)
+└── decay_half_life_days → Copied from RecordTypeSpec at each write (nullable)
 ```
 
 There is **one row per document**, not one row per feedback event. The running average is maintained via `signal_count` — no compaction or aggregation needed at scale.
