@@ -21,18 +21,17 @@ migrations, i.e. the ingestion-tooling pattern already in the codebase), but
 much of it — intent, "what contract does this really provide," inferring
 consumers — needs an AI agent to synthesize. Likely a **hybrid**: deterministic
 extractors feed an agent that assembles the profile. This overlaps directly
-with the Phase 3 LLM Background Reaper (agent-driven background work, ADR-006)
+with the Phase 3 Curator (agent-driven background work, ADR-006)
 and Meta-Plugins / Chained Processing (ADR-007) — Service Profile may be the
 concrete use case that motivates building those.
 
 ## Kubernetes / Horizontal Scale
 
 Run Team Mind on a Kubernetes cluster to scale ingestion and serving of data
-independently. Forcing function for the Phase 4 "Database Migration" decision:
-the current per-tenant SQLite sharding model (SPEC-010) is embedded and
-single-node, so a distributed runtime pushes the storage question (shared
-network-attached shards vs. a move to MongoDB/similar) to the front. Reframes
-Phase 4 as "distributed runtime + storage story," not just a DB swap.
+independently. The current per-tenant SQLite sharding model (SPEC-010) is
+embedded and single-node, so a distributed runtime needs a store that is reached
+over the network. The roadmap plans one, Postgres (Phase 3), and names MongoDB as
+a possible second store (Phase 4).
 
 ## Confluence Integration
 

@@ -6,7 +6,7 @@
 
 ## Summary
 
-An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 79. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
+An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 79 and 82. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
 
 ---
 
@@ -64,7 +64,7 @@ Known and left as they are:
 - [x] A built-in Markdown plugin that was removed, or added again with other settings, was back with its original ones after a restart. What was done with the plugin tools now lasts.
 - [ ] With a Python whose `sqlite3` can't load extensions, the error is a bare `AttributeError` that doesn't name the cause. This goes away with the move to Postgres.
 - [ ] A database from before the weighting feature has records without a weight row. `reindex` skips them, and they can't be rated. Nobody has such a database.
-- [ ] PR 26 is merged. The roadmap's statuses still have to be corrected.
+- [x] The roadmap's statuses waited for PR 26. They now match the code.
 
 ---
 

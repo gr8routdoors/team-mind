@@ -1,12 +1,12 @@
 # Product Roadmap
 
-**Build order from here:** (1) [finish the last fixes](#1-fix-outstanding-issues), (2) [Python Quality and Storage Interface](#2-python-quality-and-storage-interface), (3) [Postgres](#3-postgres), (4) [Keyword and Sound Search](#4-keyword-and-sound-search), (5) [Review Queue](#5-review-queue), (6) [Curator](#6-curator). Details are under Phase 3.
+**Build order from here:** (1) [Fix Outstanding Issues](#1-fix-outstanding-issues), which is done, (2) [Python Quality and Storage Interface](#2-python-quality-and-storage-interface), (3) [Postgres](#3-postgres), (4) [Keyword and Sound Search](#4-keyword-and-sound-search), (5) [Review Queue](#5-review-queue), (6) [Curator](#6-curator). Details are under Phase 3.
 
 **The database:** Postgres is the one database for now, and it replaces SQLite. The storage layer is designed so that a store can be extended or swapped, with both Postgres and MongoDB in mind, so that adding MongoDB later is a fairly light job.
 
 **How the work is done:** a pull request either changes behavior or restructures code, never both. Each one is small enough to undo by itself, and `main` keeps working throughout. The tests run on every pull request.
 
-**How to read the statuses:** they were last checked on 2026-12-26 against `main` at 7403440, where the tests pass. **WORKS** means a test that drives the real server or command line proves the item. **PARTLY WORKING** means it shipped, but part of what it promises does not happen yet; the note names the gap. An item that works can still have a smaller *Still to do*.
+**How to read the statuses:** they were last checked on 2026-12-26 against `main` at 287610b, where the tests pass. **WORKS** means a test that drives the real server or command line proves the item. An item that works can still have a smaller *Still to do*.
 
 ## Phase 1: Core Information Architecture — SHIPPED
 
@@ -14,21 +14,19 @@
 - **Bundle Ingestion Pipeline:** Two-phase pipeline — processors write, observers react. *(SPEC-001, SPEC-003 — WORKS)*
 - **Embedded Storage Engine:** SQLite with `sqlite-vec` and JSON1, plugin-scoped record types, indexed columns. *(SPEC-001, SPEC-002 — WORKS; to be replaced by [Postgres](#3-postgres))*
 - **Trivial Plugin Proof-of-Concept:** Markdown semantic processor with chunking, embedding, and search. Search goes by meaning, with a model that runs on the same computer. *(SPEC-001 — WORKS)*
-  - *Still to do:* without the model, ingesting many files tries the download again for each one. The plugin reads Markdown and plain text from the web, not HTML pages.
+  - *Still to do:* the plugin reads Markdown and plain text from the web, not HTML pages.
 - **Plugin Data Contracts:** Record type system with schemas, discovery tool, cross-plugin queries. *(SPEC-002 — WORKS)*
 - **Plugin Developer Guide:** Documentation for building plugins — interfaces, storage modes, record types. *(SPEC-002, SPEC-003 — WORKS)*
 
-## Phase 2: Intelligence & Weighting — SHIPPED, ONE GAP OPEN
+## Phase 2: Intelligence & Weighting — SHIPPED
 
 - **Usage-Based Ranking:** Cumulative moving average scoring with magnitude signals (-5 to +5). Each signal is kept with its reason. *(SPEC-004 — WORKS)*
 - **Information Decay:** Plugin-declared decay half-life on record types, computed at query time. *(SPEC-004 — WORKS)*
-  - *Still to do:* nothing that ships declares a half-life yet, so only added plugins use it. A record updated in place keeps the half-life it was first stored with, even if its plugin has declared another since. *(Fix step 7)*
+  - *Still to do:* nothing that ships declares a half-life yet, so only added plugins use it.
 - **Document Lifecycle:** In-place updates (`update_payload`) and wipe-and-replace (`delete_by_uri`). *(SPEC-004 — WORKS)*
 - **Tombstoning:** Flag bad documents out of results without deletion, reversible. *(SPEC-004 — WORKS)*
-- **Idempotent Ingestion:** Content hashing, plugin versioning, and IngestionContext for smart re-ingestion decisions. *(SPEC-005 — PARTLY WORKING)*
-  - *Gap:* ingesting an unchanged file again changes nothing, but a plugin has to work that out itself. The spec says that the context tells it whether the content changed (`content_changed`), and that is always empty. *(Fix step 9)*
+- **Idempotent Ingestion:** Content hashing, plugin versioning, and IngestionContext for smart re-ingestion decisions. Ingesting an unchanged Markdown or text file again changes nothing. Each plugin works out itself whether content changed, by comparing hashes: the context offers the stored one, and the Markdown plugin looks it up (ADR-004). *(SPEC-005 — WORKS)*
 - **Plugin Lifecycle Management:** Dynamic registration/unregistration at runtime, filtered event subscriptions (topic-based + fire hose), persistent plugin state. *(SPEC-006 — WORKS)*
-  - *Still to do:* the built-in Markdown plugin is back with its original settings after a restart, even if it was removed or added again with others.
 - **Semantic Type Routing:** Three-type model (semantic type, media type, record type), registration-time routing, available vs enabled activation model. *(SPEC-008 — WORKS)*
 - **Record Type Rename:** Renamed `doctype` → `record_type` throughout codebase — column, indexes, APIs, tests, and docs. *(SPEC-009 — WORKS)*
 
@@ -44,7 +42,7 @@
 
 ### 1. Fix Outstanding Issues
 
-*(NEARLY DONE)* Make everything already on this roadmap do what it says, before anything is built on top. Pull requests 27 to 65 closed nearly all of the gaps that the audit found, and the tests that were expected to fail now pass. Steps 7 and 9 have something left. The smaller leftovers under Phases 1 to 3 can wait.
+*(DONE)* Make everything already on this roadmap do what it says, before anything is built on top. Pull requests 27 to 83 closed the gaps that the audit found, and those that later searches for bugs turned up. The tests that were expected to fail now pass. The smaller leftovers under Phases 1 to 3 can wait.
 
 1. **Safety net. DONE.** The tests run on every pull request. They start the real server and command line, and leave `~/.team-mind` alone.
 2. **File access gaps. DONE.** Unsafe tenant names are refused, and only what was ingested can be read.
@@ -52,15 +50,9 @@
 4. **Both storage modes. DONE.** Local files, Markdown and plain text on the web, sent text and structured records can each be ingested, found and read back whole.
 5. **Real embeddings. DONE.** Search goes by meaning with `all-mpnet-base-v2`, which runs on the same computer, so no text leaves it.
 6. **Every tenant. DONE.** Content in any tenant can be found, read and rated, and a search with no tenant named covers all of them.
-7. **Ranking. ONE PART OPEN.** Hidden results make room for the next ones, starting scores count alongside feedback, and an edited file keeps its ratings and hidden text.
-   - *Still open:* refresh a declared half-life when a record is updated in place. ADR-003 and the plugin guide describe today's behavior, so the fix changes them too.
+7. **Ranking. DONE.** Hidden results make room for the next ones, starting scores count alongside feedback, an edited file keeps its ratings and hidden text, and a record updated in place takes the half-life that its plugin declares now.
 8. **Plugins and segments. DONE.** Event filters and media types given at registration work, a refused plugin leaves nothing behind, and the plugin guide's main examples run as tests.
-9. **Records. OPEN.** The plugin guide, system overview and spec statuses now match the code. Still open:
-   - 21 acceptance criteria describe older behavior. Changing them needs the owner's approval (guardrail GR-U02).
-   - `content_changed` (SPEC-005): build it, or change its criteria. The README calls SPEC-005 complete until then.
-   - The check that keeps Team Mind's own field names out of a pushed record's schema misses five of them (a follow-up listed in SPEC-012).
-   - `mission.md` presents vetting against golden documents and spotting contradictions as features, and neither exists yet.
-   - *Done when:* every item marked WORKS has a test from step 1, every story marked as passing names its proof, and `mission.md` says what is still planned.
+9. **Records. DONE.** The plugin guide, system overview and spec statuses match the code, and the acceptance criteria that were found outdated are rewritten. Criteria from before SPEC-009 mostly still use the old names, such as `doctype`. A record type can't be opened to pushed records if its schema declares one of a record's own fields, such as `uri`. `mission.md` names vetting against golden documents and spotting contradictions as planned.
 
 *Not in this milestone:* searching tenants in parallel, permissions between tenants (Phase 4), permanent deletion (Reaper), and finding duplicates and conflicts (Curator).
 
@@ -70,7 +62,7 @@
 
 **Decided:** 88-character lines, strict types in tests as well as source, splitting `storage.py` in this milestone, and an interface designed with both Postgres and MongoDB in mind.
 
-**Starting point:** `StorageAdapter` is one SQLite class in a file of 1,428 lines. `tenant_manager.py`, `cli.py` and about 30 test files also use SQLite or its connection directly. Before the fixes (`main` at 30c911f), Ruff reported 104 findings in source and 253 in tests, and Pyright strict reported 484 and 3,472. Both are counted again when this starts.
+**Starting point:** `StorageAdapter` is one SQLite class in a file of about 1,500 lines. `tenant_manager.py`, `cli.py` and about 30 test files also use SQLite or its connection directly. Before the fixes (`main` at 30c911f), Ruff reported 104 findings in source and 253 in tests, and Pyright strict reported 484 and 3,472. Both are counted again when this starts.
 
 1. **Set up and sweep:** add the Ruff and Pyright strict configuration (Python 3.11, tool versions in the `uv` lock file), remove committed junk and unused code, and let Ruff fix and format everything.
 2. **Shared test setup:** add common fixtures, then drop duplicate and empty tests. This comes before typing because it removes much of the typing work.
