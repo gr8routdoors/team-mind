@@ -11,6 +11,7 @@ import json
 import sqlite3
 import pytest
 from team_mind_mcp import test_plugins as sample_plugins
+from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.server import (
     ToolProvider,
@@ -770,6 +771,50 @@ async def test_list_plugins_shows_the_filter_in_effect(tmp_path):
         "plugins": None,
         "record_types": None,
         "semantic_types": ["recipes"],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plugin", "semantic_types", "status"),
+    [
+        (SampleToolPlugin(), None, {"enabled": True}),
+        (SampleObserverPlugin(), None, {"enabled": True}),
+        (
+            sample_plugins.SampleIngestProcessor(),
+            ["designs"],
+            {"enabled": True, "semantic_types": ["designs"]},
+        ),
+        (
+            sample_plugins.SampleIngestProcessor(),
+            None,
+            {"enabled": False, "semantic_types": []},
+        ),
+        (MarkdownPlugin(None), None, {"enabled": False, "semantic_types": []}),
+    ],
+)
+async def test_list_plugins_says_what_is_enabled(
+    tmp_path, plugin, semantic_types, status
+):
+    """AC-005: the roster has each plugin's name, type, enabled status and tools"""
+    # Given a registered plugin
+    registry = PluginRegistry()
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+    registry.register(plugin, semantic_types=semantic_types)
+
+    # When the plugins are listed
+    lifecycle = LifecyclePlugin(registry, storage)
+    [answer] = await lifecycle.call_tool("list_plugins", {})
+
+    # Then a processor that receives nothing isn't enabled, and all others are
+    [listed] = json.loads(answer.text)
+    assert listed.pop("event_filter", None) is None
+    assert listed == {
+        "name": plugin.name,
+        "plugin_type": PluginLoader.get_plugin_type(plugin),
+        "tools": [tool.name for tool in registry.get_all_tools()],
+        **status,
+        "source": "runtime",
     }
 
 
