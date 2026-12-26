@@ -115,22 +115,85 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@known_gap("--exclude is accepted and ignored")
+@pytest.mark.parametrize(
+    "pattern", ["draft-*", "sea", "sea/*/*.md", "sea/deep", "sea/deep/", "./sea"]
+)
 @pytest.mark.asyncio
-async def test_excluded_files_are_left_out(team_mind, notes):
-    # Given two files
+async def test_excluded_files_are_left_out(team_mind, notes, pattern):
+    # Given two files, one of them in a subfolder
     (notes / "keys.md").write_text(KEYS)
-    (notes / "draft-whales.md").write_text(WHALES)
+    (notes / "sea" / "deep").mkdir(parents=True)
+    (notes / "sea" / "deep" / "draft-whales.md").write_text(WHALES)
 
     # When one of them is excluded by a pattern
-    done = team_mind.run("ingest", str(notes), "--exclude", "draft-*")
+    done = team_mind.run("ingest", str(notes), "--exclude", pattern)
 
     # Then only the other is stored
     assert done.returncode == 0, done.stderr
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@known_gap("--recursive is always on")
+@pytest.mark.parametrize("pattern", ["a*.md", "archive/*.md", "deep/plan.md"])
+@pytest.mark.asyncio
+async def test_a_star_stays_within_one_folder(team_mind, notes, pattern):
+    # Given a file deep in a folder whose name starts like the pattern
+    (notes / "archive" / "deep").mkdir(parents=True)
+    (notes / "archive" / "deep" / "plan.md").write_text(KEYS)
+
+    # When a pattern matches only part of its path
+    team_mind.run("ingest", str(notes), "--exclude", pattern)
+
+    # Then the file is stored
+    assert await stored_chunks(team_mind) == {KEYS}
+
+
+@pytest.mark.asyncio
+async def test_the_current_folder_is_not_excluded_by_its_name(
+    team_mind, notes, monkeypatch
+):
+    # Given a file in the current folder
+    (notes / "keys.md").write_text(KEYS)
+    monkeypatch.chdir(notes)
+
+    # When that folder is ingested as ".", with a pattern that matches its name
+    team_mind.run("ingest", ".", "--exclude", notes.name)
+
+    # Then the file is stored
+    assert await stored_chunks(team_mind) == {KEYS}
+
+
+@pytest.mark.parametrize("pattern", ["", ".", "..", "/", "**/keys.md"])
+def test_an_exclusion_that_could_not_work_is_refused(team_mind, notes, pattern):
+    # Given a folder with a file
+    (notes / "keys.md").write_text(KEYS)
+
+    # When the pattern names no file or folder, or has a sign with no meaning here
+    done = team_mind.run("ingest", str(notes), "--exclude", pattern)
+
+    # Then the command says so and stores nothing
+    assert done.returncode != 0
+    assert "argument --exclude" in done.stderr
+
+
+@pytest.mark.asyncio
+async def test_what_is_named_can_be_excluded_too(team_mind, notes):
+    # Given two files, one behind a link, and a folder with a third
+    (notes / "keys.md").write_text(KEYS)
+    (notes / "whales.md").write_text(WHALES)
+    (notes / "draft.md").symlink_to(notes / "whales.md")
+    (notes / "archive").mkdir()
+    (notes / "archive" / "old.md").write_text("Old")
+
+    # When they are named, as a shell does for "notes/*", with two patterns
+    targets = [str(notes / name) for name in ("keys.md", "draft.md", "archive")]
+    exclude = ("--exclude", "draft*", "--exclude", "archive")
+    done = team_mind.run("ingest", *targets, *exclude)
+
+    # Then only what matches neither is stored
+    assert done.returncode == 0, done.stderr
+    assert await stored_chunks(team_mind) == {KEYS}
+
+
 @pytest.mark.asyncio
 async def test_recursion_can_be_turned_off(team_mind, notes):
     # Given a folder with a file, and a subfolder with another

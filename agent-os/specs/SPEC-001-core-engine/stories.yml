@@ -46,7 +46,7 @@ stories:
 
   STORY-007:
     name: Bulk CLI Ingestion Subcommand
-    description: Provide a 'team-mind-mcp ingest' subcommand to process files and URIs without starting the full MCP server, allowing for offline bulk loading.
+    description: Provide a 'team-mind-mcp ingest' subcommand to process files and URIs without starting the full MCP server, allowing for offline bulk loading. A folder is walked with its subfolders unless --no-recursive is given, and --exclude leaves out what matches a pattern.
     status: passing
     verified_by: null
 

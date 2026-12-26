@@ -84,6 +84,12 @@ You can seamlessly pre-load the database with context from local files and direc
 # Ingest diverse targets simultaneously
 uv run team-mind-mcp ingest ./docs/ ./notes.md
 
+# Leave out files or folders, by name or by path within the target
+uv run team-mind-mcp ingest ./docs/ --exclude 'draft-*' --exclude archive
+
+# Only the folder's own files, without its subfolders
+uv run team-mind-mcp ingest ./docs/ --no-recursive
+
 # Ingest into a specific tenant shard
 uv run team-mind-mcp ingest --tenant-id user-123 ./user-docs/
 ```
