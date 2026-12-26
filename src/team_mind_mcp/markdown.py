@@ -192,7 +192,12 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         doc_ids: list[int] = []
         parent_doc_ids: list[int] = []
 
-        for uri in bundle.uris:
+        waiting = list(reversed(bundle.uris))
+        while waiting:
+            uri = waiting.pop()
+            stored_before = bundle.storage.lookup_existing_docs(
+                uri, self.name, "markdown_source"
+            )
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
             # read the file or web page that it names.
@@ -221,6 +226,13 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 with bundle.storage.transaction():
                     # Another program may have stored this version just now.
                     if self._is_stored(bundle.storage, uri, source_hash):
+                        continue
+                    # Or another one, which may be newer than what was read here.
+                    stored_now = bundle.storage.lookup_existing_docs(
+                        uri, self.name, "markdown_source"
+                    )
+                    if uri not in bundle.contents and stored_now != stored_before:
+                        waiting.append(uri)  # So the source is read again.
                         continue
                     old_segments = bundle.storage.read_segment_feedback(
                         uri, plugin=self.name, record_type="markdown_source"
