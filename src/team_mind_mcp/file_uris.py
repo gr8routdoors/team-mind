@@ -1,7 +1,8 @@
 """Conversions between file URIs and paths on disk."""
 
+import os
 from pathlib import Path
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
 
 
 def path_from_uri(uri: str) -> Path:
@@ -15,9 +16,9 @@ def path_from_uri(uri: str) -> Path:
         ValueError: The URI is malformed, or names a file on another computer.
     """
     parts = urlsplit(uri)
-    if parts.netloc not in ("", "localhost"):
+    if parts.netloc.lower() not in ("", "localhost"):
         raise ValueError(f"Not a path on this computer: {uri}")
-    path = unquote(parts.path)
+    path = os.fsdecode(unquote_to_bytes(parts.path))
     if path.startswith("/"):
         path = "/" + path.lstrip("/")  # Two slashes would start a host name.
     return Path(path)

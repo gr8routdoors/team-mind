@@ -349,16 +349,28 @@ async def test_a_segment_is_found_however_its_path_is_spelled(storage, asked):
 
 
 @pytest.mark.asyncio
-async def test_a_record_stored_under_an_unescaped_path_is_still_found(storage):
-    # Given a record whose URI was never rewritten
-    kept = {"local_payload": "Kept"}
-    storage.save_payload("file:///my scan.pdf", kept, [0.0] * 768, "scans", "scan")
+@pytest.mark.parametrize("uri", ["file:///my scan.pdf", "note://[2026] plan"])
+async def test_a_record_stored_under_an_unusual_uri_is_still_found(storage, uri):
+    # Given a record whose URI was kept as the caller wrote it
+    storage.save_payload(uri, {"title": "Kept"}, [0.0] * 768, "scans", "scan")
 
     # When it is read as it is spelled
     retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
-    [reply] = await retrieval.call_tool(
-        "get_full_document", {"uri": "file:///my scan.pdf"}
-    )
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": uri})
 
     # Then it comes back
-    assert reply.text == "Kept"
+    assert json.loads(reply.text)["parent"]["metadata"] == {"title": "Kept"}
+
+
+@pytest.mark.asyncio
+async def test_the_escaped_spelling_goes_first(storage):
+    # Given an old entry under an unescaped path, and a newer one
+    for uri, text in (("file:///my a.md", "Old"), ("file:///my%20a.md", "New")):
+        storage.save_payload(uri, {"local_payload": text}, [0.0] * 768, "p", "doc")
+
+    # When the path is read as it was spelled
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": "file:///my a.md"})
+
+    # Then the newer one answers
+    assert reply.text == "New"

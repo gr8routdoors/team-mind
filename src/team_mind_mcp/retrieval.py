@@ -213,7 +213,10 @@ class DocumentRetrievalPlugin(ToolProvider):
         Only an ``IngestProcessor`` reads from URIs. A record type that callers
         can submit never counts, because its URI is whatever the caller chose.
         """
-        address = urllib.parse.urlparse(parent["uri"])
+        try:
+            address = urllib.parse.urlparse(parent["uri"])
+        except ValueError:
+            return False  # An identity key that isn't a well-formed address.
         if address.scheme not in _LIVE_SCHEMES:
             return False
         if address.scheme == "file" and address.fragment:

@@ -47,6 +47,15 @@ def test_a_doubled_slash_does_not_become_a_host_name():
     assert canonical_uri("file:////docs/plain.md") == "file:///docs/plain.md"
 
 
+@pytest.mark.parametrize("start", ["FILE:///", "file://localhost/", "file:/"])
+def test_other_ways_to_start_a_file_uri_give_the_same_document(start):
+    assert canonical_uri(f"{start}docs/plain.md") == "file:///docs/plain.md"
+
+
+def test_a_name_in_another_encoding_stays_itself():
+    assert canonical_uri("file:///caf%E9.md") == "file:///caf%E9.md"
+
+
 def test_the_part_after_the_path_is_kept():
     assert canonical_uri("file:///my doc.md?v=1#a b") == "file:///my%20doc.md?v=1#a b"
 
@@ -59,7 +68,12 @@ def test_the_part_after_the_path_is_kept():
         ("file://another-computer/etc", ValueError),
     ],
 )
-def test_a_file_uri_must_name_a_whole_path_on_this_computer(uri, error):
+def test_a_file_uri_must_name_a_whole_path_on_this_computer(
+    uri, error, tmp_path, monkeypatch
+):
+    # Even where the server's own folder holds a file of that name
+    (tmp_path / "notes.md").write_text("Private")
+    monkeypatch.chdir(tmp_path)
     with pytest.raises(error):
         ResourceResolver.resolve([uri])
 
