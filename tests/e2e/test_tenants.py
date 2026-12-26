@@ -47,6 +47,38 @@ async def test_records_can_be_filtered_by_their_metadata(team_mind):
         assert [record["uri"] for record in found] == ["journal://2"]
 
 
+async def test_a_tenant_name_that_is_not_a_folder_name_is_refused(team_mind, notes):
+    # Given a note and tenant names that would lead to another folder
+    (notes / "a.md").write_text("Alpha")
+    names = ["../../elsewhere", "..", ".", "a/b", "a\\b", "Default", str(notes / "new")]
+    before = sorted(team_mind.data_dir.parent.rglob("*"))
+    async with team_mind.server() as client:
+        for name in names:
+            # When the name is used to add a tenant or to store something
+            added = await client.call("register_tenant", tenant_id=name)
+            ingested = await client.ingest(notes, tenant_id=name)
+
+            # Then it is refused, and the caller hears why
+            assert "Invalid tenant id" in added.text
+            assert "Invalid tenant id" in ingested.text
+        tenants = (await client.call("list_tenants")).data
+    from_shell = [
+        team_mind.run("ingest", str(notes), "--tenant-id", name) for name in names
+    ]
+
+    # And no tenant or folder was made for it
+    assert [tenant["tenant_id"] for tenant in tenants] == ["default"]
+    for run in from_shell:
+        assert run.returncode == 2
+        assert "Invalid tenant id" in run.stderr
+        assert "Traceback" not in run.stderr
+    made = set(team_mind.data_dir.parent.rglob("*")) - set(before)
+    assert all(path.is_relative_to(team_mind.data_dir) for path in made)
+    assert [path.name for path in (team_mind.data_dir / "tenants").iterdir()] == [
+        "default"
+    ]
+
+
 @known_gap("no search reaches any tenant but the default one")
 async def test_a_tenants_content_can_be_found_read_and_rated(team_mind, notes):
     # Given a note that belongs to one tenant

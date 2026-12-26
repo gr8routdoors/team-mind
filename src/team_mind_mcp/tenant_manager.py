@@ -6,6 +6,12 @@ from collections import OrderedDict
 from typing import Callable
 
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_ids import (
+    InvalidTenantIdError,
+    check_new_tenant_id,
+    may_share_a_folder,
+    tenant_folder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,14 +91,46 @@ class TenantStorageManager:
 
         Idempotent: calling with an already-registered tenant_id does nothing.
         Does NOT create the directory or data.sqlite (lazy).
+
+        Raises InvalidTenantIdError if the id can't name a folder on every
+        system, or if some disks would give it an existing tenant's folder.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
+        if self._is_registered(tenant_id):
+            return
+        check_new_tenant_id(tenant_id)
+
         with self._system_conn:
+            # Locked first, so that no other process adds a look-alike meanwhile.
+            self._system_conn.execute("BEGIN IMMEDIATE")
+            self._refuse_look_alike(tenant_id)
             self._system_conn.execute(
                 "INSERT OR IGNORE INTO tenants (tenant_id, metadata) VALUES (?, ?)",
                 (tenant_id, json.dumps(metadata) if metadata is not None else None),
             )
+
+    def _is_registered(self, tenant_id: str) -> bool:
+        try:
+            row = self._system_conn.execute(
+                "SELECT 1 FROM tenants WHERE tenant_id = ?", (tenant_id,)
+            ).fetchone()
+        except UnicodeEncodeError:
+            return False
+        return row is not None
+
+    def _refuse_look_alike(self, tenant_id: str) -> None:
+        others = self._system_conn.execute(
+            "SELECT tenant_id FROM tenants WHERE tenant_id IS NOT NULL "
+            "AND tenant_id != ?",
+            (tenant_id,),
+        )
+        for (existing,) in others:
+            if may_share_a_folder(tenant_id, existing):
+                raise InvalidTenantIdError(
+                    f"Invalid tenant id {tenant_id!r}: it is too close to the "
+                    f"existing tenant {existing!r}."
+                )
 
     def list_tenants(self) -> list[dict]:
         """Return all registered tenants from system.sqlite."""
@@ -113,17 +151,14 @@ class TenantStorageManager:
     def get_adapter(self, tenant_id: str) -> StorageAdapter:
         """Get or lazily create a StorageAdapter for a tenant.
 
-        Raises ValueError if the tenant is not registered in system.sqlite.
-        Applies LRU eviction when more than 64 adapters are open.
+        Raises ValueError if the tenant is not registered in system.sqlite, or
+        if its id doesn't name a folder of its own. Applies LRU eviction when more
+        than 64 adapters are open.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
 
-        # Verify tenant is registered
-        row = self._system_conn.execute(
-            "SELECT tenant_id FROM tenants WHERE tenant_id = ?", (tenant_id,)
-        ).fetchone()
-        if row is None:
+        if not self._is_registered(tenant_id):
             raise ValueError(f"Tenant '{tenant_id}' is not registered")
 
         # Return cached adapter (move to end to mark as recently used)
@@ -131,13 +166,14 @@ class TenantStorageManager:
             self._adapters.move_to_end(tenant_id)
             return self._adapters[tenant_id]
 
+        tenant_dir = tenant_folder(os.path.join(self.base_path, "tenants"), tenant_id)
+
         # Evict least-recently-used adapter if at capacity
         if len(self._adapters) >= _MAX_OPEN_ADAPTERS:
             _, evicted = self._adapters.popitem(last=False)
             evicted.close()
 
         # Lazily create tenant directory and open adapter
-        tenant_dir = os.path.join(self.base_path, "tenants", tenant_id)
         os.makedirs(tenant_dir, exist_ok=True)
         db_path = os.path.join(tenant_dir, "data.sqlite")
 
@@ -255,8 +291,8 @@ class TenantStorageManager:
         for tenant_id in tenant_ids:
             try:
                 adapter = self.get_adapter(tenant_id)
-            except ValueError:
-                logger.warning("query_across_tenants: skipping tenant %r (not registered)", tenant_id)
+            except ValueError as error:
+                logger.warning("query_across_tenants: skipping a tenant. %s", error)
                 continue
             try:
                 rows = query_fn(adapter)

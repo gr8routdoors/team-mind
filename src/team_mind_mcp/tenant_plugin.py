@@ -24,7 +24,10 @@ class TenantPlugin(ToolProvider):
                     "properties": {
                         "tenant_id": {
                             "type": "string",
-                            "description": "Unique identifier for the tenant.",
+                            "description": (
+                                "Unique identifier for the tenant. It becomes a "
+                                "folder name, so it can't hold a slash or a colon."
+                            ),
                         },
                     },
                     "required": ["tenant_id"],

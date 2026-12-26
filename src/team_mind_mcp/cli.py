@@ -5,6 +5,7 @@ import anyio
 from pathlib import Path
 
 from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.server import MCPGateway
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
@@ -149,12 +150,16 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     if not final_uris:
         return 1
 
-    bundle = await pipeline.ingest(
-        final_uris,
-        semantic_types=args.semantic_types,
-        reliability_hint=getattr(args, "reliability_hint", None),
-        tenant_id=tenant_id,
-    )
+    try:
+        bundle = await pipeline.ingest(
+            final_uris,
+            semantic_types=args.semantic_types,
+            reliability_hint=getattr(args, "reliability_hint", None),
+            tenant_id=tenant_id,
+        )
+    except InvalidTenantIdError as error:
+        print(error, file=sys.stderr)
+        return 2
     if bundle:
         print(
             f"Successfully broadcasted {len(bundle.uris)} items to plugins.",

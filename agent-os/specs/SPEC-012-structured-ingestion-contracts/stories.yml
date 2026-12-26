@@ -104,5 +104,3 @@ verification:
     - "The envelope guard covers six names; record_type, plugin_version,
        semantic_type, media_type and parent_id are also envelope fields."
     - "MCPGateway needs mcp 1.x, but pyproject.toml allows any version from 1.0."
-    - "Tenant ids are used as directory names without validation (predates this
-       spec; submit_structured is one more caller)."
