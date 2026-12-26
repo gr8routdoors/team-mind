@@ -47,6 +47,8 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
     user-456/data.sqlite
 ```
 
+`--db-path` and `TEAM_MIND_DB_PATH` choose another folder. The path is the folder itself, except that a path ending in `database.sqlite` stands for the folder that it is in, as in the default `~/.team-mind/database.sqlite`. So databases with different names can be side by side.
+
 ### system.sqlite schema
 
 ```sql

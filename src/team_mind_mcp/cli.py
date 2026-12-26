@@ -1,5 +1,6 @@
 import argparse
 import os
+import shlex
 import sys
 
 import anyio
@@ -55,13 +56,44 @@ def get_default_db_path() -> Path:
     return default_dir / "database.sqlite"
 
 
+def _data_folder(db_path: Path) -> Path:
+    """The folder that holds a database, which consists of several files.
+
+    ``database.sqlite``, the default name, stands for the folder that it is in. Any
+    other path is the folder itself, so that databases can be side by side.
+    """
+    return db_path.parent if db_path.name == "database.sqlite" else db_path
+
+
+def _where_earlier_data_is(db_path: Path) -> str:
+    """How to open data that an older version may have put next to this path.
+
+    Older versions kept it there whatever the last part of the path was. Empty if
+    there is none.
+    """
+    default = db_path.parent / "database.sqlite"
+    if db_path == default or not (db_path.parent / "system.sqlite").exists():
+        return ""
+    return (
+        f" If you expected your earlier data, use --db-path {shlex.quote(str(default))}"
+    )
+
+
+def _open_database(db_path: Path) -> TenantStorageManager:
+    """Open a database, or create it if it isn't there yet."""
+    folder = _data_folder(db_path)
+    if not (folder / "system.sqlite").exists():
+        hint = _where_earlier_data_is(db_path)
+        print(f"Creating a new database in {folder}.{hint}", file=sys.stderr)
+    tenant_manager = TenantStorageManager(str(folder))
+    tenant_manager.initialize()
+    return tenant_manager
+
+
 async def run_server(db_path: Path) -> int:
     """Initializes the database, registers plugins, and starts the MCP stdio loop."""
-    print(f"Team Mind MCP Server initializing... (DB: {db_path.parent})", file=sys.stderr)
-
-    # Initialize TenantStorageManager — primary storage interface
-    tenant_manager = TenantStorageManager(str(db_path.parent))
-    tenant_manager.initialize()
+    print(f"Team Mind MCP Server initializing... (DB: {db_path})", file=sys.stderr)
+    tenant_manager = _open_database(db_path)
 
     # Initialize Gateway and Registry
     gateway = MCPGateway()
@@ -105,9 +137,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     tenant_id = getattr(args, "tenant_id", "default") or "default"
     print(f"Ingesting targets into {db_path} (tenant: {tenant_id})...", file=sys.stderr)
 
-    # Initialize TenantStorageManager
-    tenant_manager = TenantStorageManager(str(db_path.parent))
-    tenant_manager.initialize()
+    tenant_manager = _open_database(db_path)
 
     # Needs Plugins initialized so pipeline has somewhere to send data
     config = load_cli_config()
@@ -209,7 +239,10 @@ def main() -> int:
     parser.add_argument(
         "--db-path",
         type=str,
-        help="Path to the SQLite database (overrides TEAM_MIND_DB_PATH env var)",
+        help=(
+            "Where the database is, or is to be created "
+            "(overrides TEAM_MIND_DB_PATH env var)"
+        ),
         default=None,
     )
 
@@ -276,6 +309,12 @@ def main() -> int:
         if args.db_path
         else get_default_db_path()
     )
+    folder = _data_folder(db_path)
+    if folder.is_file():
+        hint = _where_earlier_data_is(db_path)
+        parser.error(
+            f"{folder} is a file, but a Team Mind database is a folder.{hint}"
+        )
 
     if args.command == "start":
         return anyio.run(run_server, db_path)
