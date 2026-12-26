@@ -564,6 +564,7 @@ class IngestionPipeline:
         """
         # Imported lazily to avoid a circular import (toolkit imports this
         # module for IngestionContext / RecordTypeSpec).
+        from team_mind_mcp.storage import SENT_TEXT
         from team_mind_mcp.toolkit import (
             RecordValidationError,
             text_to_embed,
@@ -586,6 +587,8 @@ class IngestionPipeline:
             errors = validate_record(record["payload"], spec.schema)
             if errors:
                 return None, errors
+            if SENT_TEXT in record["payload"]:
+                return None, [f"{SENT_TEXT}: this name is reserved for Team Mind."]
             text = text_to_embed(record["payload"], spec)
             vector = None if text is None else await asyncio.to_thread(embed_text, text)
             # Idempotency context (insert vs. update in place), reusing the

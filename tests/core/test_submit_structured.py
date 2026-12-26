@@ -419,6 +419,23 @@ async def test_malformed_record_is_reported_beside_its_valid_sibling(
 
 
 @pytest.mark.asyncio
+async def test_a_record_that_uses_the_key_for_sent_text_is_refused(pipeline, storage):
+    # Given a record whose payload has the key that the pipeline keeps sent text under
+    record = _profile("service://x", "X", "x")
+    record["payload"]["_sent_text"] = "Not the text of this record"
+
+    # When it is submitted next to a valid one
+    results = await pipeline.ingest_structured(
+        [record, _profile("service://ok", "Ok", "fine")]
+    )
+
+    # Then it is refused by name, and the valid one is written
+    assert [r["status"] for r in results] == ["error", "written"]
+    assert results[0]["errors"] == ["_sent_text: this name is reserved for Team Mind."]
+    assert _count(storage, "documents") == 1
+
+
+@pytest.mark.asyncio
 async def test_failing_observer_does_not_hide_written_records(
     registry, storage, caplog
 ):
