@@ -858,7 +858,8 @@ class StorageAdapter:
         """Retrieves documents ranked by composite weight score (no vector required).
 
         Results are ranked by usage_score * decay descending. Tombstoned
-        documents are always excluded.
+        documents are always excluded, and so are parents, which only hold their
+        segments and have no weight of their own.
 
         metadata_filters: optional dict of key-value pairs. A record needs all
         of these fields, with values of the same type that are equal. NULL
@@ -896,8 +897,8 @@ class StorageAdapter:
 
         query = f"""
             SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata,
-                   COALESCE(w.usage_score, 0.0) AS usage_score,
-                   (COALESCE(w.usage_score, 0.0)
+                   w.usage_score,
+                   (w.usage_score
                     * CASE
                         WHEN w.decay_half_life_days IS NOT NULL
                              AND w.decay_half_life_days > 0
@@ -909,7 +910,7 @@ class StorageAdapter:
                    ) AS weight_rank,
                    d.parent_id
             FROM documents d
-            LEFT JOIN doc_weights w ON d.id = w.doc_id
+            JOIN doc_weights w ON d.id = w.doc_id
             {where_sql}
             ORDER BY weight_rank DESC
             LIMIT ?

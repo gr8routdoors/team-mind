@@ -290,19 +290,19 @@ The field's JSON type is compared too, so `1`, `true` and `"1"` are three differ
 
 ```sql
 SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata,
-       COALESCE(w.usage_score, 0.0) AS usage_score,
-       (COALESCE(w.usage_score, 0.0)
+       w.usage_score,
+       (w.usage_score
         * CASE
             WHEN w.decay_half_life_days IS NOT NULL
                  AND w.decay_half_life_days > 0
             THEN POWER(0.5,
-                 (JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
+                 (JULIANDAY('now') - JULIANDAY(w.created_at))
                  / w.decay_half_life_days)
             ELSE 1.0
           END
        ) AS weight_rank
 FROM documents d
-LEFT JOIN doc_weights w ON d.id = w.doc_id
+JOIN doc_weights w ON d.id = w.doc_id  -- a parent document has no weight
 WHERE COALESCE(w.tombstoned, 0) = 0
   AND json_extract(d.metadata, '$.interest_category') = ?
 ORDER BY weight_rank DESC
@@ -318,7 +318,7 @@ LIMIT ?
 | yes | omitted | Current behavior — KNN within shard. |
 | yes | set | KNN over the records in the shard that match the metadata. |
 | no | set | Pure metadata query within shard, ranked by weight. |
-| no | omitted | All non-tombstoned documents in shard, ranked by weight. |
+| no | omitted | All non-tombstoned records in shard, ranked by weight. A parent document isn't one of them. |
 
 Tenant scoping is orthogonal — the caller chooses which shard(s) to query via `TenantStorageManager`.
 

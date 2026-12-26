@@ -200,7 +200,7 @@ graph TD
     P --> C2
 ```
 
-- **Parent documents** (`parent_id = NULL`, no children vector/weight): logical containers that hold document-level metadata. Never appear in KNN search — no vector embedding. Score is derived as the average of non-tombstoned children's `usage_score` at query time.
+- **Parent documents** (`parent_id = NULL`, no children vector/weight): logical containers that hold document-level metadata. Never appear in search results: KNN search needs a vector, and ranking by weight needs a weight row. Score is derived as the average of non-tombstoned children's `usage_score` at query time.
 - **Segments** (`parent_id = <doc_id>`): independently searchable and ratable atoms. Each has its own URI, vector, and `doc_weights` row.
 
 ### Schema Addition
