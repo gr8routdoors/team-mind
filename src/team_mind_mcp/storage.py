@@ -388,8 +388,9 @@ class StorageAdapter:
     ) -> None:
         """Update a document row inside the caller's transaction.
 
-        Metadata is always replaced. An envelope field given as None keeps its
-        stored value.
+        Metadata is always replaced, except for a text that was sent in: the row may
+        hold the only copy, so it stays unless the new metadata has a
+        ``local_payload``. An envelope field given as None keeps its stored value.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -403,6 +404,13 @@ class StorageAdapter:
             ).fetchone()
             if row is None:
                 raise ValueError(f"No document with id={required_id}")
+
+        [sent_text] = self._conn.execute(
+            "SELECT json_extract(metadata, ?) FROM documents WHERE id = ?",
+            (f"$.{SENT_TEXT}", doc_id),
+        ).fetchone()
+        if sent_text is not None and "local_payload" not in metadata:
+            metadata = {**metadata, SENT_TEXT: sent_text}
 
         self._conn.execute(
             "UPDATE documents SET metadata = ?, "
