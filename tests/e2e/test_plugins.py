@@ -213,7 +213,7 @@ async def test_paragraphs_are_stored_as_segments_of_their_document(team_mind):
 
         # When one paragraph is rated and the document is read
         await client.rate(first, 4)
-        document = (await client.call("get_full_document", uri="note://1")).data
+        document = (await client.call("get_document_segments", uri="note://1")).data
 
         # Then it holds both in order, with their combined score
         assert [s["metadata"]["chunk"] for s in document["segments"]] == [
@@ -223,7 +223,6 @@ async def test_paragraphs_are_stored_as_segments_of_their_document(team_mind):
         assert document["parent"]["aggregate_score"] == 2
 
 
-@known_gap("no tool returns a file's segments and combined score")
 async def test_a_files_segments_can_be_read(team_mind, notes):
     # Given an ingested file with two paragraphs
     page = notes / "a.md"
@@ -235,7 +234,22 @@ async def test_a_files_segments_can_be_read(team_mind, notes):
         reply = await client.call("get_document_segments", uri=page.as_uri())
 
         # Then both come back with a combined score
-        assert not reply.is_error
         chunks = [s["metadata"]["chunk"] for s in reply.data["segments"]]
         assert chunks == ["Alpha", "Beta"]
         assert reply.data["parent"]["aggregate_score"] == 0
+
+        # And asking by one segment's address finds the same document
+        [segment, _] = reply.data["segments"]
+        by_segment = await client.call("get_document_segments", uri=segment["uri"])
+        assert by_segment.data == reply.data
+
+
+async def test_asking_for_segments_of_an_unknown_document_says_so(team_mind):
+    # Given a server with nothing stored
+    async with team_mind.server() as client:
+        # When an unknown address is asked for
+        reply = await client.call("get_document_segments", uri="note://none")
+
+        # Then the reply says that nothing was ingested there
+        assert reply.is_error
+        assert "Nothing has been ingested under note://none" in reply.text

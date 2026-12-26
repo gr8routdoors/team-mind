@@ -66,6 +66,24 @@ class DocumentRetrievalPlugin(ToolProvider):
                     "required": ["uri"],
                 },
             ),
+            Tool(
+                name="get_document_segments",
+                description=(
+                    "List a stored document's segments in order, with each "
+                    "segment's score and their combined score. Takes the URI of "
+                    "the document or of any of its segments."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "uri": {
+                            "type": "string",
+                            "description": "The URI of a document or a segment.",
+                        }
+                    },
+                    "required": ["uri"],
+                },
+            ),
         ]
 
     async def _retrieve_documents(self, arguments: dict) -> list[TextContent]:
@@ -96,6 +114,9 @@ class DocumentRetrievalPlugin(ToolProvider):
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
         if name == "retrieve_documents":
             return await self._retrieve_documents(arguments)
+        if name == "get_document_segments":
+            document = self._get_segments(arguments["uri"])
+            return [TextContent(type="text", text=json.dumps(document))]
         if name != "get_full_document":
             raise ValueError(f"Unsupported tool: {name}")
 
@@ -137,3 +158,17 @@ class DocumentRetrievalPlugin(ToolProvider):
         except Exception as e:
             # Throwing a ValueError here forces the MCP Gateway to return an MCP Error Schema
             raise ValueError(f"Document no longer available at {uri}. Details: {e}")
+
+    def _get_segments(self, uri: str) -> dict:
+        """Return the document stored under a URI, with its segments.
+
+        When several documents share the URI, the oldest one that has segments
+        is returned.
+        """
+        documents = [
+            self.storage.get_document_with_segments(doc_id)
+            for doc_id in self.storage.find_root_documents(uri)
+        ]
+        if not documents:
+            raise ValueError(f"Nothing has been ingested under {uri}")
+        return next((d for d in documents if d["segments"]), documents[0])

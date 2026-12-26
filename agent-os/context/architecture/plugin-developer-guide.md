@@ -978,7 +978,7 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 
 The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` returns `local_payload` if the record has one. For a stored record without it, whose URI can't be fetched (`service://billing`, `mem://note/42`), it returns the stored record, with its segments, as JSON. For a stored `file:` or `http(s):` URI it reads the live source, and returns an error if that is gone.
 
-> **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
+> **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`, `get_document_segments`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
 
 ### Chunks are a plugin concept, not a core concept
 
@@ -1100,13 +1100,13 @@ After deletion, re-ingest as normal: create a new parent, then new segments.
 
 ### Segment navigation
 
-Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and all sibling segments for broader context. It is a storage method, not an MCP tool: expose it through a tool of your own if clients should navigate that way.
+Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and all sibling segments for broader context. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
 
 ```mermaid
 sequenceDiagram
     participant Client as AI Client
     participant Search as semantic_search
-    participant Plugin as Your plugin's tool
+    participant Tool as get_document_segments
     participant Storage as StorageAdapter
 
     Client->>Search: semantic_search(query="hiking trails")
@@ -1114,8 +1114,8 @@ sequenceDiagram
 
     Note over Client: parent_id is non-null — this is a segment
 
-    Client->>Plugin: your tool, with id 57
-    Plugin->>Storage: get_document_with_segments(57)
+    Client->>Tool: get_document_segments(uri="...#chunk-2")
+    Tool->>Storage: get_document_with_segments(42)
     Storage-->>Client: {parent: {id: 42, uri, metadata, aggregate_score}, segments: [{id: 55, ...}, {id: 56, ...}, {id: 57, ...}]}
 
     Note over Client: Full context: parent metadata + all siblings in insertion order

@@ -25,6 +25,7 @@ async def test_server_starts_and_lists_its_tools(team_mind):
     assert set(tools) == {
         "semantic_search",
         "retrieve_documents",
+        "get_document_segments",
         "get_full_document",
         "ingest_documents",
         "submit_structured",

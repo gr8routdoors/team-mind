@@ -52,7 +52,7 @@ Enforcement is **mandatory — no opt-out**: every `record_type` must declare a 
 Plugins are specialized engines that handle both the ingestion parsing of resources and the registration of retrieval tools to the MCP Server.
 - **Example Plugins:**
   - *Markdown/Text Plugin:* Handles chunking and vector search. (Registers tool: `semantic_search`)
-  - *Document Retrieval Plugin:* Dedicated plugin for fetching raw content. Can retrieve from local DB storage or live URIs. (Registers tools: `get_full_document`, `retrieve_documents`)
+  - *Document Retrieval Plugin:* Dedicated plugin for fetching raw content. Can retrieve from local DB storage or live URIs. (Registers tools: `get_full_document`, `get_document_segments`, `retrieve_documents`)
   - *AST/Code Plugin:* Parses code into structural relationships. (Registers tools: `get_class_signature`, `get_method`)
   - *Metrics Plugin:* Analyzes code churn or complexity during ingestion. (Registers tool: `get_file_metrics`)
 
@@ -155,7 +155,7 @@ sequenceDiagram
 
 When `tenant_ids` is omitted, all registered tenants are queried (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
 
-**No bundled MCP tool calls this yet.** `semantic_search`, `retrieve_documents` and `get_full_document` read the default tenant only, so records written to another tenant can't be read back through them.
+**No bundled MCP tool calls this yet.** `semantic_search`, `retrieve_documents`, `get_full_document` and `get_document_segments` read the default tenant only, so records written to another tenant can't be read back through them.
 
 ### Metadata Search
 
