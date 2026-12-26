@@ -9,7 +9,6 @@ import os
 from dataclasses import replace
 
 import pytest
-from known_gaps import known_gap
 
 KEYS = "Rotate the signing keys every quarter."
 WHALES = "Blue whales sing at very low frequencies."
@@ -88,7 +87,6 @@ async def test_data_stays_in_the_chosen_folder(team_mind, notes, isolated_home):
     assert list(isolated_home.iterdir()) == []
 
 
-@known_gap("only the folder in --db-path counts, and the file name is ignored")
 @pytest.mark.asyncio
 async def test_two_databases_in_one_folder_stay_separate(team_mind, notes):
     # Given two database files in the same folder
@@ -100,6 +98,53 @@ async def test_two_databases_in_one_folder_stay_separate(team_mind, notes):
 
     # Then the second does not have it
     assert await stored_chunks(other) == set()
+
+
+@pytest.mark.parametrize("already_there", [None, "folder", "file"])
+def test_data_from_an_older_version_is_pointed_out(team_mind, notes, already_there):
+    # Given data that is directly in the folder, where older versions put it
+    # for every file name
+    (notes / "keys.md").write_text(KEYS)
+    team_mind.run("ingest", str(notes))
+
+    # When another name is used, for which there may be a folder or file already
+    other = replace(team_mind, db_name="my notes")
+    if already_there == "folder":
+        (team_mind.data_dir / "my notes").mkdir()
+    if already_there == "file":
+        (team_mind.data_dir / "my notes").write_text("")
+    done = other.run("ingest", str(notes))
+
+    # Then the command says how to open the data
+    assert f"--db-path {team_mind.data_dir / 'database.sqlite'}" in done.stderr
+
+
+def test_a_database_that_exists_opens_without_a_notice(team_mind, notes):
+    # Given two databases in one folder
+    (notes / "keys.md").write_text(KEYS)
+    other = replace(team_mind, db_name="other")
+    for each in (team_mind, other):
+        each.run("ingest", str(notes))
+
+    # When they are used again
+    # Then neither speaks of a new database
+    for each in (team_mind, other):
+        assert "new database" not in each.run("ingest", str(notes)).stderr
+
+
+def test_a_file_that_is_no_database_is_refused(team_mind, notes):
+    # Given a file
+    (notes / "keys.md").write_text(KEYS)
+
+    # When it is given as the database
+    other = replace(team_mind, data_dir=notes, db_name="keys.md")
+    done = other.run("ingest", str(notes))
+
+    # Then the command refuses it and leaves it as it was
+    assert done.returncode != 0
+    assert "keys.md is a file" in done.stderr
+    assert "earlier data" not in done.stderr
+    assert (notes / "keys.md").read_text() == KEYS
 
 
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])

@@ -40,7 +40,7 @@ stories:
 
   STORY-006:
     name: CLI Configuration & Environment Variables
-    description: Parse global CLI options (like '--db-path') and environment variables ('TEAM_MIND_DB_PATH') to configure the StorageAdapter and start the MCP server.
+    description: Parse global CLI options (like '--db-path') and environment variables ('TEAM_MIND_DB_PATH') to configure where the database is and start the MCP server. (Since SPEC-010 a database is a folder; its design says which one a path stands for.)
     status: passing
     verified_by: null
 

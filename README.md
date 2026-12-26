@@ -72,9 +72,11 @@ To start the MCP Server and connect it to a client:
 # Starts the stdio server (defaults to ~/.team-mind/database.sqlite)
 uv run team-mind-mcp start
 
-# Override the database location
+# Use another database; it is created if it isn't there yet
 uv run team-mind-mcp --db-path ./my-project-brain.sqlite start
 ```
+
+A database is a folder with several SQLite files. `my-project-brain.sqlite` is the name of that folder. The default name, `database.sqlite`, is the one exception: it stands for the folder that it is in, here `~/.team-mind/`.
 
 ### Offline Bulk Ingestion
 
