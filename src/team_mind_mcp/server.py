@@ -1,3 +1,4 @@
+from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -46,12 +47,13 @@ class ToolProvider(ABC):
     """Base interface for plugins that expose MCP Tools.
 
     The gateway checks each call against the tool's ``inputSchema``, and refuses one
-    that doesn't fit. Name an argument in ``lists_judged_by_item`` if ``call_tool``
-    checks each of its items and answers for it. Then a bad item in that list no
-    longer refuses the good ones.
+    that doesn't fit. For a tool that answers for each item of a list by itself, name
+    the list in ``lists_judged_by_item``. The gateway then leaves its items to
+    ``call_tool``, so a bad one doesn't refuse the others.
     """
 
-    lists_judged_by_item: frozenset[str] = frozenset()
+    # Tool name -> the arguments whose items it judges.
+    lists_judged_by_item: Mapping[str, Set[str]] = {}
 
     @property
     @abstractmethod
@@ -381,13 +383,15 @@ def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> N
         ValueError: The arguments don't fit.
     """
     schemas = {tool.name: tool.inputSchema for tool in plugin.get_tools()}
-    schema = schemas[tool_name]
+    schema = schemas.get(tool_name, {})
+    judged_by_item = plugin.lists_judged_by_item.get(tool_name, set())
     validator = validator_for(schema)
     validator.check_schema(schema)
     refusals = []
     for error in validator(schema).iter_errors(arguments):
-        argument, *inside = error.absolute_path or [None]
-        if not inside or argument not in plugin.lists_judged_by_item:
+        path = error.absolute_path
+        is_in_an_item = len(path) > 1 and path[0] in judged_by_item
+        if not is_in_an_item:
             refusals.append(error)
     if refusals:
         raise ValueError(f"Input validation error: {best_match(refusals).message}")

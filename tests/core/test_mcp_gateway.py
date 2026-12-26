@@ -108,9 +108,9 @@ async def test_mcp_gateway_rejects_unregistered_tools():
 
 
 class ListPlugin(ToolProvider):
-    """Takes two lists of numbers, and judges the items of one by itself."""
+    """Has two tools that take the same lists. One judges the items of one list."""
 
-    lists_judged_by_item = frozenset({"judged"})
+    lists_judged_by_item = {"judging": {"numbers"}}
 
     @property
     def name(self) -> str:
@@ -120,20 +120,23 @@ class ListPlugin(ToolProvider):
         numbers = {"type": "array", "items": {"type": "number"}}
         schema = {
             "type": "object",
-            "properties": {"judged": numbers, "checked": numbers},
-            "required": ["judged"],
+            "properties": {"numbers": numbers, "others": numbers},
+            "required": ["numbers"],
         }
-        return [Tool(name="take_lists", description="Test.", inputSchema=schema)]
+        return [
+            Tool(name=name, description="Test.", inputSchema=schema)
+            for name in ("judging", "checked")
+        ]
 
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
-        return [TextContent(type="text", text=f"received {arguments['judged']}")]
+        return [TextContent(type="text", text=f"received {arguments['numbers']}")]
 
 
-async def _take_lists(arguments: dict) -> CallToolResult:
-    """Call ``take_lists`` through the gateway, as a client would."""
+async def _call(tool: str, arguments: dict) -> CallToolResult:
+    """Call a tool of ``ListPlugin`` through the gateway, as a client would."""
     gateway = MCPGateway()
     gateway.registry.register(ListPlugin())
-    params = CallToolRequestParams(name="take_lists", arguments=arguments)
+    params = CallToolRequestParams(name=tool, arguments=arguments)
     handler = gateway.server.request_handlers[CallToolRequest]
     reply = await handler(CallToolRequest(method="tools/call", params=params))
     return reply.root
@@ -141,17 +144,18 @@ async def _take_lists(arguments: dict) -> CallToolResult:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "arguments, reason",
+    "tool, arguments, reason",
     [
-        ({}, "'judged' is a required property"),
-        ({"judged": "1"}, "'1' is not of type 'array'"),
-        ({"judged": [1], "checked": ["one"]}, "'one' is not of type 'number'"),
+        ("judging", {}, "'numbers' is a required property"),
+        ("judging", {"numbers": "1"}, "'1' is not of type 'array'"),
+        ("judging", {"numbers": [], "others": ["a"]}, "'a' is not of type 'number'"),
+        ("checked", {"numbers": [1, "a"]}, "'a' is not of type 'number'"),
     ],
 )
-async def test_a_call_that_does_not_fit_the_schema_is_refused(arguments, reason):
+async def test_a_call_that_does_not_fit_the_schema_is_refused(tool, arguments, reason):
     # Given a tool with a schema
     # When a call doesn't fit it
-    result = await _take_lists(arguments)
+    result = await _call(tool, arguments)
 
     # Then the plugin is not called, and the reply says why
     assert result.isError is True
@@ -159,11 +163,11 @@ async def test_a_call_that_does_not_fit_the_schema_is_refused(arguments, reason)
 
 
 @pytest.mark.asyncio
-async def test_a_plugin_can_judge_the_items_of_a_list_by_itself():
-    # Given a plugin that answers for each item of a list
+async def test_a_tool_can_judge_the_items_of_a_list_by_itself():
+    # Given a tool that answers for each item of a list
     # When one item of that list doesn't fit the schema
-    result = await _take_lists({"judged": [1, "two"]})
+    result = await _call("judging", {"numbers": [1, "a"]})
 
     # Then the plugin receives the whole list
     assert result.isError is False
-    assert result.content[0].text == "received [1, 'two']"
+    assert result.content[0].text == "received [1, 'a']"

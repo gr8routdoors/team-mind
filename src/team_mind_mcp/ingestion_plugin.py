@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from mcp.types import Tool, TextContent
 from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import ToolProvider, PluginRegistry
-from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.toolkit import validate_record
@@ -49,7 +49,10 @@ class _RequestedItems:
 class IngestionPlugin(ToolProvider):
     """Exposes the internal ingestion loop to external MCP Clients."""
 
-    lists_judged_by_item = frozenset({"uris", "documents", "records"})
+    lists_judged_by_item = {
+        "ingest_documents": {"uris", "documents"},
+        "submit_structured": {"records"},
+    }
 
     def __init__(self, registry: PluginRegistry, storage=None, tenant_manager=None):
         self.registry = registry
@@ -114,28 +117,7 @@ class IngestionPlugin(ToolProvider):
                         "records": {
                             "type": "array",
                             "description": "Batch of records; each validated and written independently.",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "record_type": {
-                                        "type": "string",
-                                        "description": "The refined record type (routing key).",
-                                    },
-                                    "payload": {
-                                        "type": "object",
-                                        "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document.",
-                                    },
-                                    "uri": {
-                                        "type": "string",
-                                        "description": "Identity key for idempotency / updates.",
-                                    },
-                                    "reliability_hint": {
-                                        "type": "number",
-                                        "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding.",
-                                    },
-                                },
-                                "required": ["record_type", "payload", "uri"],
-                            },
+                            "items": RECORD_SCHEMA,
                         },
                         "tenant_id": {
                             "type": "string",
@@ -167,10 +149,11 @@ class IngestionPlugin(ToolProvider):
         """
         items = _RequestedItems(uris=[])
         for number, uri in enumerate(uris, start=1):
-            if isinstance(uri, str):
+            if isinstance(uri, str) and uri:
                 items.uris.append(canonical_uri(uri))
             else:
-                items.rejected[f"item {number} of uris"] = "it is not a string"
+                reason = "it has to be a string that isn't empty"
+                items.rejected[f"item {number} of uris"] = reason
 
         for number, item in enumerate(documents, start=1):
             errors = validate_record(item, _DOCUMENT_SCHEMA)

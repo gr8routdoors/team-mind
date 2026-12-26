@@ -77,7 +77,7 @@ async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
         statuses = [result["status"] for result in reply.data]
         assert statuses == ["error", "written", "error"]
         assert "uri" in reply.data[0]["errors"][0]
-        assert "JSON object" in reply.data[2]["errors"][0]
+        assert "not of type 'object'" in reply.data[2]["errors"][0]
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 
