@@ -62,6 +62,7 @@ Known and left as they are:
 - [x] Without the model, a bulk ingestion tried the download again for every file. A failed download now counts for a minute.
 - [ ] `get_parent_aggregate_score` and `delete_by_id` are only called by tests.
 - [x] A built-in Markdown plugin that was removed, or added again with other settings, was back with its original ones after a restart. What was done with the plugin tools now lasts.
+- [ ] With a Python whose `sqlite3` can't load extensions, the error is a bare `AttributeError` that doesn't name the cause. This goes away with the move to Postgres.
 - [ ] A database from before the weighting feature has records without a weight row. `reindex` skips them, and they can't be rated. Nobody has such a database.
 - [ ] PR 26 is merged. The roadmap's statuses still have to be corrected.
 

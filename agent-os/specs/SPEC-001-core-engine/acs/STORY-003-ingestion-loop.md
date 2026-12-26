@@ -28,7 +28,7 @@
 ### AC-002: Unsupported URIs
 
 **Given** an ingestion request
-**When** a user submits a URI that can't be parsed (e.g., `http://[bad`) or one with a scheme that no resolver supports (e.g., `unknown://xyz`)
+**When** a user submits, without inline `content`, a URI that can't be parsed (e.g., `http://[bad`) or one with a scheme that no resolver supports (e.g., `unknown://xyz`)
 **Then** the item is listed in the bundle's `failures` with a clear reason
 **And** the other items of the request are still ingested
 

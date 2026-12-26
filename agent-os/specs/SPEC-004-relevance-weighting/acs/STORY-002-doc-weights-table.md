@@ -53,5 +53,5 @@
 **Given** a database created before the weighting feature
 **When** `StorageAdapter.initialize()` runs
 **Then** the `doc_weights` table is created without error
-**And** existing documents have no weight rows, and an update in place doesn't add one. Only a newly stored record gets one
+**And** existing documents have no weight rows, and an update in place doesn't add one. Only a newly stored record gets one (a parent never does, see AC-002)
 **And** `retrieve_by_vector_similarity` counts a document without a weight row as `usage_score` 0, while `retrieve_by_weight` leaves it out
