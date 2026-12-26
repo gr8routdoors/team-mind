@@ -5,8 +5,6 @@ import re
 from pathlib import Path
 from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
 
-from team_mind_mcp.media_types import MEDIA_TYPE_MAP
-
 
 def path_from_uri(uri: str) -> Path:
     """Return the path that a ``file:`` URI names.
@@ -33,10 +31,9 @@ def canonical_uri(uri: str) -> str:
     A path with a space or an accent can be written escaped or as it is. Both
     name the same file, so both have to give the same document. The same goes for
     a path through ``..`` or a linked folder. A link to a file is a document of its
-    own if the extension in its name tells how to read it. Otherwise it stands for
-    the file. The result is spelled as :meth:`pathlib.Path.as_uri` spells it. Any
-    other URI, and one that names no absolute path on this computer, is returned
-    unchanged.
+    own, though, because its name tells how to read it. The result is spelled as
+    :meth:`pathlib.Path.as_uri` spells it. Any other URI, and one that names no
+    absolute path on this computer, is returned unchanged.
     """
     if not uri.lower().startswith("file:"):
         return uri
@@ -44,11 +41,8 @@ def canonical_uri(uri: str) -> str:
         path = path_from_uri(uri)
         if not path.is_absolute():
             return uri
-        # Unlike Path.resolve, realpath accepts links that lead in a circle.
-        if path.suffix.lower() in MEDIA_TYPE_MAP:
-            path = Path(os.path.realpath(path.parent), path.name)
-        else:
-            path = Path(os.path.realpath(path))
+        # Unlike Path.resolve, this accepts links that lead in a circle.
+        path = Path(os.path.realpath(path.parent), path.name)
     except ValueError:
         return uri
     parts = urlsplit(uri)

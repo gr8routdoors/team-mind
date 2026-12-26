@@ -209,16 +209,14 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
 async def test_a_file_is_stored_once_whichever_way_it_is_reached(
     team_mind, notes, tmp_path
 ):
-    # Given a file, a linked folder that leads to it, and two links to the file itself
+    # Given a file, a linked folder that leads to it, and a link to the file itself
     (notes / "keys.md").write_text(KEYS)
-    folder, link, latest = (tmp_path / name for name in ("linked", "link.md", "latest"))
+    folder, link = tmp_path / "linked", tmp_path / "link.md"
     folder.symlink_to(notes)
     link.symlink_to(notes / "keys.md")
-    latest.symlink_to(notes / "keys.md")
 
     # When the command and the server ingest it by every path
     paths = [notes / "keys.md", folder / "keys.md", notes / ".." / notes.name, folder]
-    paths.append(latest)
     for path in [*paths, link]:
         assert team_mind.run("ingest", str(path)).returncode == 0
     async with team_mind.server() as client:
@@ -229,6 +227,39 @@ async def test_a_file_is_stored_once_whichever_way_it_is_reached(
     addresses = {result["uri"].partition("#")[0] for result in found}
     assert len(found) == 2
     assert addresses == {(notes / "keys.md").as_uri(), link.as_uri()}
+
+
+@pytest.mark.asyncio
+async def test_a_link_without_an_extension_stands_for_its_file(team_mind, notes):
+    # Given a link whose name doesn't tell how to read the file
+    (notes / "2026-12-26.md").write_text(KEYS)
+    (notes / "latest").symlink_to("2026-12-26.md")
+
+    # When the link itself is ingested
+    done = team_mind.run("ingest", str(notes / "latest"))
+
+    # Then the file is stored under its own address
+    assert done.returncode == 0, done.stderr
+    async with team_mind.server() as client:
+        found = await client.search(KEYS)
+    addresses = {result["uri"].partition("#")[0] for result in found}
+    assert addresses == {(notes / "2026-12-26.md").as_uri()}
+
+
+@pytest.mark.asyncio
+async def test_a_link_does_not_bring_in_an_excluded_file(team_mind, notes):
+    # Given a link to a file in a folder that is to be left out
+    (notes / "archive").mkdir()
+    (notes / "archive" / "whales.md").write_text(WHALES)
+    (notes / "current").symlink_to("archive/whales.md")
+    (notes / "keys.md").write_text(KEYS)
+
+    # When the folder is ingested without it
+    done = team_mind.run("ingest", str(notes), "--exclude", "archive")
+
+    # Then the file isn't stored
+    assert done.returncode == 0, done.stderr
+    assert await stored_chunks(team_mind) == {KEYS}
 
 
 @pytest.mark.parametrize(

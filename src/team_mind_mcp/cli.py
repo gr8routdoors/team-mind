@@ -11,6 +11,7 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.server import MCPGateway, PluginRegistry
 from team_mind_mcp.markdown import MarkdownPlugin
+from team_mind_mcp.media_types import MEDIA_TYPE_MAP
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
@@ -215,7 +216,10 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
                 and not _is_excluded(path.relative_to(target_path), args.exclude)
             )
         elif target_path.is_file():
-            final_uris.append(Path(t).absolute().as_uri())
+            path = Path(t).absolute()
+            if path.suffix.lower() not in MEDIA_TYPE_MAP:
+                path = target_path  # A link such as "latest" doesn't tell the type
+            final_uris.append(path.as_uri())
         elif t.startswith("http://") or t.startswith("https://"):
             final_uris.append(t)
         else:
