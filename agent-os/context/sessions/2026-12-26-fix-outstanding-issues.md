@@ -6,7 +6,7 @@
 
 ## Summary
 
-An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
+An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 78. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
 
 ---
 
@@ -26,6 +26,12 @@ An audit compared the items marked as completed with the code. This session clos
 - A database from before this change needs `team-mind-mcp reindex` once. A search says so until then.
 - Every tool can reach every tenant, and tenant ids that can't name a folder are refused.
 - An ingestion says what became of each item, and one bad item no longer stops the others.
+- A file has one address, whichever path leads to it, and `#part` stands for the whole file or page. A link to a file is a document of its own. The command stores the linked file when it is given a link without a known extension.
+- When two programs ingest one address at once, a text that was sent in stays with the record that was made from it, and an older version of a file no longer replaces a newer one.
+- A sent text is kept when its record is only updated in place, and Windows line endings give the same paragraphs as others.
+- `ingest` exits with 1 if a target doesn't exist or can't be read, and stores the others.
+- A plugin whose record type is an object that another plugin uses too is refused.
+- A built-in Markdown plugin that is removed stays removed after a restart.
 - Editing a file keeps the ratings and the hidden status of the paragraphs that stayed.
 - With a custom database name, earlier data is opened with `database.sqlite` in that folder. The command says so once.
 - A plugin whose settings don't fit is left out at the next start, with a warning.
@@ -37,6 +43,7 @@ An audit compared the items marked as completed with the code. This session clos
 - `PRAGMA user_version` in a tenant's database says which vectors it holds. Raise `VECTORS_VERSION` in `embedding.py` whenever the vectors change.
 - Most tests use a tiny stand-in for the model (`tests/small_model.py`). It only knows equal texts. The tests in `tests/e2e/test_search_by_meaning.py` that check meaning need the real model from huggingface.co.
 - Don't `await` or embed inside `storage.transaction()`.
+- Each plugin has its own copy of a text that was sent in, written together with its record (`sent_texts.py`). Change that code only with tests for two ingests at once.
 - SQLite can undo a whole transaction by itself, for example when the disk is full. `transaction()` notices that and raises.
 
 ---
@@ -45,7 +52,7 @@ An audit compared the items marked as completed with the code. This session clos
 
 For Devon:
 
-- [ ] Some acceptance criteria no longer describe the code. Changing them needs Devon's approval: SPEC-001 S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004 (only its title), S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004.
+- [ ] Some acceptance criteria no longer describe the code. Changing them needs Devon's approval: SPEC-001 S001 AC-001, S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004 (only its title), S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004.
 - [x] `mission.md` presented the vetting of golden documents and the detection of contradictions as features. It now names them as planned.
 
 Known and left as they are:
