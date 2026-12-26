@@ -103,7 +103,15 @@ async def test_what_is_not_the_document_is_refused(site, page, reason):
     # When it is read
     # Then the reason is told
     with pytest.raises((ValueError, OSError), match=reason):
-        await read_source(site + page)
+        await read_source(site + page, accept_html=False)
+
+
+@pytest.mark.asyncio
+async def test_html_is_read_for_a_document_that_may_be_html(site):
+    # Given a page in HTML
+    # When a document that may be HTML is read from it
+    # Then its text comes back
+    assert await read_source(f"{site}/sign-in.md") == "Café /sign-in.md"
 
 
 @pytest.mark.parametrize(
@@ -137,10 +145,16 @@ async def test_a_password_in_an_address_is_not_repeated():
     assert "secret" not in str(refusal.value)
 
 
-def test_a_site_name_may_have_accents():
-    # Given a site whose name has an accent
-    # When its address is written for HTTP
-    # Then the name is in the form that name servers know
-    assert sources._encode("http://münchen.example:80/a") == (
-        "http://xn--mnchen-3ya.example:80/a"
-    )
+@pytest.mark.parametrize(
+    "typed, sent",
+    [
+        ("http://münchen.example/a", "http://xn--mnchen-3ya.example/a"),
+        ("http://büro:8080/a", "http://xn--bro-hoa:8080/a"),
+        ("http://[::1]:8080/a", "http://[::1]:8080/a"),
+    ],
+)
+def test_a_site_name_may_have_accents(typed, sent):
+    # Given the address of a site
+    # When it is written for HTTP
+    # Then its name is in the form that name servers know
+    assert sources._encode(typed) == sent

@@ -167,7 +167,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 content = bundle.contents[uri]
             else:
                 try:
-                    content = await read_source(uri)
+                    content = await read_source(uri, accept_html=False)
                 except Exception as error:
                     bundle.failures[uri] = f"it could not be read: {error}"
                     continue

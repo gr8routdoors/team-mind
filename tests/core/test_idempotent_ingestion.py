@@ -548,7 +548,7 @@ async def test_a_page_asked_for_twice_at_once_is_stored_once(tmp_path, monkeypat
     pipeline = IngestionPipeline(registry, storage)
     both_wait = asyncio.Barrier(2)
 
-    async def read_together(uri):
+    async def read_together(uri, **_):
         await both_wait.wait()
         return "The keys are under the mat."
 
