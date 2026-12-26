@@ -46,6 +46,7 @@ An audit compared the items marked as completed with the code. This session clos
 For Devon:
 
 - [ ] Some acceptance criteria no longer describe the code. Changing them needs Devon's approval: SPEC-001 S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004 (only its title), S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004.
+- [x] `mission.md` presented the vetting of golden documents and the detection of contradictions as features. It now names them as planned.
 
 Known and left as they are:
 
