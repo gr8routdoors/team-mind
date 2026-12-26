@@ -2,9 +2,38 @@
 STORY-005: Document Retrieval Plugin
 """
 
+import json
+
 import pytest
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
+from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.storage import StorageAdapter
+
+
+class _Reader(IngestProcessor):
+    """A plugin that stores where it read each document from."""
+
+    @property
+    def name(self) -> str:
+        return "retrieval_test"
+
+    @property
+    def record_types(self) -> list[RecordTypeSpec]:
+        schema = {"type": "object"}
+        return [
+            RecordTypeSpec("live_doc", "Read from its source.", schema),
+            RecordTypeSpec("note", "Sent in or read.", schema, submittable=True),
+        ]
+
+    async def process_bundle(self, bundle):
+        return []
+
+
+def _registry_with_reader() -> PluginRegistry:
+    registry = PluginRegistry()
+    registry.register(_Reader())
+    return registry
 
 
 @pytest.mark.asyncio
@@ -27,7 +56,7 @@ async def test_retrieval_fetches_local_db_markdown(tmp_path):
         plugin="retrieval_test",
         record_type="embedded_doc",
     )
-    plugin = DocumentRetrievalPlugin(storage)
+    plugin = DocumentRetrievalPlugin(storage, _registry_with_reader())
 
     # When the AI client calls get_full_document
     response = await plugin.call_tool(
@@ -50,7 +79,7 @@ async def test_retrieval_fetches_live_file_content_via_uri_pointer(tmp_path):
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = DocumentRetrievalPlugin(storage)
+    plugin = DocumentRetrievalPlugin(storage, _registry_with_reader())
 
     # Given an ingested bundle that was stored purely as a Pointer (URI) without duplicating the payload locally
     live_file = tmp_path / "live.md"
@@ -83,11 +112,18 @@ async def test_retrieval_handles_unreachable_uri_pointers(tmp_path):
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = DocumentRetrievalPlugin(storage)
+    plugin = DocumentRetrievalPlugin(storage, _registry_with_reader())
 
     # Given an AI client requests a URI pointer that has been deleted or moved since ingestion
     missing_file = tmp_path / "deleted.md"
     # Never created so it's missing on disk.
+    storage.save_payload(
+        uri=missing_file.as_uri(),
+        metadata={"author": "test"},
+        vector=[0.0] * 768,
+        plugin="retrieval_test",
+        record_type="live_doc",
+    )
 
     # When the ResourceResolver attempts to fetch the target
     # Then it gracefully catches the 404 or FileNotFoundError
@@ -98,3 +134,188 @@ async def test_retrieval_handles_unreachable_uri_pointers(tmp_path):
         await plugin.call_tool("get_full_document", {"uri": missing_file.as_uri()})
 
     storage.close()
+
+
+@pytest.fixture
+def storage(tmp_path):
+    adapter = StorageAdapter(str(tmp_path / "test.db"))
+    adapter.initialize()
+    yield adapter
+    adapter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plugin", "record_type", "suffix"),
+    [
+        ("retrieval_test", "note", ""),
+        ("retrieval_test", "live_doc", "#part-1"),
+        ("another_plugin", "live_doc", ""),
+    ],
+    ids=["a type callers can submit", "part of a file", "not an ingest plugin"],
+)
+async def test_an_address_alone_does_not_make_a_file_readable(
+    storage, tmp_path, plugin, record_type, suffix
+):
+    # Given a stored record whose URI happens to lead to a file
+    file = tmp_path / "keys.md"
+    file.write_text("From the file")
+    uri = file.as_uri() + suffix
+    storage.save_payload(uri, {"n": 1}, [0.0] * 768, plugin, record_type)
+
+    # When the record is read
+    retrieval = DocumentRetrievalPlugin(storage, _registry_with_reader())
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": uri})
+
+    # Then the stored record comes back, not the file
+    assert json.loads(reply.text)["parent"]["metadata"] == {"n": 1}
+
+
+@pytest.mark.asyncio
+async def test_segments_come_from_the_oldest_document_that_has_some(storage):
+    # Given three documents under one URI, of which the last two have segments
+    for plugin in ("flat", "first", "second"):
+        parent = storage.save_parent("note://1", plugin, "doc", {"by": plugin})
+        if plugin != "flat":
+            storage.save_payload(
+                "note://1#0", {}, [0.0] * 768, plugin, "part", parent_id=parent
+            )
+
+    # When the segments are listed
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    [reply] = await retrieval.call_tool("get_document_segments", {"uri": "note://1"})
+
+    # Then they are those of the older of the two
+    assert json.loads(reply.text)["parent"]["metadata"] == {"by": "first"}
+
+
+def _metadata_under(storage, uri):
+    return [
+        storage.get_document_with_segments(doc_id)["parent"]["metadata"]
+        for doc_id in storage.find_root_documents(uri)
+    ]
+
+
+@pytest.mark.parametrize("newest", ["Second", None], ids=["sent in", "from the source"])
+def test_only_the_text_of_the_last_ingest_is_kept(storage, newest):
+    # Given one URI with a record of one plugin, which keeps a text, and two of
+    # another
+    for plugin in ("first", "second", "second"):
+        storage.save_payload("note://1", {"by": plugin}, [0.0] * 768, plugin, "doc")
+    storage.keep_sent_text("note://1", "first", "First")
+
+    # When the other plugin ingests the URI, with or without a text
+    storage.keep_sent_text("note://1", "second", newest)
+
+    # Then the old text is gone, and a new one is on that plugin's oldest record
+    kept = {"_sent_text": newest} if newest else {}
+    assert _metadata_under(storage, "note://1") == [
+        {"by": "first"},
+        {"by": "second", **kept},
+        {"by": "second"},
+    ]
+
+
+def test_a_plugin_that_stored_nothing_changes_no_text(storage):
+    # Given a text kept with one plugin's record
+    storage.save_payload("note://1", {}, [0.0] * 768, "first", "doc")
+    storage.keep_sent_text("note://1", "first", "First")
+
+    # When a plugin without a record ingests the URI
+    storage.keep_sent_text("note://1", "second", "Second")
+
+    # Then the text is still there
+    assert _metadata_under(storage, "note://1") == [{"_sent_text": "First"}]
+
+
+def test_a_text_that_a_plugin_keeps_itself_is_left_alone(storage):
+    # Given a record in which the plugin keeps its own version of the text
+    own = {"local_payload": "Redacted"}
+    storage.save_payload("note://1", own, [0.0] * 768, "careful", "doc")
+
+    # When the text that was sent in is kept
+    storage.keep_sent_text("note://1", "careful", "Full")
+
+    # Then the plugin's version is the only one
+    assert _metadata_under(storage, "note://1") == [own]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["get_full_document", "get_document_segments"])
+async def test_a_missing_uri_is_named_in_the_error(storage, tool):
+    # Given / When a read tool is called without a URI
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+
+    # Then the error says what is missing
+    with pytest.raises(ValueError, match="uri argument is required"):
+        await retrieval.call_tool(tool, {})
+
+
+class _Fails(_Reader):
+    """Stores the first text it is given and then breaks, every time."""
+
+    async def process_bundle(self, bundle):
+        for uri in bundle.uris:
+            if not bundle.storage.find_root_documents(uri):
+                bundle.storage.save_payload(uri, {}, [0.0] * 768, self.name, "live_doc")
+        raise RuntimeError("broken")
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_that_fails_loses_no_text(storage):
+    # Given a plugin that breaks after storing its first document
+    registry = PluginRegistry()
+    registry.register(_Fails(), semantic_types=["*"])
+
+    # When a text is sent to it, and then another, which it doesn't store
+    for text in ("Stored", "Not stored"):
+        with pytest.raises(RuntimeError):
+            await IngestionPipeline(registry, storage).ingest(
+                ["note://1"],
+                contents={"note://1": text},
+                declared_media_types={"note://1": "text/plain"},
+            )
+
+    # Then the text of the stored document can still be read back
+    retrieval = DocumentRetrievalPlugin(storage, registry)
+    [reply] = await retrieval.call_tool("get_full_document", {"uri": "note://1"})
+    assert reply.text == "Stored"
+
+
+@pytest.mark.asyncio
+async def test_a_segment_that_keeps_its_text_is_read_on_its_own(storage):
+    # Given a scanned document, one page of which keeps its own text
+    scan = "file:///scan.pdf"
+    parent = storage.save_parent(scan, "scans", "scan", {"local_payload": "Both pages"})
+    for page, metadata in enumerate(({"local_payload": "Page one"}, {})):
+        storage.save_payload(
+            f"{scan}#{page}", metadata, [0.0] * 768, "scans", "page", parent_id=parent
+        )
+
+    # When the pages are read
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    replies = [
+        await retrieval.call_tool("get_full_document", {"uri": f"{scan}#{page}"})
+        for page in range(2)
+    ]
+
+    # Then one gives its own text, and the other that of the whole document
+    assert [reply.text for [reply] in replies] == ["Page one", "Both pages"]
+
+
+@pytest.mark.asyncio
+async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(storage):
+    # Given an address under which one plugin keeps a version of its own, another
+    # keeps something that isn't text, and a text has been sent to a third
+    kept = [{"local_payload": "Older"}, {"local_payload": {"pages": 2}}, {}]
+    for plugin, metadata in zip("abc", kept):
+        storage.save_payload("note://1", metadata, [0.0] * 768, plugin, "doc")
+
+    # When the text is sent to the second and the third
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    for plugin in "bc":
+        storage.keep_sent_text("note://1", plugin, "Sent")
+
+        # Then it can be read back each time
+        [reply] = await retrieval.call_tool("get_full_document", {"uri": "note://1"})
+        assert reply.text == "Sent"

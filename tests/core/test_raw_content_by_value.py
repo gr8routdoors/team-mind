@@ -369,12 +369,10 @@ async def test_inline_document_can_be_read_back() -> None:
     )
 
     # When its full document is requested
-    response = await DocumentRetrievalPlugin(storage).call_tool(
+    response = await DocumentRetrievalPlugin(storage, PluginRegistry()).call_tool(
         "get_full_document", {"uri": "mem://note/7"}
     )
 
-    # Then the stored document and its segments are returned, with no fetch
-    stored = json.loads(response[0].text)
-    assert stored["parent"]["uri"] == "mem://note/7"
-    assert [s["metadata"]["chunk"] for s in stored["segments"]] == ["One.", "Two."]
+    # Then the text comes back as it was sent, with no fetch
+    assert response[0].text == "One.\n\nTwo."
     storage.close()

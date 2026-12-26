@@ -5,6 +5,7 @@ from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.media_types import get_media_type
+from team_mind_mcp.retrieval import without_full_text
 from team_mind_mcp.toolkit import (
     RecordValidationError,
     validate_record,
@@ -128,7 +129,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         )
 
         # Format the SQLite results into an MCP TextContent response
-        response_text = json.dumps(results, indent=2)
+        response_text = json.dumps(without_full_text(results), indent=2)
         return [TextContent(type="text", text=response_text)]
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:

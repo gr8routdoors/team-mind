@@ -4,8 +4,6 @@ Roadmap items: central knowledge gateway, bundle ingestion pipeline, embedded
 storage engine, markdown processor, document lifecycle, idempotent ingestion.
 """
 
-import json
-
 import pytest
 from known_gaps import known_gap
 
@@ -213,7 +211,6 @@ async def test_web_page_is_ingested_found_and_read_back(team_mind, website):
         assert whole.text == KEYS
 
 
-@known_gap("text sent in comes back as its paragraphs, not as it was sent")
 async def test_text_sent_in_reads_back_as_it_was_sent(team_mind):
     # Given text with its own spacing
     text = f"# Rules\n\n\n{KEYS}\n\n   {WHALES}\n"
@@ -223,28 +220,147 @@ async def test_text_sent_in_reads_back_as_it_was_sent(team_mind):
         await client.call("ingest_documents", documents=[note])
         whole = await client.call("get_full_document", uri="note://1")
 
-        # Then the original text is in the reply, unchanged
-        assert text in whole.text or json.dumps(text) in whole.text
+        # Then the original text comes back, unchanged
+        assert whole.text == text
 
 
-@known_gap("text saved under a web address is fetched from the web instead")
-async def test_text_saved_under_a_web_address_reads_back(team_mind, website):
-    # Given text saved under an address where nothing is served
+async def test_text_sent_in_is_read_from_the_stored_copy(team_mind, notes, website):
+    # Given text sent in under addresses that lead to nothing or to other text
     _, address = website
+    (notes / "other.md").write_text(WHALES)
+    async with team_mind.server() as client:
+        for uri in (f"{address}/not-there.md", (notes / "other.md").as_uri()):
+            note = {"uri": uri, "content": KEYS, "media_type": "text/markdown"}
+            await client.call("ingest_documents", documents=[note])
+
+            # When the text or one of its passages is read back
+            whole = await client.call("get_full_document", uri=uri)
+            passage = await client.call("get_full_document", uri=f"{uri}#chunk-0")
+
+            # Then Team Mind answers from its own copy
+            assert (whole.text, passage.text) == (KEYS, KEYS)
+
+
+async def test_text_sent_to_any_plugin_is_kept(team_mind, notes):
+    # Given a plugin that stores a document's name but not its text
+    page = notes / "other.md"
+    page.write_text(WHALES)
+    note = {"uri": page.as_uri(), "content": KEYS, "media_type": "text/plain"}
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames", semantic_types=["names"])
+
+        # When text is sent in under the address of a file, first and again
+        for _ in range(2):
+            await client.call(
+                "ingest_documents", documents=[note], semantic_types=["names"]
+            )
+            whole = await client.call("get_full_document", uri=note["uri"])
+
+            # Then the text that was sent comes back, not the file
+            assert whole.text == KEYS
+
+
+async def test_the_last_text_sent_is_the_one_read_back(team_mind):
+    # Given a text that two plugins stored
+    note = {"uri": "note://1", "content": KEYS, "media_type": "text/markdown"}
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames", semantic_types=["names"])
+        await client.call(
+            "ingest_documents", documents=[note], semantic_types=["names"]
+        )
+
+        # When a newer text reaches only one of them
+        await client.call("ingest_documents", documents=[{**note, "content": WHALES}])
+
+        # Then the newer text is read back
+        whole = await client.call("get_full_document", uri="note://1")
+        assert whole.text == WHALES
+
+
+async def test_a_file_is_read_as_it_is_now(team_mind, notes):
+    # Given text sent in under a file's address to two plugins, and then the
+    # file ingested by one of them
+    page = notes / "a.md"
+    page.write_text(WHALES)
+    note = {"uri": page.as_uri(), "content": KEYS, "media_type": "text/markdown"}
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames", semantic_types=["names"])
+        await client.call(
+            "ingest_documents", documents=[note], semantic_types=["names"]
+        )
+        await client.ingest(page)
+
+        # When the file changes and is read back
+        page.write_text("Changed")
+        whole = await client.call("get_full_document", uri=page.as_uri())
+
+        # Then the reply holds the file's text of this moment
+        assert whole.text == "Changed"
+
+
+async def test_a_source_that_cannot_be_read_costs_no_text(team_mind, notes, website):
+    # Given texts sent in under the addresses of a web page and of a file that
+    # is not text
+    folder, address = website
+    (folder / "page.md").write_text(WHALES)
+    (notes / "photo.md").write_bytes(b"\xff\xfe")
+    addresses = [f"{address}/page.md", (notes / "photo.md").as_uri()]
+    async with team_mind.server() as client:
+        for uri in addresses:
+            note = {"uri": uri, "content": KEYS, "media_type": "text/markdown"}
+            await client.call("ingest_documents", documents=[note])
+
+            # When the address itself is ingested
+            await client.call("ingest_documents", uris=[uri])
+
+            # Then the text that was sent is still there
+            whole = await client.call("get_full_document", uri=uri)
+            assert whole.text == KEYS
+
+
+async def test_a_retracted_passage_is_not_in_any_list(team_mind):
+    # Given text sent in to two plugins, with one passage that has been retracted
     note = {
-        "uri": f"{address}/not-there.md",
-        "content": KEYS,
+        "uri": "note://1",
+        "content": f"{KEYS}\n\n{WHALES}",
         "media_type": "text/markdown",
     }
     async with team_mind.server() as client:
-        await client.call("ingest_documents", documents=[note])
+        await client.add_plugin("FileNames", semantic_types=["names"])
+        await client.call(
+            "ingest_documents", documents=[note], semantic_types=["names"]
+        )
+        [passage] = [r for r in await client.search(KEYS) if KEYS in str(r)]
+        await client.rate(passage, 0, tombstone=True)
 
-        # When it is read back
-        whole = await client.call("get_full_document", uri=note["uri"])
+        # When the stored records are searched and listed
+        lists = [
+            await client.call("semantic_search", query=KEYS),
+            await client.call("retrieve_documents", query_text=KEYS),
+            await client.call("retrieve_documents", query_mode="weight"),
+            await client.call("get_document_segments", uri="note://1"),
+        ]
 
-        # Then Team Mind answers from its own copy
-        assert not whole.is_error
-        assert KEYS in whole.text
+        # Then none of them shows the passage, and all show the other one
+        for listed in lists:
+            assert KEYS not in listed.text
+            assert WHALES in listed.text
+
+
+async def test_only_ingested_documents_can_be_read(team_mind, notes, website):
+    # Given a file and a web page that exist but were never ingested
+    folder, address = website
+    (folder / "keys.md").write_text(KEYS)
+    (notes / "keys.md").write_text(KEYS)
+    async with team_mind.server() as client:
+        for uri in ((notes / "keys.md").as_uri(), f"{address}/keys.md"):
+            # When one is asked for by its address
+            reply = await client.call("get_full_document", uri=uri)
+
+            # Then the reply says so and holds none of its text
+            assert reply.is_error
+            assert "Nothing has been ingested" in reply.text
+            assert KEYS not in reply.text
 
 
 @known_gap("search matches exact text only, because embeddings are a placeholder")

@@ -15,6 +15,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 from mcp.types import TextContent
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
+from team_mind_mcp.server import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 
 
@@ -49,7 +50,7 @@ def storage(tmp_path):
 
 @pytest.fixture
 def plugin(storage):
-    return DocumentRetrievalPlugin(storage)
+    return DocumentRetrievalPlugin(storage, PluginRegistry())
 
 
 # ---------------------------------------------------------------------------

@@ -111,17 +111,17 @@ The storage layer supports **two modes** for document content, and they can coex
 
 **Mode B: Embedded content (stored in metadata)**
 - The full document content is stored directly in the `metadata` JSON column under a `local_payload` key.
-- When `DocumentRetrievalPlugin` resolves a document, it checks for `local_payload` **first** — if present, it returns the embedded content immediately without any network or filesystem access.
+- When `DocumentRetrievalPlugin` resolves a document, it checks for stored content **first** — if present, it returns the embedded content immediately without any network or filesystem access.
 - Best for: ephemeral content without a stable URI (uploaded text, chat transcripts, user-provided notes, API responses), or situations where the original source may disappear.
 - Advantage: fully self-contained — the database is the source of truth, not dependent on external availability.
 
 **How retrieval works (in order):**
-1. `DocumentRetrievalPlugin` looks up the URI in the `documents` table.
-2. If the matching row's metadata contains `local_payload` → return it directly (Mode B).
-3. Otherwise → resolve the URI and fetch content live from the source (Mode A).
-4. If the live source is unreachable → return an error indicating the document is no longer available.
+1. `DocumentRetrievalPlugin` looks up the URI in the `documents` table. If nothing was ingested under it → return an error, without reading anything. A segment's URI finds the document that the segment belongs to, unless the segment has a `local_payload` of its own, which is then returned.
+2. If the text was sent in by value → return the stored copy. Otherwise, if the document's metadata contains `local_payload` → return that (Mode B).
+3. If the URI is a `file:` or `http(s):` address that a registered `IngestProcessor` stored, under a record type that callers can't submit → fetch the content live from the source (Mode A). If the source is unreachable → return an error indicating the document is no longer available.
+4. Otherwise the URI doesn't say where the record came from → return the stored record as JSON.
 
-Plugins choose which mode to use per-document at ingestion time. A single knowledge base can contain a mix of pointer-based and embedded documents. This is not an either/or architectural choice — both modes are first-class.
+Plugins choose which mode to use per-document at ingestion time. The exception is text sent in by value: the pipeline keeps it with whatever the plugin stored, under the metadata key `_sent_text`, because the caller may hold the only other copy. That text belongs to the URI and not to a plugin, so the next text sent in for the URI replaces it, and it is removed once a processor reports that it stored the content from the source. Until then it stays, because a source that is unchanged or can't be read is no reason to lose it. A single knowledge base can contain a mix of pointer-based and embedded documents. This is not an either/or architectural choice — both modes are first-class.
 
 ### 7. MCP Gateway as Thin Router
 
@@ -217,7 +217,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | Plugin | Interfaces | Tools | Purpose |
 |--------|-----------|-------|---------|
 | `MarkdownPlugin` | ToolProvider + IngestProcessor | `semantic_search` | Vectorizes markdown chunks, exposes semantic search |
-| `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `get_document_segments`, `retrieve_documents` | Fetches full document content from URI pointers; lists a document's segments and their combined score; weight-ranked retrieval |
+| `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `get_document_segments`, `retrieve_documents` | Fetches the full content of ingested documents; lists a document's segments and their combined score; weight-ranked retrieval |
 | `IngestionPlugin` | ToolProvider | `ingest_documents` | Exposes ingestion pipeline as an MCP tool; routes to correct tenant shard |
 | `DoctypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
 | `FeedbackPlugin` | ToolProvider | `provide_feedback` | Relevance feedback signals for weighting; requires `tenant_id` (shard-scoped `doc_id`) |

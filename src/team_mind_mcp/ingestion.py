@@ -274,7 +274,7 @@ class IngestionPipeline:
                     if u in declared_media_types
                 },
             )
-            processor_tasks.append(processor.process_bundle(proc_bundle))
+            processor_tasks.append(self._run_processor(processor, proc_bundle))
 
         bundle.unprocessed_inline_uris = [
             uri for uri in resolved_uris if uri in contents and uri not in accepted_uris
@@ -293,6 +293,33 @@ class IngestionPipeline:
         await self._broadcast_events(all_events)
 
         return bundle
+
+    async def _run_processor(
+        self, processor: Any, bundle: IngestionBundle
+    ) -> List[IngestionEvent]:
+        """Let one processor store its part, and keep the text that was sent in.
+
+        The caller may hold the only other copy of that text, so it is kept with
+        whatever the processor stored, even when the processor fails halfway. A
+        text sent in earlier is dropped once the processor reports that it stored
+        the URI's content from the source. No report can mean that the source
+        couldn't be read, and then the text may be the only copy.
+        """
+        storage = bundle.storage
+        try:
+            events = await processor.process_bundle(bundle)
+        except BaseException:
+            if storage is not None:
+                for uri, text in bundle.contents.items():
+                    storage.keep_sent_text(uri, processor.name, text, replace=False)
+            raise
+        if storage is not None:
+            for uri, text in bundle.contents.items():
+                storage.keep_sent_text(uri, processor.name, text)
+            reported = {uri for event in events or [] for uri in event.uris}
+            for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
+                storage.keep_sent_text(uri, processor.name, None)
+        return events
 
     async def _broadcast_events(self, events: List[IngestionEvent]) -> None:
         """Phase 2: broadcast collected events to observers, honoring each
