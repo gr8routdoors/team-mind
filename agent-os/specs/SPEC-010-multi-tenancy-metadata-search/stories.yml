@@ -76,10 +76,9 @@ stories:
       Add retrieve_by_weight for a search without a vector. It queries the
       documents table directly, without the vec_documents join, and
       retrieve_by_vector_similarity still needs its target_vector. Rank
-      results by composite
-      weight score (usage_score * decay) descending. All other filters
-      (metadata, plugin, record_type) still apply. Tombstoned documents
-      still excluded.
+      results by composite weight score (usage_score * decay) descending.
+      All other filters (metadata, plugin, record_type) still apply.
+      Tombstoned documents still excluded.
 
   STORY-006:
     name: Cross-Tenant Scatter-Gather
@@ -166,7 +165,7 @@ verification:
     - Processors use bundle.storage, not self.storage.
     - IngestionEvent carries tenant_id.
     - retrieve_by_vector_similarity filters by metadata_filters when provided.
-    - retrieve_by_weight finds records without a vector (weight-ranked).
+    - retrieve_by_weight searches without a target vector (weight-ranked).
     - query_across_tenants merges results from multiple shards correctly.
     - query_across_tenants injects tenant_id into every result dict.
     - semantic_search always routes through query_across_tenants (consistent result format).

@@ -19,9 +19,10 @@
 ### AC-001: Fetches Text That Was Sent In From the DB
 
 **Given** a document whose text was sent in with the ingestion request (inline `content`), and which a plugin stored
-**When** the AI client calls `get_full_document` with its URI
+**When** the AI client calls `get_full_document` with its URI, and its tenant if that isn't `default`
 **Then** nothing is read from the network or the file system
 **And** the text comes back exactly as it was sent, from the copy that the tenant's database keeps
+**And** if the plugin stored a text of its own (`local_payload`), that text is returned instead
 
 ---
 

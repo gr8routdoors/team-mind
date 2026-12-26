@@ -39,8 +39,8 @@ stories:
       get_record_types_for_plugin(), get_plugins_for_doctype() →
       get_plugins_for_record_type(). Rename discovery.py MCP tool
       list_doctypes → list_record_types and its doctypes parameter →
-      record_types. Update lifecycle.py: apply_event_filter() and _list()
-      display dict (doctypes → record_types).
+      record_types. Update lifecycle.py: the reading of a stored event
+      filter, and the _list() display dict (doctypes → record_types).
     status: passing
     verified_by:
       - tests/core/test_discovery_plugin.py

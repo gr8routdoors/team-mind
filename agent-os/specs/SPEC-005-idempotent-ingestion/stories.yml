@@ -28,12 +28,12 @@ stories:
     description: >
       Define IngestionContext dataclass with is_update, content_changed,
       plugin_version_changed, previous_doc_ids, previous_content_hash, and
-      previous_plugin_version. Build context generation logic that performs
-      URI lookup and hash comparison.
+      previous_plugin_version. Build context generation logic that looks
+      up each URI and passes on the stored hash, which the plugin compares.
     status: passing
     verified_by:
       - tests/core/test_idempotent_ingestion.py
-      - "AC-003 and AC-004: the contexts were also read from a pipeline run on 2026-12-26"
+      - "AC-003 and AC-004: checked by hand in a pipeline run on 2026-12-26; no test covers them yet"
 
   STORY-004:
     name: Two-Phase Pipeline Provides Context

@@ -24,7 +24,7 @@
 
 ### AC-002: Save Plugin Record
 
-**Given** an initialized StorageAdapter
+**Given** an initialized `TenantStorageManager`
 **When** a plugin record is saved with name, type, module_path, config, and event_filter
 **Then** the row is persisted and retrievable
 
