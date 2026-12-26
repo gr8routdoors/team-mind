@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
-from team_mind_mcp.sent_texts import note_removed, note_stored
+from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -395,7 +395,8 @@ class StorageAdapter:
 
         Metadata is always replaced, except for a text that was sent in: the row may
         hold the only copy, so it stays unless the new metadata has a text as its
-        ``local_payload``. An envelope field given as None keeps its stored value.
+        ``local_payload``. If the row becomes a segment, the text moves to a document
+        that isn't one. An envelope field given as None keeps its stored value.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -417,7 +418,8 @@ class StorageAdapter:
             (f"$.{SENT_TEXT}", doc_id),
         ).fetchone()
         keeps_its_own = isinstance(metadata.get("local_payload"), str)
-        if sent_text is not None and not keeps_its_own:
+        becomes_a_segment = parent_id is not None and old_parent_id is None
+        if sent_text is not None and not (keeps_its_own or becomes_a_segment):
             metadata = {**metadata, SENT_TEXT: sent_text}
 
         self._conn.execute(
@@ -438,13 +440,12 @@ class StorageAdapter:
                 doc_id,
             ),
         )
-        if old_parent_id is not None:
-            return
-        if parent_id is None:
+        if parent_id is None and old_parent_id is None:
             note_stored(self, uri, plugin)
-        elif sent_text is not None:  # It became a segment, so its text moves.
-            self.move_sent_text(uri, plugin, sent_text)
-        elif had_its_own:
+        if becomes_a_segment and sent_text is not None:
+            if not is_outdated(self, uri, plugin, sent_text):
+                self.move_sent_text(uri, plugin, sent_text)
+        elif becomes_a_segment and had_its_own:
             note_removed(self, uri, plugin, None)
 
     def update_payload(
@@ -1265,8 +1266,9 @@ class StorageAdapter:
 
         A text that an earlier ingest kept under the URI is removed, whichever
         plugin's record holds it. The new one goes on the oldest document that
-        the plugin stored there, under ``SENT_TEXT``, unless the plugin keeps a
-        ``local_payload`` of its own. Nothing changes if the plugin stored no
+        the plugin stored there, under ``SENT_TEXT``. If the plugin keeps a
+        ``local_payload`` of its own, it goes on the oldest document of a plugin
+        that doesn't, if there is one. Nothing changes if the plugin stored no
         document under the URI.
 
         Args:
@@ -1275,74 +1277,66 @@ class StorageAdapter:
             text: The text that was sent in, or None if the plugin read the
                 content from its source.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-
         if text is None and self.read_sent_text(uri) is None:
             return  # Most sources: nothing to remove, so no write lock to wait for.
         with self.transaction():
-            # Left to itself, SQLite reads every row of the plugin.
-            stored = self._conn.execute(
-                "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
-                "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
-                "WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
-                "ORDER BY id",
-                (uri, plugin),
-            ).fetchall()
-            if not stored:
-                return
-            self._conn.execute(
-                "UPDATE documents SET metadata = json_remove(metadata, ?) "
-                "WHERE uri = ? AND json_extract(metadata, ?) IS NOT ?",
-                (f"$.{SENT_TEXT}", uri, f"$.{SENT_TEXT}", text),
-            )
-            plugin_keeps_its_own = any(has_payload for _, has_payload in stored)
-            if text is not None and not plugin_keeps_its_own:
-                self._add_sent_text(stored[0][0], text)
+            if any(owner == plugin for _, owner, _ in self._read_roots(uri)):
+                self._place_sent_text(uri, plugin, text)
 
     def move_sent_text(self, uri: str, plugin: str, text: str) -> None:
         """Keep a text on another document, because the one that held it is gone.
 
-        That is the oldest one that the plugin has under the URI, or else the oldest
-        of any plugin. Nothing changes if there is none, if one of them holds a text
-        already, or if the plugin keeps a ``local_payload`` of its own.
+        It goes where ``keep_sent_text`` would put it, or on the oldest document of
+        another plugin if this one has none left. Nothing changes if there is a text
+        already.
 
         Args:
             uri: The URI that the text was sent in for.
             plugin: The plugin whose document held the text.
             text: The text.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-
         with self.transaction():
-            stored = self._conn.execute(
-                "SELECT id, plugin, json_type(metadata, '$.local_payload') IS 'text', "
-                "json_type(metadata, ?) IS NOT NULL "
-                "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
-                "WHERE uri = ? AND parent_id IS NULL ORDER BY plugin != ?, id",
-                (f"$.{SENT_TEXT}", uri, plugin),
-            ).fetchall()
-            if not stored or any(holds_a_text for *_, holds_a_text in stored):
-                return
-            oldest_id, owner, *_ = stored[0]
-            if any(has_payload for _, by, has_payload, _ in stored if by == owner):
-                return
-            self._conn.execute(
-                "UPDATE documents SET metadata = json_remove(metadata, ?1) "
-                "WHERE uri = ?2 AND json_type(metadata, ?1) IS NOT NULL",
-                (f"$.{SENT_TEXT}", uri),
-            )
-            self._add_sent_text(oldest_id, text)
+            if self.read_sent_text(uri) is None:
+                self._place_sent_text(uri, plugin, text)
 
-    def _add_sent_text(self, doc_id: int, text: str) -> None:
+    def _place_sent_text(self, uri: str, plugin: str, text: str | None) -> None:
+        """Put a text on the document that is to hold it, and on no other."""
         if self._conn is None:
             raise RuntimeError("Database not initialized")
+
+        roots = self._read_roots(uri)
+        keep_their_own = {owner for _, owner, has_its_own in roots if has_its_own}
+        candidates = [
+            (owner != plugin, doc_id)
+            for doc_id, owner, _ in roots
+            if owner not in keep_their_own
+        ]
         self._conn.execute(
-            "UPDATE documents SET metadata = json_set(COALESCE(metadata, '{}'), ?, ?) "
-            "WHERE id = ?",
-            (f"$.{SENT_TEXT}", text, doc_id),
+            "UPDATE documents SET metadata = json_remove(metadata, ?1) "
+            "WHERE uri = ?2 AND json_type(metadata, ?1) IS NOT NULL",
+            (f"$.{SENT_TEXT}", uri),
         )
+        if text is not None and candidates:
+            _, doc_id = min(candidates)
+            self._conn.execute(
+                "UPDATE documents "
+                "SET metadata = json_set(COALESCE(metadata, '{}'), ?, ?) "
+                "WHERE id = ?",
+                (f"$.{SENT_TEXT}", text, doc_id),
+            )
+
+    def _read_roots(self, uri: str) -> list[tuple[int, str, bool]]:
+        """Return the id and plugin of each document under a URI but the segments.
+
+        The last value says whether it has a ``local_payload`` of its own.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        return self._conn.execute(
+            "SELECT id, plugin, json_type(metadata, '$.local_payload') IS 'text' "
+            "FROM documents WHERE uri = ? AND parent_id IS NULL",
+            (uri,),
+        ).fetchall()
 
     def read_sent_text(self, uri: str) -> str | None:
         """Return the text that was sent in for a URI, or None if none is kept."""
@@ -1351,7 +1345,7 @@ class StorageAdapter:
         # Each store of a plugin asks this, so rows are only parsed if they need to be.
         row = self._conn.execute(
             "SELECT json_extract(metadata, ?1) FROM documents "
-            "WHERE uri = ?2 AND instr(metadata, ?3) "
+            "WHERE uri = ?2 AND parent_id IS NULL AND instr(metadata, ?3) "
             "AND json_extract(metadata, ?1) IS NOT NULL",
             (f"$.{SENT_TEXT}", uri, SENT_TEXT),
         ).fetchone()

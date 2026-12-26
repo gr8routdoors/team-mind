@@ -474,3 +474,105 @@ async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(storage):
 
     # Then the other record doesn't get the text
     assert _made_from_and_kept(storage, NOTE) == [("elsewhere", None)]
+
+
+@pytest.mark.parametrize("way", ["updates", "replaces", "adds a parent"])
+@pytest.mark.asyncio
+async def test_a_plugin_with_a_payload_leaves_the_text_to_another(storage, way):
+    # Given a plugin that starts with a draft and ends with a text of its own
+    is_stored = asyncio.Event()
+    own = {"local_payload": "Summary"}
+
+    async def summarize(storage, uri, text) -> None:
+        draft = _save(storage, uri, "summaries", {})
+        await is_stored.wait()
+        if way == "updates":
+            storage.update_metadata(draft, own)
+            return
+        record = _save(storage, uri, "summaries", own)
+        if way == "replaces":
+            storage.delete_by_id(draft)
+        else:
+            storage.update_metadata(draft, {}, parent_id=record)
+
+    async def store(storage, uri, text) -> None:
+        _save(storage, uri, "notes", {"made_from": text})
+        is_stored.set()
+
+    # When a text is sent in for it and for a plugin that keeps none
+    plugins = [_Storing("summaries", summarize), _Storing("notes", store)]
+    await _ingest_with(storage, NOTE, "Sent", *plugins)
+
+    # Then the text is kept with the record of the other plugin
+    assert _made_from_and_kept(storage, NOTE) == [("Sent", "Sent")]
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_one_plugin_skips_is_kept(storage):
+    # Given a plugin that has a text of its own, and one that skips what it knows
+    async def summarize(storage, uri, text) -> None:
+        known = storage.lookup_existing_docs(uri, "summaries", "note")
+        own = {"local_payload": f"Summary of {text!r}"}
+        if known:
+            storage.update_metadata(known[0]["id"], own)
+        else:
+            _save(storage, uri, "summaries", own)
+
+    async def store(storage, uri, text) -> None:
+        await asyncio.sleep(0.01)  # Until the other plugin is done
+        if not storage.lookup_existing_docs(uri, "notes", "note"):
+            _save(storage, uri, "notes", {"made_from": text.strip()})
+
+    plugins = [_Storing("summaries", summarize), _Storing("notes", store)]
+    await _ingest_with(storage, NOTE, "Sent", *plugins)
+
+    # When a text is sent in that only the first plugin stores
+    await _ingest_with(storage, NOTE, "Sent\n", *reversed(plugins))
+
+    # Then it is the one that is kept
+    assert _made_from_and_kept(storage, NOTE) == [("Sent", "Sent\n")]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["done", "fails"])
+@pytest.mark.asyncio
+async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
+    storage, tmp_path, fails
+):
+    # Given a text that was sent in for a file
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+
+    async def store(storage, uri, text) -> None:
+        stored = storage.lookup_existing_docs(uri, "notes", "note")
+        record = _save(storage, uri, "notes", {"made_from": text})
+        for old in stored:
+            storage.update_metadata(old["id"], {"made_from": "old"}, parent_id=record)
+        if stored and fails:
+            raise RuntimeError("broken")
+
+    plugin = _Storing("notes", store)
+    await _ingest_with(storage, uri, "Sent", plugin)
+
+    # When the plugin makes its record a part of a new one of the file
+    await _ingest_with(storage, uri, None, plugin)
+
+    # Then neither has the text
+    [root] = storage.find_root_documents(uri)
+    document = storage.get_document_with_segments(root)
+    assert document["parent"]["metadata"] == {"made_from": "the file"}
+    assert document["segments"][0]["metadata"] == {"made_from": "old"}
+
+
+def test_a_text_moves_off_a_new_segment_outside_an_ingest(storage):
+    # Given a record that holds a text, and one without
+    first = _save(storage, NOTE, "notes", {"made_from": "Sent"})
+    storage.keep_sent_text(NOTE, "notes", "Sent")
+    second = _save(storage, NOTE, "notes", {"made_from": "Sent"})
+
+    # When the first becomes a segment of the second, and nothing is being ingested
+    storage.update_metadata(first, {}, parent_id=second)
+
+    # Then the second holds the text
+    document = storage.get_document_with_segments(second)
+    assert document["parent"]["metadata"]["_sent_text"] == "Sent"
+    assert document["segments"][0]["metadata"] == {}

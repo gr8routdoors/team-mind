@@ -60,8 +60,7 @@ class Ingest:
         """Move a text to a document that is left, as the one that held it is gone.
 
         A plugin can delete a helper record, or add its new record before it deletes
-        the old one. A text that was kept before the plugin read the source is not
-        moved, because a record made from the source would seem to be made from it.
+        the old one. An outdated text is not moved.
 
         Args:
             storage: Where the document was.
@@ -74,9 +73,20 @@ class Ingest:
             return
         if text is None and uri in self._stored:
             text = self._texts.get(uri)
-        is_outdated = uri not in self._texts and text == self._kept[uri]
-        if text is not None and not is_outdated:
+        if text is not None and not self.replaces(storage, uri, plugin, text):
             storage.move_sent_text(uri, plugin, text)
+
+    def replaces(
+        self, storage: "StorageAdapter", uri: str, plugin: str, text: str
+    ) -> bool:
+        """Tell whether what the plugin reads from the source replaces a text.
+
+        That is so if the text was kept before. A record that is made from the source
+        would otherwise seem to be made from the text.
+        """
+        reads_the_source = uri not in self._texts
+        is_covered = self._covers(storage, uri, plugin)
+        return is_covered and reads_the_source and text == self._kept[uri]
 
     def _covers(self, storage: "StorageAdapter", uri: str, plugin: str) -> bool:
         is_the_same_plugin = storage is self._storage and plugin == self._plugin
@@ -125,6 +135,12 @@ def note_removed(
     ingest = _current.get()
     if ingest is not None:
         ingest.move_text(storage, uri, plugin, text)
+
+
+def is_outdated(storage: "StorageAdapter", uri: str, plugin: str, text: str) -> bool:
+    """Tell whether the ingest that is running, if any, replaces a text."""
+    ingest = _current.get()
+    return ingest is not None and ingest.replaces(storage, uri, plugin, text)
 
 
 @contextmanager
