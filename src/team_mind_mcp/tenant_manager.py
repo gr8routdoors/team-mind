@@ -2,56 +2,20 @@ import logging
 import sqlite3
 import json
 import os
-import re
-import unicodedata
 from collections import OrderedDict
 from typing import Callable
 
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_ids import (
+    InvalidTenantIdError,
+    check_new_tenant_id,
+    may_share_a_folder,
+    tenant_folder,
+)
 
 logger = logging.getLogger(__name__)
 
 _MAX_OPEN_ADAPTERS = 64
-
-_MAX_TENANT_ID_BYTES = 200
-_TENANT_ID_PUNCTUATION = " ._-@+"
-# Windows keeps these names for devices, whatever extension follows.
-_DEVICE_NAME = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
-
-
-def check_tenant_id(tenant_id: str) -> str:
-    """Return the tenant id unchanged if it can name the tenant's folder.
-
-    A folder name can't start or end with a dot or a space here, since "." and
-    ".." mean other folders and some systems drop the last ones.
-
-    Raises:
-        ValueError: The id is empty, too long, or not a plain folder name.
-    """
-    if (
-        not all(map(_can_be_in_tenant_id, tenant_id))
-        or not (tenant_id[:1].isalnum() or tenant_id[:1] == "_")
-        or tenant_id[-1] in ". "
-        or len(tenant_id.encode()) > _MAX_TENANT_ID_BYTES
-        or _DEVICE_NAME.fullmatch(tenant_id)
-    ):
-        raise ValueError(
-            f"Invalid tenant id {tenant_id[:50]!r}. Use letters, digits, spaces and "
-            ". _ - @ +, starting with a letter, digit or underscore and not ending "
-            f"with a dot or space, {_MAX_TENANT_ID_BYTES} bytes at most. Names that "
-            "Windows reserves, such as CON, can't be used."
-        )
-    return tenant_id
-
-
-def _can_be_in_tenant_id(char: str) -> bool:
-    is_accent_or_vowel_sign = unicodedata.category(char).startswith("M")
-    return char.isalnum() or char in _TENANT_ID_PUNCTUATION or is_accent_or_vowel_sign
-
-
-def _folder_key(tenant_id: str) -> str:
-    """Return what ids have in common if some disk gives them the same folder."""
-    return unicodedata.normalize("NFC", tenant_id).casefold()
 
 
 class TenantStorageManager:
@@ -128,27 +92,42 @@ class TenantStorageManager:
         Idempotent: calling with an already-registered tenant_id does nothing.
         Does NOT create the directory or data.sqlite (lazy).
 
-        Raises ValueError if the tenant id can't name the tenant's folder, or
-        differs only in case from an existing one. Disks that ignore case would
-        give both the same folder.
+        Raises InvalidTenantIdError if the id can't name a folder on every
+        system, or if some disks would give it an existing tenant's folder.
         """
-        check_tenant_id(tenant_id)
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
-        registered = [tenant["tenant_id"] for tenant in self.list_tenants()]
-        if tenant_id in registered:
+        if self._is_registered(tenant_id):
             return
-        for existing in registered:
-            if _folder_key(existing) == _folder_key(tenant_id):
-                raise ValueError(
-                    f"Invalid tenant id {tenant_id!r}: it is too close to the "
-                    f"existing tenant {existing!r}."
-                )
+        check_new_tenant_id(tenant_id)
+
         with self._system_conn:
+            # Locked first, so that no other process adds a look-alike meanwhile.
+            self._system_conn.execute("BEGIN IMMEDIATE")
+            self._refuse_look_alike(tenant_id)
             self._system_conn.execute(
                 "INSERT OR IGNORE INTO tenants (tenant_id, metadata) VALUES (?, ?)",
                 (tenant_id, json.dumps(metadata) if metadata is not None else None),
             )
+
+    def _is_registered(self, tenant_id: str) -> bool:
+        row = self._system_conn.execute(
+            "SELECT 1 FROM tenants WHERE tenant_id = ?", (tenant_id,)
+        ).fetchone()
+        return row is not None
+
+    def _refuse_look_alike(self, tenant_id: str) -> None:
+        others = self._system_conn.execute(
+            "SELECT tenant_id FROM tenants WHERE tenant_id IS NOT NULL "
+            "AND tenant_id != ?",
+            (tenant_id,),
+        )
+        for (existing,) in others:
+            if may_share_a_folder(tenant_id, existing):
+                raise InvalidTenantIdError(
+                    f"Invalid tenant id {tenant_id!r}: it is too close to the "
+                    f"existing tenant {existing!r}."
+                )
 
     def list_tenants(self) -> list[dict]:
         """Return all registered tenants from system.sqlite."""
@@ -170,19 +149,13 @@ class TenantStorageManager:
         """Get or lazily create a StorageAdapter for a tenant.
 
         Raises ValueError if the tenant is not registered in system.sqlite, or
-        if its id can't name a folder. Applies LRU eviction when more than 64
-        adapters are open.
+        if its id doesn't name a folder of its own. Applies LRU eviction when more
+        than 64 adapters are open.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
 
-        check_tenant_id(tenant_id)
-
-        # Verify tenant is registered
-        row = self._system_conn.execute(
-            "SELECT tenant_id FROM tenants WHERE tenant_id = ?", (tenant_id,)
-        ).fetchone()
-        if row is None:
+        if not self._is_registered(tenant_id):
             raise ValueError(f"Tenant '{tenant_id}' is not registered")
 
         # Return cached adapter (move to end to mark as recently used)
@@ -190,13 +163,14 @@ class TenantStorageManager:
             self._adapters.move_to_end(tenant_id)
             return self._adapters[tenant_id]
 
+        tenant_dir = tenant_folder(os.path.join(self.base_path, "tenants"), tenant_id)
+
         # Evict least-recently-used adapter if at capacity
         if len(self._adapters) >= _MAX_OPEN_ADAPTERS:
             _, evicted = self._adapters.popitem(last=False)
             evicted.close()
 
         # Lazily create tenant directory and open adapter
-        tenant_dir = os.path.join(self.base_path, "tenants", tenant_id)
         os.makedirs(tenant_dir, exist_ok=True)
         db_path = os.path.join(tenant_dir, "data.sqlite")
 

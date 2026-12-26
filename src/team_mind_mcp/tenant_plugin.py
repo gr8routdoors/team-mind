@@ -25,8 +25,8 @@ class TenantPlugin(ToolProvider):
                         "tenant_id": {
                             "type": "string",
                             "description": (
-                                "Unique identifier for the tenant: letters, digits, "
-                                "spaces and . _ - @ +"
+                                "Unique identifier for the tenant. It becomes a "
+                                "folder name, so it can't hold a slash or a colon."
                             ),
                         },
                     },

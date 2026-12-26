@@ -52,7 +52,7 @@ class MyToolPlugin(ToolProvider):
         ...
 ```
 
-`get_adapter` raises `ValueError` for a tenant that does not exist or whose id can't name a folder. In the query examples below, `storage` is such an adapter.
+`get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
 
 ## Plugin Interfaces
 

@@ -117,7 +117,14 @@ CREATE TABLE doc_weights (
 
 The composite identity key remains `(uri, plugin, record_type)` — unchanged from the pre-tenancy design. Tenant scoping is structural (file-level), not a query filter.
 
-A tenant's id is also the name of its folder, so `create_tenant` and `get_adapter` refuse an id that can't be one. An id holds letters, digits, spaces and `. _ - @ +`. It starts with a letter, digit or underscore, doesn't end with a dot or space, and takes 200 bytes at most. Names that Windows reserves, such as `CON`, are refused too. So is a new id that differs from an existing one only in case, because disks that ignore case would give both the same folder.
+A tenant's id is also the name of its folder, so `create_tenant` refuses an id that can't be one on every system:
+
+- an empty id, or one over 200 bytes
+- one that holds `/ \ : * ? " < > | ~` or a control character, starts with a space, or ends with a dot or space
+- a name that Windows reserves, such as `CON`
+- one that some disks would give an existing tenant's folder, because it differs only in case or in how an accent is encoded
+
+A tenant registered before these rules keeps working if its id names a folder directly inside `tenants/` on the system it runs on, as `org:team` does on Linux and macOS. `get_adapter` refuses any other.
 
 ### 4. `TenantStorageManager`
 
@@ -136,7 +143,7 @@ class TenantStorageManager:
         """Get or lazily create a StorageAdapter for a tenant."""
 
     def create_tenant(self, tenant_id: str, metadata: dict | None = None) -> None:
-        """Register a new tenant in system.sqlite, create its data directory."""
+        """Register a new tenant in system.sqlite. Its folder is made on first access."""
 
     def list_tenants(self) -> list[dict]:
         """List all registered tenants."""
