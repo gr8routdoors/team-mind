@@ -1,13 +1,14 @@
+import asyncio
 import json
 import urllib.parse
 from typing import Any
 
 from mcp.types import Tool, TextContent
-from team_mind_mcp.embedding import mock_embed
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import SENT_TEXT
+from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -47,7 +48,7 @@ _TENANT_ID_OPTION = {
 }
 
 
-def search_tenants(
+async def search_tenants(
     tenant_manager: TenantStorageManager,
     query: str | None,
     *,
@@ -63,6 +64,9 @@ def search_tenants(
         limit: How many records to return.
         tenant_ids: The tenants to search, or None for all of them.
         **filters: The filters that the ``StorageAdapter`` searches take.
+
+    Raises:
+        ValueError: A tenant's search index is from an older version.
     """
     if query is None:
         results = tenant_manager.query_across_tenants(
@@ -73,14 +77,24 @@ def search_tenants(
             limit=limit,
         )
     else:
-        vector = mock_embed(query)
+        vector = await asyncio.to_thread(embed_text, query)
+        outdated: list[StorageAdapter] = []
+
+        def search(storage: StorageAdapter) -> list[dict]:
+            if storage.has_outdated_vectors():
+                outdated.append(storage)
+                return []
+            return storage.retrieve_by_vector_similarity(vector, limit=limit, **filters)
+
         results = tenant_manager.query_across_tenants(
-            lambda storage: storage.retrieve_by_vector_similarity(
-                vector, limit=limit, **filters
-            ),
-            tenant_ids=tenant_ids,
-            limit=limit,
+            search, tenant_ids=tenant_ids, limit=limit
         )
+        if outdated:
+            raise ValueError(
+                "The search index is from an older version of Team Mind. Run "
+                "`team-mind-mcp reindex` once to rebuild it. Until then, records can "
+                "only be ranked by their score."
+            )
     return without_full_text(results)
 
 
@@ -190,7 +204,7 @@ class DocumentRetrievalPlugin(ToolProvider):
 
         if not by_weight and not (query_text or "").strip():
             raise ValueError("query_text is required for vector mode")
-        listed = search_tenants(
+        listed = await search_tenants(
             self.tenant_manager,
             None if by_weight else query_text,
             limit=int(arguments.get("limit", _DEFAULT_LIMIT)),

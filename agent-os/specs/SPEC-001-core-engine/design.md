@@ -13,7 +13,7 @@ This MVP establishes the "Core Engine" backend in Python. It centers around a pl
 | StorageAdapter | Abstraction | Manages one connection to a SQLite database and its schema (`sqlite-vec` + JSON1). Each tenant has its own (since SPEC-010). |
 | IngestionPipeline | Event Loop | Runs when `ingest()` is called. Packages the URIs as Bundles and hands them to the enabled processors. |
 | ResourceResolver | Utility | Expands folders into file URIs, and checks the scheme and path of each URI. Plugins read the content with `read_source`. |
-| MarkdownPlugin | Plugin | Parses Markdown and plain text, generates embeddings (for now placeholders made from a hash of the text), stores the Source Pointer, and registers `semantic_search`. |
+| MarkdownPlugin | Plugin | Parses Markdown and plain text, generates embeddings with a local model (all-mpnet-base-v2), stores the Source Pointer, and registers `semantic_search`. |
 | DocumentRetrievalPlugin | Plugin | Dedicated to fetching full source context from either the DB or the live URI pointer. Registers `get_full_document`, `get_document_segments` and `retrieve_documents`. |
 
 ## Data Flow

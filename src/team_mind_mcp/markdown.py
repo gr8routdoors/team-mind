@@ -1,11 +1,16 @@
+import asyncio
 import json
 import logging
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
+from weakref import WeakValueDictionary
 
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
+from team_mind_mcp.embedding import content_hash, embed_texts
 from team_mind_mcp.media_types import get_media_type
 from team_mind_mcp.retrieval import (
     METADATA_FILTERS_OPTION,
@@ -21,13 +26,6 @@ from team_mind_mcp.toolkit import (
     write_record,
 )
 
-# Shared, single-source embedding + hashing (see team_mind_mcp.embedding).
-# Re-exported under the historic private names for existing callers/tests.
-from team_mind_mcp.embedding import mock_embed as _mock_embed
-from team_mind_mcp.embedding import content_hash as _content_hash
-
-__all__ = ["MarkdownPlugin", "_mock_embed", "_content_hash"]
-
 logger = logging.getLogger(__name__)
 
 # How many records semantic_search returns when the caller doesn't say.
@@ -39,6 +37,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
 
     def __init__(self, tenant_manager: TenantStorageManager):
         self.tenant_manager = tenant_manager
+        self._turns: WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     @property
     def name(self) -> str:
@@ -143,7 +144,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 "query is empty; leave it out to rank the records by their score"
             )
 
-        found = search_tenants(
+        found = await search_tenants(
             self.tenant_manager,
             query,
             limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
@@ -155,7 +156,25 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         return [TextContent(type="text", text=json.dumps(found, indent=2))]
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        """Read URIs from bundle, chunk them, embed, and store."""
+        """Read URIs from bundle, chunk them, embed, and store.
+
+        Reading and embedding take a while. Another request for the same URI waits
+        its turn meanwhile, so that an older text can't replace a newer one.
+        """
+        async with self._turn_for(bundle):
+            return await self._process(bundle)
+
+    @asynccontextmanager
+    async def _turn_for(self, bundle: IngestionBundle) -> AsyncIterator[None]:
+        """Wait until nothing else works on these URIs, in the order of arrival."""
+        async with AsyncExitStack() as turns:
+            # In one order for all, so that no two requests wait for each other.
+            for uri in sorted(set(bundle.uris)):
+                turn = self._turns.setdefault((bundle.tenant_id, uri), asyncio.Lock())
+                await turns.enter_async_context(turn)
+            yield
+
+    async def _process(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         if bundle.storage is None:
             raise RuntimeError(
                 "bundle.storage must be set before calling process_bundle; "
@@ -165,9 +184,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         doc_ids: list[int] = []
         parent_doc_ids: list[int] = []
 
-        # The pipeline keeps each text that was sent in once this method returns.
-        # So these come last, with no pause in which a newer text could arrive.
-        for uri in sorted(bundle.uris, key=bundle.contents.__contains__):
+        for uri in bundle.uris:
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
             # read the file or web page that it names.
@@ -186,12 +203,13 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
             # Trivial chunking by paragraphs
-            source_hash = _content_hash(content)
+            source_hash = content_hash(content)
             chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
             try:
                 if self._is_stored(bundle.storage, uri, source_hash):
                     continue
+                vectors = await asyncio.to_thread(embed_texts, chunks)
                 # Until the new version is stored whole, the old one stays.
                 with bundle.storage.transaction():
                     # Another program may have stored this version just now.
@@ -204,9 +222,12 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         uri, plugin=self.name, record_type="markdown_source"
                     )
                     parent_id, chunk_ids = self._store(
-                        bundle, uri, chunks, source_hash, media_type
+                        bundle, uri, chunks, vectors, source_hash, media_type
                     )
                     self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
+                    if uri in bundle.contents:
+                        # The pipeline does this too, but only after the last source.
+                        bundle.storage.keep_sent_text(uri, self.name, content)
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
                 bundle.failures[uri] = f"it could not be stored: {error}"
@@ -215,8 +236,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             doc_ids.extend(chunk_ids)
             processed_uris.append(uri)
             parent_doc_ids.append(parent_id)
-            if uri not in bundle.contents:
-                await bundle.storage.let_others_write()
+            await bundle.storage.let_others_write()
 
         if processed_uris:
             return [
@@ -270,6 +290,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         bundle: IngestionBundle,
         uri: str,
         chunks: list[str],
+        vectors: list[list[float]],
         source_hash: str,
         media_type: str,
     ) -> tuple[int, list[int]]:
@@ -312,7 +333,8 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 semantic_type=semantic_type,
                 media_type=media_type,
                 plugin_version=self.version,
+                vector=vector,
             )
-            for number, chunk in enumerate(chunks)
+            for number, (chunk, vector) in enumerate(zip(chunks, vectors))
         ]
         return parent_id, chunk_ids

@@ -12,7 +12,7 @@ import pytest
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.server import RecordTypeSpec
 from team_mind_mcp.ingestion import IngestionContext
-from team_mind_mcp.embedding import mock_embed
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.toolkit import write_record, RecordValidationError
 
 
@@ -45,7 +45,7 @@ def _embedding(adapter: StorageAdapter, doc_id: int) -> bytes | None:
 
 
 def _packed(text: str) -> bytes:
-    vector = mock_embed(text)
+    vector = embed_text(text)
     return struct.pack(f"{len(vector)}f", *vector)
 
 
@@ -97,7 +97,7 @@ def test_ac001_valid_payload_written_with_vector_and_metadata_1to1(storage):
     # And a vector was computed from the summary field (doc is vector-retrievable)
     assert _count(storage, "vec_documents") == 1
     results = storage.retrieve_by_vector_similarity(
-        mock_embed(payload["summary"]), limit=5
+        embed_text(payload["summary"]), limit=5
     )
     assert doc_id in [r["id"] for r in results]
 
@@ -616,3 +616,23 @@ def test_update_metadata_keeps_the_vector_by_default(storage):
 
     # Then the vector is still there
     assert _embedding(storage, doc_id) == _packed("a")
+
+
+def test_a_vector_made_beforehand_is_stored_as_it_is(storage, monkeypatch):
+    # Given a plugin that already made the vector, and a model that is gone
+    vector = embed_text("Made in a batch.")
+    monkeypatch.setenv("TEAM_MIND_MODEL_DIR", "/nowhere")
+
+    # When it writes the record with that vector
+    doc_id = write_record(
+        storage,
+        "fact",
+        {"summary": "Made in a batch."},
+        "x://1",
+        "default",
+        spec=_embed_spec(),
+        vector=vector,
+    )
+
+    # Then the vector is stored, and nothing was embedded again
+    assert _embedding(storage, doc_id) == struct.pack("768f", *vector)

@@ -1,22 +1,129 @@
-"""Shared deterministic embedding + content hashing helpers.
+"""Turns texts into vectors, so that texts with a like meaning are close together.
 
-These back both the raw-ingestion path (MarkdownPlugin), the retrieval path,
-and the canonical structured write path (``toolkit.write_record``). Keeping a
-single implementation guarantees ingest and query share one vector space.
+Whatever is stored and whatever is searched for goes through :func:`embed_texts`,
+since only vectors of one model can be compared. The model runs on this computer:
+no text leaves it.
 """
 
+import functools
 import hashlib
+import os
+import sys
+import threading
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+from huggingface_hub import hf_hub_download, try_to_load_from_cache
+from onnxruntime import InferenceSession
+from tokenizers import Padding, Tokenizer, Truncation
+
+MODEL = "sentence-transformers/all-mpnet-base-v2"
+
+# Names the kind of vectors in a database. Raise it whenever the vectors change, so
+# that a database with older ones asks to be rebuilt. 0 was a placeholder.
+VECTORS_VERSION = 1
+
+# A folder with a copy of the model, for a computer that can't download it.
+MODEL_FOLDER_VARIABLE = "TEAM_MIND_MODEL_DIR"
+
+# The exact files, because a change to them would change the vectors.
+_REVISION = "e8c3b32edf5434bc2275fc9bab85f82640a19130"
+_NETWORK_FILE = "onnx/model.onnx"
+_TOKENIZER_FILE = "tokenizer.json"
+
+# The model was trained on texts up to this length, and the rest is not read.
+_MAX_TOKENS = 384
+_BATCH_SIZE = 16
 
 
-def mock_embed(text: str) -> list[float]:
-    """Deterministically generate a 768-d vector from text for MVP."""
-    vector = [0.0] * 768
-    h = hashlib.md5(text.encode("utf-8")).digest()
-    for i in range(min(16, len(h))):
-        vector[i] = h[i] / 255.0
-    return vector
+class ModelNotAvailableError(RuntimeError):
+    """The model couldn't be loaded. The message says what to do about it."""
+
+
+def embed_texts(texts: Sequence[str]) -> list[list[float]]:
+    """Return a vector for each text, in order.
+
+    The first call loads the model, and downloads it if it isn't here yet. The work
+    keeps one thread busy, so code that shares its thread with other work should
+    call this through ``asyncio.to_thread``.
+
+    Raises:
+        ModelNotAvailableError: The model couldn't be loaded.
+    """
+    if not texts:
+        return []
+    model = _load_model()
+    # Texts of about the same length share a batch, so that few are padded much.
+    order = sorted(range(len(texts)), key=lambda index: len(texts[index]))
+    vectors: dict[int, list[float]] = {}
+    for start in range(0, len(order), _BATCH_SIZE):
+        batch = order[start : start + _BATCH_SIZE]
+        found = model.embed([texts[index] for index in batch])
+        vectors.update(zip(batch, found.tolist()))
+    return [vectors[index] for index in range(len(texts))]
+
+
+def embed_text(text: str) -> list[float]:
+    """Return the vector for one text; see :func:`embed_texts`."""
+    return embed_texts([text])[0]
 
 
 def content_hash(text: str) -> str:
     """SHA-256 hash of content for idempotent ingestion."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class _Model:
+    """The network, and the tokenizer that prepares texts for it."""
+
+    def __init__(self, network: Path, tokenizer: Path) -> None:
+        settings = Tokenizer.from_file(tokenizer)
+        settings.truncation = Truncation(_MAX_TOKENS)
+        settings.padding = Padding(
+            pad_id=settings.compile().token_to_id("<pad>"), pad_token="<pad>"
+        )
+        self._tokenizer = settings.compile()
+        self._network = InferenceSession(
+            str(network), providers=["CPUExecutionProvider"]
+        )
+
+    def embed(self, texts: list[str]) -> np.ndarray:
+        """Return one row for each text: the mean of its tokens, at length 1."""
+        encodings = self._tokenizer.encode_batch(texts)
+        ids = np.array([encoding.ids for encoding in encodings], np.int64)
+        mask = np.array([encoding.attention_mask for encoding in encodings], np.int64)
+        tokens = self._network.run(None, {"input_ids": ids, "attention_mask": mask})[0]
+        sums = (tokens * mask[:, :, np.newaxis]).sum(axis=1)
+        lengths = np.linalg.norm(sums, axis=1, keepdims=True)
+        return sums / np.maximum(lengths, 1e-9)
+
+
+_loading = threading.Lock()
+
+
+def _load_model() -> _Model:
+    """Load the model once, however many threads ask for it at the same time."""
+    with _loading:
+        return _load_model_from(os.environ.get(MODEL_FOLDER_VARIABLE))
+
+
+@functools.lru_cache(maxsize=1)
+def _load_model_from(folder: str | None) -> _Model:
+    try:
+        return _Model(_find(_NETWORK_FILE, folder), _find(_TOKENIZER_FILE, folder))
+    except Exception as error:
+        raise ModelNotAvailableError(
+            f"The search model {MODEL} could not be loaded: {error}. It is downloaded "
+            f"from huggingface.co once. Where that isn't possible, copy it to a "
+            f"folder and name the folder in {MODEL_FOLDER_VARIABLE}."
+        ) from error
+
+
+def _find(file: str, folder: str | None) -> Path:
+    """Return where a file of the model is, after downloading it if need be."""
+    if folder:
+        return Path(folder).expanduser() / file
+    if not isinstance(try_to_load_from_cache(MODEL, file, revision=_REVISION), str):
+        print(f"Downloading {file} of {MODEL} (once)...", file=sys.stderr)
+    return Path(hf_hub_download(MODEL, file, revision=_REVISION))

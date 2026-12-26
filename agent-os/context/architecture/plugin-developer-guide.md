@@ -456,6 +456,7 @@ try:
         semantic_type=",".join(bundle.semantic_types) or None,  # envelope fields, raw path only
         media_type=media_type,
         plugin_version=self.version,    # pass it, or every re-ingest looks like a version change
+        vector=None,                    # optional — see "Embedding many records at once"
     )
 except RecordValidationError as exc:
     # Payload failed the record type's JSON Schema — nothing was written.
@@ -496,6 +497,26 @@ RecordTypeSpec(
 - `embed_source` set → the record gets a vector and is findable via `semantic_search`.
 - `embed_source` omitted (`None`) → no vector; the record is metadata-only, still findable via SPEC-010 metadata search.
 - List the `embed_source` fields in the schema's `required`. A field missing from a payload is skipped, and if all of them are missing the record is embedded as empty text, which matches nothing useful.
+- The model reads the first 384 tokens of a text, which is about 250 English words. Whatever comes after them doesn't count in a search, so split longer texts into several records.
+
+### Embedding many records at once
+
+Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile, and inside `storage.transaction()` it also keeps other programs from writing. A plugin that stores many records does it beforehand, in a thread, and hands the vectors over:
+
+```python
+import asyncio
+from team_mind_mcp.embedding import embed_texts
+from team_mind_mcp.toolkit import text_to_embed
+
+texts = [text_to_embed(payload, spec) or "" for payload in payloads]
+vectors = await asyncio.to_thread(embed_texts, texts)  # one vector for each text, in order
+for uri, payload, vector in zip(uris, payloads, vectors):
+    write_record(bundle.storage, spec.name, payload, uri, bundle.tenant_id, spec=spec, vector=vector)
+```
+
+`text_to_embed` returns the text that `embed_source` names, or `None` without an `embed_source`. A `vector` is ignored for such a record type.
+
+The text of a stored record has to be all that its vector depends on, because `team-mind-mcp reindex` makes the vectors again from the stored records. It does that only for the record types of plugins that are registered at the time.
 
 ## Authoring a Submittable Record Type (Structured Push)
 

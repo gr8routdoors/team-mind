@@ -8,7 +8,7 @@ from pathlib import Path, PurePath
 
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
-from team_mind_mcp.server import MCPGateway
+from team_mind_mcp.server import MCPGateway, PluginRegistry
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
@@ -132,6 +132,38 @@ async def run_server(db_path: Path) -> int:
     return 0
 
 
+def _register_ingesting_plugins(tenant_manager: TenantStorageManager) -> PluginRegistry:
+    """Set up the plugins that store documents, for a command that needs them."""
+    registry = MCPGateway().registry
+    semantic_types = load_cli_config().get("markdown_plugin", {}).get("semantic_types")
+    registry.register(MarkdownPlugin(tenant_manager), semantic_types=semantic_types)
+    load_persisted_plugins(tenant_manager, registry)
+    return registry
+
+
+def run_reindex(db_path: Path) -> int:
+    """Rebuild what search uses, from the records that are stored."""
+    from team_mind_mcp.embedding import ModelNotAvailableError
+    from team_mind_mcp.reindex import reindex
+
+    tenant_manager = _open_database(db_path)
+    registry = _register_ingesting_plugins(tenant_manager)
+    print("Rebuilding the search index...", file=sys.stderr)
+    try:
+        rebuilt, skipped = reindex(tenant_manager, registry)
+    except ModelNotAvailableError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"Records rebuilt: {rebuilt}.", file=sys.stderr)
+    for record_type, count in sorted(skipped.items()):
+        print(
+            f"Left as they were: {count} of the type {record_type}, because no "
+            "registered plugin says which text to search them by.",
+            file=sys.stderr,
+        )
+    return 0
+
+
 async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     """Executes the offline ingestion pipeline against targets."""
     tenant_id = getattr(args, "tenant_id", "default") or "default"
@@ -140,18 +172,12 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     tenant_manager = _open_database(db_path)
 
     # Needs Plugins initialized so pipeline has somewhere to send data
-    config = load_cli_config()
-    gateway = MCPGateway()
-    markdown_semantic_types = config.get("markdown_plugin", {}).get("semantic_types")
-    gateway.registry.register(
-        MarkdownPlugin(tenant_manager), semantic_types=markdown_semantic_types
-    )
-    load_persisted_plugins(tenant_manager, gateway.registry)
+    registry = _register_ingesting_plugins(tenant_manager)
 
     from team_mind_mcp.ingestion import IngestionPipeline
     from team_mind_mcp.ingestion_report import describe_ingestion
 
-    pipeline = IngestionPipeline(gateway.registry, tenant_manager=tenant_manager)
+    pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 
     # List the files in each folder
     final_uris = []
@@ -251,6 +277,12 @@ def main() -> int:
     # Start Command
     subparsers.add_parser("start", help="Start the MCP stdio server")
 
+    # Reindex Command
+    subparsers.add_parser(
+        "reindex",
+        help="Rebuild the search index from the stored records, after an update",
+    )
+
     # Ingest Command
     ingest_parser = subparsers.add_parser(
         "ingest", help="Bulk ingest files or URIs into the database"
@@ -312,14 +344,14 @@ def main() -> int:
     folder = _data_folder(db_path)
     if folder.is_file():
         hint = _where_earlier_data_is(db_path)
-        parser.error(
-            f"{folder} is a file, but a Team Mind database is a folder.{hint}"
-        )
+        parser.error(f"{folder} is a file, but a Team Mind database is a folder.{hint}")
 
     if args.command == "start":
         return anyio.run(run_server, db_path)
     elif args.command == "ingest":
         return anyio.run(run_ingest, db_path, args)
+    elif args.command == "reindex":
+        return run_reindex(db_path)
 
     return 1
 

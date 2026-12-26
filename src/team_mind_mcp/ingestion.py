@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, path_from_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
@@ -179,6 +180,7 @@ class IngestionPipeline:
         self.registry = registry
         self.storage = storage
         self.tenant_manager = tenant_manager
+        self._turn_to_write = asyncio.Lock()
 
     def _build_contexts(
         self,
@@ -512,29 +514,34 @@ class IngestionPipeline:
         results: List[Dict[str, Any]] = []
         events: List[IngestionEvent] = []
 
-        with self._tenant_storage(tenant_id) as adapter:
-            for record in records:
-                event, errors = self._write_structured_record(
-                    record, adapter, tenant_id
-                )
-                # Records are external JSON, so even the shape is not guaranteed.
-                fields = record if isinstance(record, dict) else {}
-                result: Dict[str, Any] = {
-                    "uri": fields.get("uri"),
-                    "record_type": fields.get("record_type"),
-                }
-                if event is None:
-                    result.update(status="error", errors=errors)
-                else:
-                    result.update(status="written", doc_id=event.doc_ids[0])
-                    events.append(event)
-                results.append(result)
+        # One batch at a time, so that an older record can't replace a newer one
+        # whose text was embedded sooner.
+        async with self._turn_to_write:
+            with self._tenant_storage(tenant_id) as adapter:
+                written = [
+                    await self._write_structured_record(record, adapter, tenant_id)
+                    for record in records
+                ]
+
+        for record, (event, errors) in zip(records, written):
+            # Records are external JSON, so even the shape is not guaranteed.
+            fields = record if isinstance(record, dict) else {}
+            result: Dict[str, Any] = {
+                "uri": fields.get("uri"),
+                "record_type": fields.get("record_type"),
+            }
+            if event is None:
+                result.update(status="error", errors=errors)
+            else:
+                result.update(status="written", doc_id=event.doc_ids[0])
+                events.append(event)
+            results.append(result)
 
         # Phase 2: same observer broadcast as ingest (record_type filtering).
         await self._broadcast_events(events)
         return results
 
-    def _write_structured_record(
+    async def _write_structured_record(
         self, record: Any, adapter: Any, tenant_id: str
     ) -> tuple[IngestionEvent | None, list[str]]:
         """Write one pushed record; return its event, or None and its errors.
@@ -546,6 +553,7 @@ class IngestionPipeline:
         # module for IngestionContext / RecordTypeSpec).
         from team_mind_mcp.toolkit import (
             RecordValidationError,
+            text_to_embed,
             validate_record,
             write_record,
         )
@@ -561,7 +569,13 @@ class IngestionPipeline:
         if spec is None:
             return None, [f"Record type '{record_type}' is not submittable."]
 
+        errors = validate_record(record["payload"], spec.schema)
+        if errors:
+            return None, errors
+
         try:
+            text = text_to_embed(record["payload"], spec)
+            vector = None if text is None else await asyncio.to_thread(embed_text, text)
             # Idempotency context (insert vs. update in place), reusing the
             # existing per-URI context builder against the tenant adapter.
             contexts = self._build_contexts(
@@ -576,6 +590,7 @@ class IngestionPipeline:
                 spec=spec,
                 reliability_hint=record.get("reliability_hint"),
                 context=contexts[uri],
+                vector=vector,
             )
         except RecordValidationError as exc:
             return None, exc.errors

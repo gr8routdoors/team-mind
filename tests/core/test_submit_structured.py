@@ -10,9 +10,11 @@ a minimal reference submittable plugin exercises the path end to end.
 import asyncio
 import json
 import sqlite3
+import time
 
 import pytest
 
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.server import (
     ToolProvider,
@@ -475,3 +477,23 @@ async def test_pushed_record_can_be_read_back(plugin, storage, tenants):
     stored = json.loads(response[0].text)
     assert stored["parent"]["metadata"] == record["payload"]
     assert stored["segments"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
+    pipeline, storage, monkeypatch
+):
+    # Given an older version whose text takes longer to embed than the newer one's
+    def embed(text):
+        time.sleep(0.1 if text == "Older." else 0)
+        return embed_text(text)
+
+    monkeypatch.setattr("team_mind_mcp.ingestion.embed_text", embed)
+
+    # When both are pushed right after each other
+    versions = [_profile("service://a", "A", text) for text in ("Older.", "Newer.")]
+    await asyncio.gather(*(pipeline.ingest_structured([v]) for v in versions))
+
+    # Then the newer one is what stays
+    [stored] = storage.retrieve_by_weight()
+    assert stored["metadata"]["summary"] == "Newer."
