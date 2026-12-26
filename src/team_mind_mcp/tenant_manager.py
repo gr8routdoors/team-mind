@@ -262,7 +262,8 @@ class TenantStorageManager:
                 "config": json.loads(row[3]) if row[3] else None,
                 "event_filter": json.loads(row[4]) if row[4] else None,
                 "semantic_types": json.loads(row[5]) if row[5] else None,
-                "supported_media_types": json.loads(row[6]) if row[6] else None,
+                # An empty list was accepted before it had an effect.
+                "supported_media_types": json.loads(row[6] or "null") or None,
             }
             for row in cursor.fetchall()
         ]

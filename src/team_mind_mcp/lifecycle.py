@@ -18,6 +18,8 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 
 logger = logging.getLogger(__name__)
 
+# The options of register_plugin that say what a processor receives.
+_TYPE_OPTIONS = ("semantic_types", "supported_media_types")
 _LIST_OF_NAMES = {"type": "array", "items": {"type": "string"}}
 _EVENT_FILTER_SCHEMA = {
     "type": "object",
@@ -116,7 +118,11 @@ class LifecyclePlugin(ToolProvider):
         return [
             Tool(
                 name="register_plugin",
-                description="Dynamically register a new plugin from a Python module path.",
+                description=(
+                    "Dynamically register a new plugin from a Python module path. "
+                    "Call it again for a registered plugin with other semantic_types "
+                    "or supported_media_types to change those. Give the same config."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -203,25 +209,24 @@ class LifecyclePlugin(ToolProvider):
         # Load and instantiate
         plugin = PluginLoader.load(module_path, storage=self.storage, config=config)
 
-        # Check for duplicate
-        if (
-            plugin.name in self.registry._tool_providers
-            or any(p.name == plugin.name for p in self.registry._ingest_processors)
-            or any(o.name == plugin.name for o in self.registry._ingest_observers)
-        ):
-            raise ValueError(f"Plugin '{plugin.name}' is already registered.")
-
         if event_filter is not None and not isinstance(plugin, IngestObserver):
             raise ValueError(
                 f"Plugin '{plugin.name}' is not an observer, so it takes no "
                 "event_filter."
             )
-        for option in ("semantic_types", "supported_media_types"):
+        for option in _TYPE_OPTIONS:
             if option in arguments and not isinstance(plugin, IngestProcessor):
                 raise ValueError(
                     f"Plugin '{plugin.name}' processes no files, so it takes no "
                     f"{option}."
                 )
+
+        if (
+            plugin.name in self.registry._tool_providers
+            or any(p.name == plugin.name for p in self.registry._ingest_processors)
+            or any(o.name == plugin.name for o in self.registry._ingest_observers)
+        ):
+            return self._change_types(plugin, arguments)
 
         # Register
         self.registry.register(
@@ -256,6 +261,51 @@ class LifecyclePlugin(ToolProvider):
             "tools_registered": tools_registered,
             "semantic_types": semantic_types,
         }
+        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+    def _change_types(self, plugin: Any, arguments: dict) -> list[TextContent]:
+        """Give a registered processor the types it is registered with now.
+
+        Options that are left out stay as they are. The config counts as left out
+        when it is empty.
+
+        Raises:
+            ValueError: If there is nothing to change, or something else to change.
+        """
+        registered = f"Plugin '{plugin.name}' is already registered."
+        records = self.storage.get_enabled_plugin_records()
+        record = next((r for r in records if r["plugin_name"] == plugin.name), None)
+        if record is None or record["module_path"] != arguments["module_path"]:
+            raise ValueError(registered)
+        changed = {
+            option
+            for option in ("config", "event_filter", *_TYPE_OPTIONS)
+            if option in arguments and arguments[option] != record[option]
+        }
+        if not arguments.get("config"):
+            changed.discard("config")
+        if not changed:
+            raise ValueError(registered)
+        fixed = sorted(changed.difference(_TYPE_OPTIONS))
+        if fixed:
+            raise ValueError(
+                f"{registered} To change its {' and '.join(fixed)}, unregister it "
+                "first. Its data stays."
+            )
+
+        types = {
+            option: arguments.get(option, record[option]) for option in _TYPE_OPTIONS
+        }
+        self.storage.save_plugin_record(
+            plugin_name=plugin.name,
+            plugin_type=record["plugin_type"],
+            module_path=record["module_path"],
+            config=record["config"],
+            event_filter_json=record["event_filter"],
+            **types,
+        )
+        self.registry.set_processor_types(plugin.name, **types)
+        result = {"status": "updated", "plugin_name": plugin.name, **types}
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
     async def _unregister(self, arguments: dict) -> list[TextContent]:
@@ -411,8 +461,7 @@ def load_persisted_plugins(
             registry.register(
                 plugin,
                 semantic_types=record.get("semantic_types"),
-                # An empty list was accepted before it had an effect.
-                supported_media_types=record.get("supported_media_types") or None,
+                supported_media_types=record.get("supported_media_types"),
                 event_filter=_stored_event_filter(
                     record["plugin_name"], record.get("event_filter")
                 ),

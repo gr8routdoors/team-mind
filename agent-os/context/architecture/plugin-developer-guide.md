@@ -664,6 +664,7 @@ The constructor gets each entry of `config` by name, and the `TenantStorageManag
 
 Dynamically registered plugins:
 - Are persisted to the `registered_plugins` table — they survive restarts, and take part when you run `team-mind-mcp ingest`
+- Can be given other `semantic_types` or `supported_media_types` by calling `register_plugin` again, with the same `config` if they have one. The change counts from the next ingestion on, and what is left out stays as it is. To change anything else, unregister the plugin first.
 - Can be unregistered via `unregister_plugin(plugin_name)`
 - Can be listed via `list_plugins()`
 

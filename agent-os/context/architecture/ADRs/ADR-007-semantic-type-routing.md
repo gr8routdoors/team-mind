@@ -46,19 +46,19 @@ Plugins no longer receive every URI. Instead:
 ```python
 # At registration (not in plugin code):
 register_plugin(
-    module_path="team_mind_mcp.markdown.MarkdownPlugin",
+    module_path="my_plugins.transcripts.TranscriptPlugin",
     semantic_types=["architecture_docs", "meeting_transcripts", "design_specs"],
 )
 
 # Later, add a new semantic type without reinstalling:
-update_plugin_semantic_types(
-    plugin_name="markdown_plugin",
+register_plugin(
+    module_path="my_plugins.transcripts.TranscriptPlugin",
     semantic_types=["architecture_docs", "meeting_transcripts", "design_specs", "onboarding_guides"],
 )
 ```
 
 This means:
-- The MarkdownPlugin doesn't hardcode which semantic types it handles
+- A plugin doesn't hardcode which semantic types it handles
 - Knowledge managers configure the mapping at deployment time
 - Semantic types can be added or removed without plugin changes or restarts
 - A plugin's media type capabilities are intrinsic; its semantic type assignments are configurable
