@@ -564,3 +564,18 @@ async def test_list_plugins_shows_the_filter_in_effect(tmp_path):
         "record_types": None,
         "semantic_types": ["recipes"],
     }
+
+
+def test_a_plugin_that_names_a_tool_twice_is_refused():
+    # Given a plugin that offers two tools with one name
+    class Doubled(SampleToolPlugin):
+        def get_tools(self):
+            return super().get_tools() * 2
+
+    registry = PluginRegistry()
+
+    # When it is registered, then it is refused and nothing of it stays
+    with pytest.raises(ValueError, match="sample_action is declared twice"):
+        registry.register(Doubled())
+    assert registry.get_all_tools() == []
+    assert registry.get_plugin_for_tool("sample_action") is None

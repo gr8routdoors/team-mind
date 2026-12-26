@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 
 import pytest
-from known_gaps import known_gap
 
 pytestmark = pytest.mark.asyncio
 
@@ -267,7 +266,6 @@ async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, no
         assert "this plugin is broken" in reply.text
 
 
-@known_gap("a clash of tool names leaves the plugin half added")
 async def test_a_refused_plugin_leaves_nothing_behind(team_mind):
     # Given a plugin that offers a tool whose name is taken
     async with team_mind.server() as client:
@@ -280,6 +278,10 @@ async def test_a_refused_plugin_leaves_nothing_behind(team_mind):
         assert reply.is_error
         assert "semantic_search" in reply.text
         assert "impostor_action" not in await client.tools()
+        assert "search_impostor" not in await _plugin_names(client)
+
+        # And search works as before
+        assert await client.search("Alpha") == []
 
 
 async def test_paragraphs_are_stored_as_segments_of_their_document(team_mind):
