@@ -135,13 +135,14 @@ def write_record(
     4. Reliability ladder: ``reliability_hint`` → ``spec.default_reliability`` → 0.0.
        One outside 0.0 to 1.0 raises :class:`ValueError` and writes NOTHING.
     5. Idempotency: INSERT a new doc, or UPDATE the existing one in place
-       (preserving doc_id + weight row), keyed on ``(uri, plugin, record_type)``
+       (preserving doc_id + earned weight), keyed on ``(uri, plugin, record_type)``
        through ``context`` / storage lookup.
     6. Store the payload 1:1 as ``metadata``. Return the doc_id.
 
-    On INSERT the record type's ``decay_half_life_days`` is copied onto the
-    weight row (ADR-003). On UPDATE the weight row is preserved as it stands, so
-    ``reliability_hint`` and the declared decay have no effect on it.
+    The record type's ``decay_half_life_days`` is copied onto the weight row on
+    INSERT and on UPDATE (ADR-003), so a changed declaration reaches a record when
+    it is next written. The rest of the weight row is preserved on UPDATE, so
+    ``reliability_hint`` has no effect then.
 
     ``semantic_type``, ``media_type``, ``plugin_version`` and ``parent_id`` are
     envelope fields written to the row. Omitted (None) they are stored as
@@ -181,28 +182,30 @@ def write_record(
     )
 
     if existing_id is not None:
-        if vector is not None:
-            storage.update_payload(
-                existing_id,
-                payload,
-                vector,
-                content_hash=payload_hash,
-                plugin_version=plugin_version,
-                semantic_type=semantic_type,
-                media_type=media_type,
-                parent_id=parent_id,
-            )
-        else:
-            storage.update_metadata(
-                existing_id,
-                payload,
-                content_hash=payload_hash,
-                plugin_version=plugin_version,
-                semantic_type=semantic_type,
-                media_type=media_type,
-                parent_id=parent_id,
-                drop_vector=True,
-            )
+        with storage.transaction():
+            if vector is not None:
+                storage.update_payload(
+                    existing_id,
+                    payload,
+                    vector,
+                    content_hash=payload_hash,
+                    plugin_version=plugin_version,
+                    semantic_type=semantic_type,
+                    media_type=media_type,
+                    parent_id=parent_id,
+                )
+            else:
+                storage.update_metadata(
+                    existing_id,
+                    payload,
+                    content_hash=payload_hash,
+                    plugin_version=plugin_version,
+                    semantic_type=semantic_type,
+                    media_type=media_type,
+                    parent_id=parent_id,
+                    drop_vector=True,
+                )
+            storage.set_decay_half_life(existing_id, spec.decay_half_life_days)
         return existing_id
 
     # 6. INSERT — payload stored 1:1 as metadata; envelope fields on the row.

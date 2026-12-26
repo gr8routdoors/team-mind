@@ -14,7 +14,7 @@ Adds platform-managed relevance weighting to Team Mind's retrieval system. Docum
 - `provide_feedback` MCP tool for AI agents and humans, and `list_feedback` to read the feedback back.
 - Decay policy via `decay_half_life_days` on RecordTypeSpec.
 - Composite scoring integration into `retrieve_by_vector_similarity`.
-- Weight creation during ingestion (auto-populated from the decay policy of the record type).
+- Weight creation during ingestion (auto-populated from the decay policy of the record type, which later writes copy again).
 
 **Out of scope:**
 - Semantic deduplication (separate spec).
