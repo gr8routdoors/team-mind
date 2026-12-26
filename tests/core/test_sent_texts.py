@@ -158,19 +158,20 @@ async def test_a_failure_after_storing_keeps_the_new_text(
     assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
 
 
+@pytest.mark.parametrize("text", ["Stored", "Newer"], ids=["same", "newer"])
 @pytest.mark.asyncio
 async def test_a_text_outlives_the_record_that_the_plugin_replaced(
-    storage, plugin, ingest
+    storage, plugin, ingest, text
 ):
     # Given a plugin that adds its new record before it removes the old one
     plugin.adds_before_it_removes = True
     await ingest(NOTE, "Stored")
 
-    # When a newer text is sent in
-    await ingest(NOTE, "Newer")
+    # When a text is sent in again
+    await ingest(NOTE, text)
 
-    # Then the newer text is kept with the new record
-    assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
+    # Then it is kept with the new record
+    assert _made_from_and_kept(storage, NOTE) == [(text, text)]
 
 
 @pytest.mark.parametrize("deleted", ["by id", "by uri"])
@@ -326,3 +327,150 @@ async def test_a_text_is_deleted_with_its_record(storage, ingest):
 
     # Then the text is gone too
     assert storage.read_sent_text(NOTE) is None
+
+
+class _Storing(IngestProcessor):
+    """Stores each source in the way that a test gives it."""
+
+    name = ""
+
+    def __init__(self, name: str, store) -> None:
+        self.name = name
+        self._store_one = store
+
+    async def process_bundle(self, bundle) -> list[IngestionEvent]:
+        for uri in bundle.uris:
+            text = bundle.contents.get(uri, "the file")
+            await self._store_one(bundle.storage, uri, text)
+        return [IngestionEvent(self.name, "note", bundle.uris, [])]
+
+
+def _save(storage, uri, plugin, metadata) -> int:
+    return storage.save_payload(uri, metadata, [0.0] * 768, plugin, "note")
+
+
+async def _ingest_with(storage, uri, text, *plugins) -> None:
+    registry = PluginRegistry()
+    for plugin in plugins:
+        registry.register(plugin, semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+    sent = {} if text is None else {uri: text}
+    types = {uri: "text/plain"}
+    await pipeline.ingest([uri], contents=sent, declared_media_types=types)
+
+
+@pytest.mark.parametrize("deleted", ["by id", "by uri"])
+@pytest.mark.parametrize("text", ["Sent", None], ids=["sent", "file"])
+@pytest.mark.asyncio
+async def test_a_text_outlives_a_copy_that_the_plugin_kept_for_a_while(
+    storage, tmp_path, deleted, text
+):
+    # Given a plugin that keeps the raw text until it has stored its record
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+
+    async def store(storage, uri, text) -> None:
+        payload = {"local_payload": text}
+        raw = storage.save_payload(uri, payload, [0.0] * 768, "notes", "raw")
+        _save(storage, uri, "notes", {"made_from": text})
+        if deleted == "by id":
+            storage.delete_by_id(raw)
+        else:
+            storage.delete_by_uri(uri, "notes", "raw")
+
+    # When a source is ingested
+    await _ingest_with(storage, uri, text, _Storing("notes", store))
+
+    # Then the text is kept with the record, if it was sent in
+    assert _made_from_and_kept(storage, uri) == [(text or "the file", text)]
+
+
+@pytest.mark.asyncio
+async def test_a_text_moves_to_the_record_of_another_plugin(storage):
+    # Given one plugin that gives up, and one that stores its record meanwhile
+    is_stored = asyncio.Event()
+
+    async def give_up(storage, uri, text) -> None:
+        draft = _save(storage, uri, "drafts", {})
+        await is_stored.wait()
+        storage.delete_by_id(draft)
+
+    async def store(storage, uri, text) -> None:
+        _save(storage, uri, "notes", {"made_from": text})
+        is_stored.set()
+
+    # When a text is sent in for both
+    plugins = [_Storing("drafts", give_up), _Storing("notes", store)]
+    await _ingest_with(storage, NOTE, "Sent", *plugins)
+
+    # Then it is kept with the record that there is
+    assert _made_from_and_kept(storage, NOTE) == [("Sent", "Sent")]
+
+
+@pytest.mark.parametrize("key", ["part", "local_payload"])
+@pytest.mark.asyncio
+async def test_a_text_moves_off_a_record_that_becomes_a_segment(storage, key):
+    # Given a plugin that stores the parts before the record that they belong to
+    async def store(storage, uri, text) -> None:
+        parts = [{key: word} for word in text.split()]
+        ids = [_save(storage, uri, "notes", part) for part in parts]
+        parent = _save(storage, uri, "notes", {"made_from": text})
+        for doc_id, part in zip(ids, parts, strict=True):
+            storage.update_metadata(doc_id, part, parent_id=parent)
+
+    # When a text is sent in
+    await _ingest_with(storage, NOTE, "One two", _Storing("notes", store))
+
+    # Then the record holds the text, and the parts don't
+    [root] = storage.find_root_documents(NOTE)
+    document = storage.get_document_with_segments(root)
+    assert document["parent"]["metadata"]["_sent_text"] == "One two"
+    segments = [segment["metadata"] for segment in document["segments"]]
+    assert segments == [{key: "One"}, {key: "two"}]
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_arrives_meanwhile_outlives_a_helper_record(
+    storage, tmp_path
+):
+    # Given a plugin that marks its progress while it reads a file, and then skips it
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+    is_working = asyncio.Event()
+
+    async def store(storage, uri, text) -> None:
+        if text == "Sent":
+            _save(storage, uri, "notes", {"made_from": text})
+            return
+        mark = storage.save_payload(uri, {}, [0.0] * 768, "notes", "progress")
+        is_working.set()
+        await asyncio.sleep(0.05)
+        storage.delete_by_id(mark)
+        raise RuntimeError("nothing to do")
+
+    # When a text is sent in for the file meanwhile
+    plugin = _Storing("notes", store)
+    reading = asyncio.create_task(_ingest_with(storage, uri, None, plugin))
+    await is_working.wait()
+    await _ingest_with(storage, uri, "Sent", plugin)
+    await reading
+
+    # Then the text is kept with its record
+    assert _made_from_and_kept(storage, uri) == [("Sent", "Sent")]
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(storage):
+    # Given a record of one plugin, and one with a text of its own by another
+    _save(storage, NOTE, "notes", {"made_from": "elsewhere"})
+    old = _save(storage, NOTE, "copies", {"local_payload": "Old"})
+
+    async def give_up(storage, uri, text) -> None:
+        storage.delete_by_id(old)
+        raise RuntimeError("broken")
+
+    # When a text is sent in, and the plugin fails after it deleted its record
+    await _ingest_with(storage, NOTE, "Sent", _Storing("copies", give_up))
+
+    # Then the other record doesn't get the text
+    assert _made_from_and_kept(storage, NOTE) == [("elsewhere", None)]

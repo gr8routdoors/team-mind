@@ -55,18 +55,28 @@ class Ingest:
             storage.keep_sent_text(uri, plugin, self._texts[uri])
 
     def move_text(
-        self, storage: "StorageAdapter", uri: str, plugin: str, text: str
+        self, storage: "StorageAdapter", uri: str, plugin: str, text: str | None
     ) -> None:
-        """Move a text to what the plugin has left, as its document was deleted.
+        """Move a text to a document that is left, as the one that held it is gone.
 
         A plugin can delete a helper record, or add its new record before it deletes
-        the old one. What was kept before the plugin read the source is not moved,
-        because it doesn't fit what is stored now.
+        the old one. A text that was kept before the plugin read the source is not
+        moved, because a record made from the source would seem to be made from it.
+
+        Args:
+            storage: Where the document was.
+            uri: Its URI.
+            plugin: The plugin that stored it.
+            text: The text that was sent in, or None if the document had a
+                ``local_payload`` of its own instead.
         """
         if not self._covers(storage, uri, plugin):
             return
-        if uri in self._texts or text != self._kept[uri]:
-            storage.keep_sent_text(uri, plugin, text, replace=False)
+        if text is None and uri in self._stored:
+            text = self._texts.get(uri)
+        is_outdated = uri not in self._texts and text == self._kept[uri]
+        if text is not None and not is_outdated:
+            storage.move_sent_text(uri, plugin, text)
 
     def _covers(self, storage: "StorageAdapter", uri: str, plugin: str) -> bool:
         is_the_same_plugin = storage is self._storage and plugin == self._plugin
@@ -108,8 +118,10 @@ def note_stored(storage: "StorageAdapter", uri: str, plugin: str) -> None:
         ingest.add_document(storage, uri, plugin)
 
 
-def note_deleted(storage: "StorageAdapter", uri: str, plugin: str, text: str) -> None:
-    """Tell the ingest that is running, if any, that a text's document was deleted."""
+def note_removed(
+    storage: "StorageAdapter", uri: str, plugin: str, text: str | None
+) -> None:
+    """Tell the ingest that is running, if any, that a document with a text is gone."""
     ingest = _current.get()
     if ingest is not None:
         ingest.move_text(storage, uri, plugin, text)
