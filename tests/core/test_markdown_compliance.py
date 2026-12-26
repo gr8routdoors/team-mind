@@ -360,6 +360,38 @@ async def test_an_older_version_does_not_replace_a_newer_one(
     assert bundle.failures == {}
 
 
+@pytest.mark.asyncio
+async def test_a_file_that_others_keep_storing_is_given_up(
+    storage, tmp_path, monkeypatch, tenants
+):
+    # Given another program that sends in a new text whenever this one is at work
+    file = tmp_path / "a.md"
+    file.write_text("The file.")
+    other = StorageAdapter(storage.db_path)
+    other.initialize()
+    embed = markdown.embed_in_background
+    texts = []
+
+    async def embed_slowly(chunks):
+        monkeypatch.setattr(markdown, "embed_in_background", embed)
+        texts.append(f"Text {len(texts)}.")
+        bundle = IngestionBundle(uris=[file.as_uri()], storage=other)
+        bundle.contents = {file.as_uri(): texts[-1]}
+        await MarkdownPlugin(tenants).process_bundle(bundle)
+        monkeypatch.setattr(markdown, "embed_in_background", embed_slowly)
+        return await embed(chunks)
+
+    monkeypatch.setattr(markdown, "embed_in_background", embed_slowly)
+
+    # When the file is ingested
+    bundle = await _ingest_file(storage, tenants, file)
+    other.close()
+
+    # Then it ends, names the file, and leaves the newest text in place
+    assert "other programs keep storing it" in bundle.failures[file.as_uri()]
+    assert _chunks(storage) == [(texts[-1],)]
+
+
 async def _ingest_file(storage, tenants, file):
     """Ingest a file with a Markdown plugin of its own, as another program would."""
     bundle = IngestionBundle(uris=[file.as_uri()], storage=storage)
