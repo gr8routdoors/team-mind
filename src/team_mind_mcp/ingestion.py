@@ -12,6 +12,30 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# What a caller sends for each record that it submits.
+RECORD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "record_type": {
+            "type": "string",
+            "description": "The refined record type (routing key).",
+        },
+        "payload": {
+            "type": "object",
+            "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document.",
+        },
+        "uri": {
+            "type": "string",
+            "description": "Identity key for idempotency / updates.",
+        },
+        "reliability_hint": {
+            "type": "number",
+            "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding.",
+        },
+    },
+    "required": ["record_type", "payload", "uri"],
+}
+
 
 @dataclass
 class IngestionEvent:
@@ -511,18 +535,18 @@ class IngestionPipeline:
         """
         # Imported lazily to avoid a circular import (toolkit imports this
         # module for IngestionContext / RecordTypeSpec).
-        from team_mind_mcp.toolkit import RecordValidationError, write_record
+        from team_mind_mcp.toolkit import (
+            RecordValidationError,
+            validate_record,
+            write_record,
+        )
 
-        if not isinstance(record, dict):
-            return None, ["A record must be a JSON object."]
-
-        record_type: Any = record.get("record_type")
-        payload: Any = record.get("payload")
-        uri: Any = record.get("uri")
-        if not isinstance(uri, str) or not uri:
+        errors = validate_record(record, RECORD_SCHEMA)
+        if errors:
+            return None, errors
+        uri, record_type = record["uri"], record["record_type"]
+        if not uri:
             return None, ["A record requires a non-empty 'uri'."]
-        if not isinstance(record_type, str) or not record_type:
-            return None, ["A record requires a non-empty 'record_type'."]
 
         spec = self.registry.get_submittable_spec(record_type)
         if spec is None:
@@ -537,7 +561,7 @@ class IngestionPipeline:
             doc_id = write_record(
                 adapter,
                 record_type,
-                payload,
+                record["payload"],
                 uri,
                 tenant_id,
                 spec=spec,

@@ -39,7 +39,7 @@ caller → submit_structured(records=[{record_type, payload, uri, reliability_hi
        → return per-record results (written doc_id | errors)
 ```
 
-No new subscription mechanism, no plugin write-hook, **no separate validation step** — validation lives inside `write_record`. Rejection is **strict per record** (an invalid record returns structured errors and writes nothing) and **best-effort across the batch** (valid records still land, whether a sibling was malformed, invalid, or failed while being stored; an item that lacks a field required by the tool's input schema is refused by the MCP layer, with its whole call) — matching `ingest_documents`. `submit_structured` is a thin external caller of `write_record`; the pipeline logic above is nearly all of it.
+No new subscription mechanism, no plugin write-hook, **no separate validation step** — validation lives inside `write_record`. Rejection is **strict per record** (an invalid record returns structured errors and writes nothing) and **best-effort across the batch** (valid records still land, whether a sibling was malformed, invalid, or failed while being stored) — matching `ingest_documents`. `submit_structured` is a thin external caller of `write_record`; the pipeline logic above is nearly all of it.
 
 ## The canonical write path (plugin toolkit)
 
@@ -114,6 +114,8 @@ This keeps the framework able to write directly (no plugin logic needed). Push�
   }
 }
 ```
+
+The schema above tells callers what to send. The gateway enforces it on the call as a whole, but leaves the items of `records` (and of `uris` and `documents` in `ingest_documents`) to be judged one by one, so a malformed item does not refuse its siblings.
 
 **Batch, matching `ingest_documents`.** Each record is validated and written independently; the response is a **per-record result** list (written `doc_id`, or the errors for a record that was not written). A single record is a one-element list.
 

@@ -378,6 +378,22 @@ async def test_storage_failure_on_one_record_does_not_sink_the_batch(
         pytest.param(
             {"record_type": "service_profile", "uri": "service://x"}, id="no payload"
         ),
+        pytest.param(
+            {"record_type": "service_profile", "payload": "{}", "uri": "service://x"},
+            id="payload is text",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": "high"},
+            id="reliability_hint is text",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": None},
+            id="reliability_hint is null",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": True},
+            id="reliability_hint is a boolean",
+        ),
     ],
 )
 async def test_malformed_record_is_reported_beside_its_valid_sibling(

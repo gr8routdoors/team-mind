@@ -63,19 +63,21 @@ async def test_an_invalid_record_does_not_stop_the_others(team_mind):
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 
-@known_gap("a record with no address refuses every record sent with it")
 async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
-    # Given one complete record and one with no address
+    # Given one complete record, one with no address, and one that is plain text
     nameless = {"record_type": "journal_entry", "payload": {"text": "Lost"}}
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
 
-        # When both are sent in together
-        await client.call(
-            "submit_structured", records=[nameless, entry("journal://good")]
-        )
+        # When they are sent in together
+        records = [nameless, entry("journal://good"), "Today"]
+        reply = await client.call("submit_structured", records=records)
 
-        # Then the complete one is stored
+        # Then the complete one is stored, and the others say why they were not
+        statuses = [result["status"] for result in reply.data]
+        assert statuses == ["error", "written", "error"]
+        assert "uri" in reply.data[0]["errors"][0]
+        assert "not of type 'object'" in reply.data[2]["errors"][0]
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 

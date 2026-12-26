@@ -254,6 +254,8 @@ async def test_names_with_reserved_characters_work_escaped(team_mind, notes, nam
 @pytest.mark.parametrize(
     "bad, named",
     [
+        ({"content": WHALES, "media_type": "text/plain"}, "'uri' is a required"),
+        ("just text", "item 2 of documents"),
         ({"uri": "note://untyped", "content": WHALES}, "note://untyped"),
         ({"uri": "", "content": WHALES, "media_type": "text/plain"}, "empty uri"),
     ],
@@ -331,6 +333,19 @@ async def test_text_sent_to_any_plugin_is_kept(team_mind, notes):
 
             # Then the text that was sent comes back, not the file
             assert whole.text == KEYS
+
+
+async def test_a_malformed_reference_does_not_stop_the_others(team_mind, notes):
+    # Given a file, and a reference that isn't text
+    page = notes / "a.md"
+    page.write_text(KEYS)
+    async with team_mind.server() as client:
+        # When both are sent in together
+        reply = await client.call("ingest_documents", uris=[7, page.as_uri()])
+
+        # Then the file is stored and the other is named
+        assert [r["metadata"]["chunk"] for r in await client.search(KEYS)] == [KEYS]
+        assert "item 1 of uris" in reply.text
 
 
 async def test_the_last_text_sent_is_the_one_read_back(team_mind):

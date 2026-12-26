@@ -4,9 +4,29 @@ from dataclasses import dataclass, field
 from mcp.types import Tool, TextContent
 from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import ToolProvider, PluginRegistry
-from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.media_types import normalize_media_type
+from team_mind_mcp.toolkit import validate_record
+
+_DOCUMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "uri": {
+            "type": "string",
+            "description": "Identity key for idempotency / updates.",
+        },
+        "content": {
+            "type": "string",
+            "description": "Optional inline raw content; when present it is used directly with no fetch.",
+        },
+        "media_type": {
+            "type": "string",
+            "description": "Media type of the content (e.g. text/markdown). Required when 'content' is present.",
+        },
+    },
+    "required": ["uri"],
+}
 
 
 @dataclass
@@ -28,6 +48,11 @@ class _RequestedItems:
 
 class IngestionPlugin(ToolProvider):
     """Exposes the internal ingestion loop to external MCP Clients."""
+
+    lists_judged_by_item = {
+        "ingest_documents": {"uris", "documents"},
+        "submit_structured": {"records"},
+    }
 
     def __init__(self, registry: PluginRegistry, storage=None, tenant_manager=None):
         self.registry = registry
@@ -62,24 +87,7 @@ class IngestionPlugin(ToolProvider):
                         "documents": {
                             "type": "array",
                             "description": "Documents to ingest by value. Each item's 'uri' is the identity key; supply 'content' to pass raw content inline (no fetch), in which case 'media_type' is required. Omit 'content' to ingest the uri by reference.",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "uri": {
-                                        "type": "string",
-                                        "description": "Identity key for idempotency / updates.",
-                                    },
-                                    "content": {
-                                        "type": "string",
-                                        "description": "Optional inline raw content; when present it is used directly with no fetch.",
-                                    },
-                                    "media_type": {
-                                        "type": "string",
-                                        "description": "Media type of the content (e.g. text/markdown). Required when 'content' is present.",
-                                    },
-                                },
-                                "required": ["uri"],
-                            },
+                            "items": _DOCUMENT_SCHEMA,
                         },
                         "semantic_types": {
                             "type": "array",
@@ -109,28 +117,7 @@ class IngestionPlugin(ToolProvider):
                         "records": {
                             "type": "array",
                             "description": "Batch of records; each validated and written independently.",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "record_type": {
-                                        "type": "string",
-                                        "description": "The refined record type (routing key).",
-                                    },
-                                    "payload": {
-                                        "type": "object",
-                                        "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document.",
-                                    },
-                                    "uri": {
-                                        "type": "string",
-                                        "description": "Identity key for idempotency / updates.",
-                                    },
-                                    "reliability_hint": {
-                                        "type": "number",
-                                        "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding.",
-                                    },
-                                },
-                                "required": ["record_type", "payload", "uri"],
-                            },
+                            "items": RECORD_SCHEMA,
                         },
                         "tenant_id": {
                             "type": "string",
@@ -153,20 +140,29 @@ class IngestionPlugin(ToolProvider):
     def _normalize_documents(uris: list[str], documents: list[dict]) -> _RequestedItems:
         """Fold ``uris`` (by-reference) and ``documents`` (by-value) into one form.
 
-        An item that cannot be used is rejected by itself. That is one that
-        supplies ``content`` but no ``media_type`` (SPEC-012 STORY-006 AC-002), or
-        one ``uri`` given two different sources (two contents, or a content and
-        a reference). The uri is the identity key, so only one of them could be
-        kept, and the caller has to say which.
+        An item that cannot be used is rejected by itself. That is one that isn't
+        what the tool's schema asks for, one with an empty ``uri``, one that supplies
+        ``content`` but no ``media_type`` (SPEC-012 STORY-006 AC-002), or one ``uri``
+        given two different sources (two contents, or a content and a reference). The
+        uri is the identity key, so only one of them could be kept, and the caller
+        has to say which.
         """
-        items = _RequestedItems(uris=[canonical_uri(uri) for uri in uris])
+        items = _RequestedItems(uris=[])
+        for number, uri in enumerate(uris, start=1):
+            if isinstance(uri, str) and uri:
+                items.uris.append(canonical_uri(uri))
+            else:
+                reason = "it has to be a string that isn't empty"
+                items.rejected[f"item {number} of uris"] = reason
 
-        for item in documents:
-            uri = item.get("uri")
-            if not uri:
-                items.rejected["a document with an empty uri"] = "it needs one"
+        for number, item in enumerate(documents, start=1):
+            errors = validate_record(item, _DOCUMENT_SCHEMA)
+            if not errors and not item["uri"]:
+                errors = ["it has an empty uri"]
+            if errors:
+                items.rejected[f"item {number} of documents"] = "; ".join(errors)
                 continue
-            uri = canonical_uri(uri)
+            uri = canonical_uri(item["uri"])
             content = item.get("content")
             media_type = normalize_media_type(item.get("media_type") or "")
             if content is not None and not media_type:
