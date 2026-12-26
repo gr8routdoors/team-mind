@@ -197,6 +197,33 @@ async def test_two_spellings_of_one_path_are_one_document(team_mind, notes, name
             assert whole.text == KEYS
 
 
+async def test_a_part_of_a_document_is_ingested_as_the_document(
+    team_mind, notes, website
+):
+    # Given a file and a web page that are stored
+    file = notes / "tea.md"
+    file.write_text("Green tea.\n\nBlack tea.")
+    folder, address = website
+    (folder / "tea.md").write_text("Mint tea.")
+    page = f"{address}/tea.md"
+    async with team_mind.server() as client:
+        await client.call("ingest_documents", uris=[file.as_uri(), page])
+        before = [found["uri"] for found in await client.search("tea", limit=9)]
+
+        # When the address of a part of each is ingested, after a change to the file
+        file.write_text("White tea.\n\nBlack tea.")
+        await client.call(
+            "ingest_documents",
+            uris=[f"{file.as_uri()}#chunk-0"],
+            documents=[{"uri": f"{page}#part", "media_type": "text/markdown"}],
+        )
+        found = await client.search("tea", limit=9)
+
+    # Then there is still one document for each, and the change is in it
+    assert sorted(result["uri"] for result in found) == sorted(before)
+    assert "White tea." in [result["metadata"]["chunk"] for result in found]
+
+
 async def test_a_file_replaces_text_sent_under_another_spelling(team_mind, notes):
     # Given a text sent in under the unescaped address of a file
     page = notes / "my notes.md"

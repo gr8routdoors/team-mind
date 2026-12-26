@@ -4,7 +4,7 @@ import pathlib
 
 import pytest
 
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri
+from team_mind_mcp.file_uris import canonical_uri, path_from_uri, source_uri
 from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import PluginRegistry
@@ -90,6 +90,20 @@ async def _ingest_with_declared_type(tmp_path, tenants):
         [as_written], declared_media_types={as_written: "text/markdown"}
     )
     return storage, page
+
+
+@pytest.mark.parametrize(
+    ("uri", "whole"),
+    [
+        ("file:///a.md#chunk-0", "file:///a.md"),
+        ("file:///a b.md?raw#part", "file:///a%20b.md"),
+        ("file:///a%23b%3F.md", "file:///a%23b%3F.md"),
+        ("https://example.com/a.md?v=2#part", "https://example.com/a.md?v=2"),
+        ("http://[#part", "http://["),
+    ],
+)
+def test_a_part_leads_to_the_whole_source(uri, whole):
+    assert source_uri(uri) == whole
 
 
 @pytest.mark.asyncio

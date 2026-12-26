@@ -1,4 +1,4 @@
-"""Conversions between file URIs and paths on disk."""
+"""The addresses that documents are read from and stored under."""
 
 import os
 from pathlib import Path
@@ -43,3 +43,14 @@ def canonical_uri(uri: str) -> str:
     parts = urlsplit(uri)
     suffix = urlunsplit(("", "", "", parts.query, parts.fragment))
     return path.as_uri() + suffix
+
+
+def source_uri(uri: str) -> str:
+    """Return the address of the whole file or page that a URI leads to.
+
+    A ``#`` names a part of it, such as a segment that a search found. Reading that
+    address gives the whole source, so it has to be stored as the source. Nor does a
+    ``?`` change which file is read.
+    """
+    whole = canonical_uri(uri).partition("#")[0]
+    return whole.partition("?")[0] if whole.lower().startswith("file:") else whole

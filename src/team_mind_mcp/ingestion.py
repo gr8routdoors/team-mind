@@ -7,7 +7,7 @@ from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri
+from team_mind_mcp.file_uris import canonical_uri, path_from_uri, source_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
 
@@ -114,7 +114,8 @@ class ResourceResolver:
         A URI reached more than once (listed twice, or listed next to its own
         directory) is returned once, at its first position, so that no processor
         writes the same document twice in one call. File URIs come back in their
-        canonical spelling, so that two spellings of one path are one document.
+        canonical spelling, so that two spellings of one path are one document. An
+        address of a part, with a ``#``, gives the whole source.
 
         Args:
             uris: The URIs to resolve, in input order.
@@ -133,7 +134,7 @@ class ResourceResolver:
 
             parsed = urlparse(uri)
             if parsed.scheme in ("http", "https"):
-                resolved.append(uri)
+                resolved.append(source_uri(uri))
                 continue
 
             if parsed.scheme != "file":
@@ -145,7 +146,7 @@ class ResourceResolver:
                 raise FileNotFoundError(f"URI path does not exist: {uri}")
 
             if path.is_file():
-                resolved.append(canonical_uri(uri))
+                resolved.append(source_uri(uri))
             elif path.is_dir():
                 next(path.iterdir(), None)  # rglob hides that it can't be listed.
                 for file_path in path.rglob("*"):

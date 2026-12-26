@@ -2,7 +2,7 @@ import json
 from dataclasses import dataclass, field
 
 from mcp.types import Tool, TextContent
-from team_mind_mcp.file_uris import canonical_uri
+from team_mind_mcp.file_uris import canonical_uri, source_uri
 from team_mind_mcp.server import ToolProvider, PluginRegistry
 from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
@@ -152,7 +152,7 @@ class IngestionPlugin(ToolProvider):
         items = _RequestedItems(uris=[])
         for number, uri in enumerate(uris, start=1):
             if isinstance(uri, str) and uri:
-                items.uris.append(canonical_uri(uri))
+                items.uris.append(source_uri(uri))
             else:
                 reason = "it has to be a string that isn't empty"
                 items.rejected[f"item {number} of uris"] = reason
@@ -164,8 +164,11 @@ class IngestionPlugin(ToolProvider):
             if errors:
                 items.rejected[f"item {number} of documents"] = "; ".join(errors)
                 continue
-            uri = canonical_uri(item["uri"])
             content = item.get("content")
+            if content is None:
+                uri = source_uri(item["uri"])
+            else:
+                uri = canonical_uri(item["uri"])
             media_type = normalize_media_type(item.get("media_type") or "")
             if content is not None and not media_type:
                 items.reject(uri, "media_type is required with inline content")
