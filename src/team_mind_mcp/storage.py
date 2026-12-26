@@ -4,10 +4,13 @@ import re
 import sqlite3
 import struct
 import time
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 import sqlite_vec
+
+from team_mind_mcp.embedding import VECTORS_VERSION
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -197,6 +200,8 @@ class StorageAdapter:
                 CREATE INDEX IF NOT EXISTS idx_doc_weights_tombstoned
                 ON doc_weights(tombstoned)
             """)
+            if self.has_outdated_vectors() and not self.count_vectors():
+                self.mark_vectors_current()
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -428,22 +433,94 @@ class StorageAdapter:
                 parent_id=parent_id,
             )
 
-            # The row may have no vector yet, when its record type only gained
-            # an embed_source after it was written.
-            vec_bytes = struct.pack(f"{len(vector)}f", *vector)
-            has_vector = self._conn.execute(
-                "SELECT 1 FROM vec_documents WHERE id = ?", (doc_id,)
+            self._set_vector(doc_id, vector)
+
+    def _set_vector(self, doc_id: int, vector: list[float]) -> None:
+        """Replace a row's vector inside the caller's transaction.
+
+        The row may have none yet, when its record type only gained an
+        ``embed_source`` after it was written.
+        """
+        vec_bytes = struct.pack(f"{len(vector)}f", *vector)
+        has_vector = self._conn.execute(
+            "SELECT 1 FROM vec_documents WHERE id = ?", (doc_id,)
+        ).fetchone()
+        if has_vector:
+            self._conn.execute(
+                "UPDATE vec_documents SET embedding = ? WHERE id = ?",
+                (vec_bytes, doc_id),
+            )
+        else:
+            self._conn.execute(
+                "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
+                (doc_id, vec_bytes),
+            )
+
+    def has_outdated_vectors(self) -> bool:
+        """Whether some vectors may be from an older version, which can't be searched.
+
+        SQLite's ``user_version``, a number that each database file has for its
+        program to use, holds the ``VECTORS_VERSION`` of the vectors.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        [version] = self._conn.execute("PRAGMA user_version").fetchone()
+        return version != VECTORS_VERSION
+
+    def mark_vectors_current(self) -> None:
+        """Note that every vector is of the current ``VECTORS_VERSION``."""
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        self._conn.execute(f"PRAGMA user_version = {VECTORS_VERSION:d}")
+
+    def count_vectors(self) -> Counter[str]:
+        """Count the records that have a vector by record type (``plugin:type``)."""
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        return Counter(
+            dict(
+                self._conn.execute(
+                    "SELECT d.plugin || ':' || d.record_type, COUNT(*) "
+                    "FROM vec_documents v JOIN documents d ON d.id = v.id GROUP BY 1"
+                )
+            )
+        )
+
+    def read_records(
+        self, plugin: str, record_type: str, *, after_id: int, limit: int
+    ) -> list[dict]:
+        """Read the ``id`` and ``metadata`` of the next records of a type, by id.
+
+        Parents aren't among them, since they only hold their segments.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        rows = self._conn.execute(
+            "SELECT d.id, d.metadata FROM documents d "
+            "JOIN doc_weights w ON w.doc_id = d.id "
+            "WHERE d.plugin = ? AND d.record_type = ? AND d.id > ? "
+            "ORDER BY d.id LIMIT ?",
+            (plugin, record_type, after_id, limit),
+        )
+        return [
+            {"id": doc_id, "metadata": json.loads(metadata) if metadata else {}}
+            for doc_id, metadata in rows
+        ]
+
+    def replace_vector(self, doc_id: int, metadata: dict, vector: list[float]) -> None:
+        """Replace a record's vector, unless the record has changed or gone.
+
+        Args:
+            doc_id: The record's id.
+            metadata: The metadata that the vector was made from.
+            vector: The new vector.
+        """
+        with self.transaction():
+            row = self._conn.execute(
+                "SELECT metadata FROM documents WHERE id = ?", (doc_id,)
             ).fetchone()
-            if has_vector:
-                self._conn.execute(
-                    "UPDATE vec_documents SET embedding = ? WHERE id = ?",
-                    (vec_bytes, doc_id),
-                )
-            else:
-                self._conn.execute(
-                    "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
-                    (doc_id, vec_bytes),
-                )
+            if row and (json.loads(row[0]) if row[0] else {}) == metadata:
+                self._set_vector(doc_id, vector)
 
     def save_metadata_record(
         self,

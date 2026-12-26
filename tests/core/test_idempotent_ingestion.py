@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import sqlite3
 import pytest
+from team_mind_mcp.embedding import content_hash
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
 from team_mind_mcp.ingestion import (
@@ -570,29 +571,29 @@ async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path, tenants):
 
 
 @pytest.mark.asyncio
-async def test_a_page_asked_for_twice_at_once_is_stored_once(
+async def test_a_page_asked_for_twice_at_once_is_stored_once_as_it_is_now(
     tmp_path, monkeypatch, tenants
 ):
-    # Given a page that arrives only once both ingestions wait for it
+    # Given a page that changes, and whose old text takes longer to arrive
     storage = StorageAdapter(str(tmp_path / "test.sqlite"))
     storage.initialize()
     registry = PluginRegistry()
     registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage)
-    both_wait = asyncio.Barrier(2)
+    versions = iter([("The keys are under the mat.", 0.1), ("The keys are lost.", 0)])
 
-    async def read_together(uri, **_):
-        await both_wait.wait()
-        return "The keys are under the mat."
+    async def read_page(uri, **_):
+        text, seconds = next(versions)
+        await asyncio.sleep(seconds)
+        return text
 
-    monkeypatch.setattr("team_mind_mcp.markdown.read_source", read_together)
+    monkeypatch.setattr("team_mind_mcp.markdown.read_source", read_page)
 
     # When it is ingested twice at the same time
     page = "https://example.com/keys.md"
     await asyncio.gather(pipeline.ingest([page]), pipeline.ingest([page]))
 
-    # Then it is stored once
-    assert (
-        len(storage.lookup_existing_docs(page, "markdown_plugin", "markdown_source"))
-        == 1
-    )
+    # Then it is stored once, with the newer text
+    stored = storage.lookup_existing_docs(page, "markdown_plugin", "markdown_source")
+    hashes = [document["content_hash"] for document in stored]
+    assert hashes == [content_hash("The keys are lost.")]

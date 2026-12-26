@@ -5,7 +5,6 @@ storage engine, markdown processor, document lifecycle, idempotent ingestion.
 """
 
 import pytest
-from known_gaps import known_gap
 
 pytestmark = pytest.mark.asyncio
 
@@ -448,35 +447,3 @@ async def test_only_ingested_documents_can_be_read(team_mind, notes, website):
             assert reply.is_error
             assert "Nothing has been ingested" in reply.text
             assert KEYS not in reply.text
-
-
-@known_gap("search matches exact text only, because embeddings are a placeholder")
-async def test_reworded_questions_find_the_right_document(team_mind, notes):
-    # Given notes on eight different subjects, and a reworded question for some
-    subjects = {
-        "keys": "Rotate the signing keys every quarter.",
-        "whales": "Blue whales sing at very low frequencies.",
-        "bread": "Let the sourdough rise overnight before baking it.",
-        "leave": "Staff get twenty-five days of paid vacation a year.",
-        "outage": "The website went down because the database disk was full.",
-        "tax": "Send the quarterly tax return before the end of April.",
-        "garden": "Water the tomato plants early in the morning.",
-        "travel": "Book flights at least three weeks before the trip.",
-    }
-    questions = {
-        "How much holiday do employees receive?": "leave",
-        "Why was our site offline?": "outage",
-        "How often should we replace cryptographic secrets?": "keys",
-        "What sounds do large sea mammals make?": "whales",
-    }
-    for name, text in subjects.items():
-        (notes / f"{name}.md").write_text(text)
-
-    async with team_mind.server() as client:
-        await client.ingest(notes)
-
-        # When each question is asked
-        # Then the right note is among the first three
-        for question, subject in questions.items():
-            top = await client.search(question, limit=3)
-            assert subjects[subject] in [r["metadata"]["chunk"] for r in top], question

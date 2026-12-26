@@ -156,7 +156,7 @@ async def test_ac004_plugin_can_override_hint(tmp_path, tenants):
     class AlwaysHighReliabilityPlugin(MarkdownPlugin):
         async def process_bundle(self, bundle: IngestionBundle):
             import urllib.request
-            from team_mind_mcp.markdown import _mock_embed, _content_hash
+            from team_mind_mcp.embedding import content_hash, embed_text
             from team_mind_mcp.media_types import get_media_type
             from team_mind_mcp.ingestion import IngestionEvent
 
@@ -175,13 +175,13 @@ async def test_ac004_plugin_can_override_hint(tmp_path, tenants):
                 except Exception:
                     continue
 
-                current_hash = _content_hash(content)
+                current_hash = content_hash(content)
                 processed_uris.append(uri)
                 media_type = get_media_type(uri)
                 chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
                 for chunk in chunks:
-                    vector = _mock_embed(chunk)
+                    vector = embed_text(chunk)
                     metadata = {"chunk": chunk, "plugin": self.name}
                     doc_id = bundle.storage.save_payload(
                         uri,

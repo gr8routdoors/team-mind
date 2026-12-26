@@ -34,8 +34,12 @@ This project uses pure **`pytest`** as the primary testing framework. We reject 
 ### Isolation
 - `tests/conftest.py` gives every test an empty home folder, so no test reads or writes the real `~/.team-mind`. Tests that need a data folder use `tmp_path`, never a fixed path such as `/tmp/...`.
 
+### The Search Model
+- Tests use a tiny stand-in for the search model (`tests/small_model.py`). It gives equal texts equal vectors, and knows nothing about meaning. So search tests that use it ask for a stored text word for word.
+- `tests/e2e/test_search_by_meaning.py` has the one test that needs the real model. It downloads about 440 MB to the usual Hugging Face cache once, and fails where huggingface.co can't be reached.
+
 ### Continuous Integration
-- `.github/workflows/tests.yml` runs the whole suite on every pull request and on `main`, on the oldest supported Python and a current one.
+- `.github/workflows/tests.yml` runs the whole suite on every pull request and on `main`, on the oldest supported Python and a current one. It keeps the search model between runs.
 
 ## Quality Gates
 Test pass rate ensures behavioral correctness, but quality involves more than just passing tests:
