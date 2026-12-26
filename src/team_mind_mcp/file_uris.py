@@ -1,6 +1,7 @@
 """The addresses that documents are read from and stored under."""
 
 import os
+import re
 from pathlib import Path
 from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
 
@@ -50,7 +51,12 @@ def source_uri(uri: str) -> str:
 
     A ``#`` names a part of it, such as a segment that a search found. Reading that
     address gives the whole source, so it has to be stored as the source. Nor does a
-    ``?`` change which file is read.
+    ``?`` change which file is read. Any other address, which only names a text that
+    was sent in, is returned as :func:`canonical_uri` returns it.
     """
-    whole = canonical_uri(uri).partition("#")[0]
-    return whole.partition("?")[0] if whole.lower().startswith("file:") else whole
+    address = canonical_uri(uri)
+    if address.lower().startswith("file:"):
+        return re.split("[?#]", address, maxsplit=1)[0]
+    if address.lower().startswith(("http:", "https:")):
+        return address.partition("#")[0]
+    return address

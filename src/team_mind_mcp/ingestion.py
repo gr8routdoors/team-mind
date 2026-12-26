@@ -114,8 +114,7 @@ class ResourceResolver:
         A URI reached more than once (listed twice, or listed next to its own
         directory) is returned once, at its first position, so that no processor
         writes the same document twice in one call. File URIs come back in their
-        canonical spelling, so that two spellings of one path are one document. An
-        address of a part, with a ``#``, gives the whole source.
+        canonical spelling, so that two spellings of one path are one document.
 
         Args:
             uris: The URIs to resolve, in input order.
@@ -134,7 +133,7 @@ class ResourceResolver:
 
             parsed = urlparse(uri)
             if parsed.scheme in ("http", "https"):
-                resolved.append(source_uri(uri))
+                resolved.append(uri)
                 continue
 
             if parsed.scheme != "file":
@@ -146,7 +145,7 @@ class ResourceResolver:
                 raise FileNotFoundError(f"URI path does not exist: {uri}")
 
             if path.is_file():
-                resolved.append(source_uri(uri))
+                resolved.append(canonical_uri(uri))
             elif path.is_dir():
                 next(path.iterdir(), None)  # rglob hides that it can't be listed.
                 for file_path in path.rglob("*"):
@@ -281,10 +280,16 @@ class IngestionPipeline:
         Returns the bundle with collected events, or None if there was nothing
         to ingest. Items that could not be read are in its ``failures``.
         """
-        uris = [canonical_uri(uri) for uri in uris]
         contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
+
+        def address_of(uri: str) -> str:
+            """Return the address that an item is stored under."""
+            address = canonical_uri(uri)
+            return address if address in contents else source_uri(uri)
+
+        uris = [address_of(uri) for uri in uris]
         declared_media_types = {
-            canonical_uri(uri): media_type
+            address_of(uri): media_type
             for uri, media_type in (declared_media_types or {}).items()
         }
         resolved_uris, failures = ResourceResolver.resolve_each(

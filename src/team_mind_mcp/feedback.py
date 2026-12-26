@@ -1,6 +1,6 @@
 import json
 from mcp.types import Tool, TextContent
-from team_mind_mcp.file_uris import canonical_uri
+from team_mind_mcp.file_uris import canonical_uri, source_uri
 from team_mind_mcp.server import ToolProvider
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -128,7 +128,10 @@ class FeedbackPlugin(ToolProvider):
         """Handle the list_feedback tool call."""
         storage = self.tenant_manager.get_adapter(arguments["tenant_id"])
         uri = arguments["uri"]
-        entries = storage.read_feedback_log(
-            [canonical_uri(uri), uri], arguments.get("limit", _DEFAULT_LIMIT)
-        )
+        limit = arguments.get("limit", _DEFAULT_LIMIT)
+        spellings = [canonical_uri(uri), uri]
+        entries = storage.read_feedback_log(spellings, limit)
+        if not entries and not any(map(storage.find_root_documents, spellings)):
+            # The address of a part that is stored as the whole source
+            entries = storage.read_feedback_log([source_uri(uri)], limit)
         return [TextContent(type="text", text=json.dumps(entries, indent=2))]

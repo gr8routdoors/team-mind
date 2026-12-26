@@ -5,7 +5,7 @@ from typing import Any
 
 from mcp.types import Tool, TextContent
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.file_uris import canonical_uri
+from team_mind_mcp.file_uris import canonical_uri, source_uri
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
@@ -232,6 +232,7 @@ class DocumentRetrievalPlugin(ToolProvider):
 
         A segment's URI finds the document that the segment belongs to. A file URI
         also finds what is stored under its canonical spelling, and that comes first.
+        If nothing is stored under the URI of a part, the whole source is looked up.
         Each has the shape of ``StorageAdapter.get_document_with_segments``.
 
         Raises:
@@ -242,9 +243,10 @@ class DocumentRetrievalPlugin(ToolProvider):
             raise ValueError("The uri argument is required")
         storage = self.tenant_manager.get_adapter(tenant_id)
         find = storage.find_root_documents
+        found = [*find(canonical_uri(uri)), *find(uri)] or find(source_uri(uri))
         documents = [
             storage.get_document_with_segments(doc_id)
-            for doc_id in dict.fromkeys([*find(canonical_uri(uri)), *find(uri)])
+            for doc_id in dict.fromkeys(found)
         ]
         if not documents:
             raise ValueError(

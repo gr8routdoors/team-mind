@@ -219,9 +219,17 @@ async def test_a_part_of_a_document_is_ingested_as_the_document(
         )
         found = await client.search("tea", limit=9)
 
-    # Then there is still one document for each, and the change is in it
-    assert sorted(result["uri"] for result in found) == sorted(before)
-    assert "White tea." in [result["metadata"]["chunk"] for result in found]
+        # Then there is still one document for each, and the change is in it
+        assert sorted(result["uri"] for result in found) == sorted(before)
+        assert "White tea." in [result["metadata"]["chunk"] for result in found]
+
+        # And the address that was given leads to the document
+        [stored] = [result for result in found if page in result["uri"]]
+        await client.rate(stored, 3)
+        whole = await client.call("get_full_document", uri=f"{page}#part")
+        assert whole.text == "Mint tea."
+        [entry] = await client.feedback_on(f"{page}#part")
+        assert entry["signal"] == 3
 
 
 async def test_a_file_replaces_text_sent_under_another_spelling(team_mind, notes):

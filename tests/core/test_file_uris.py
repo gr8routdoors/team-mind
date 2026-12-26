@@ -85,7 +85,7 @@ async def _ingest_with_declared_type(tmp_path, tenants):
     storage.initialize()
     registry = PluginRegistry()
     registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
-    as_written = f"file://{page}"
+    as_written = f"file://{page}#keys"
     await IngestionPipeline(registry, storage).ingest(
         [as_written], declared_media_types={as_written: "text/markdown"}
     )
@@ -100,6 +100,7 @@ async def _ingest_with_declared_type(tmp_path, tenants):
         ("file:///a%23b%3F.md", "file:///a%23b%3F.md"),
         ("https://example.com/a.md?v=2#part", "https://example.com/a.md?v=2"),
         ("http://[#part", "http://["),
+        ("note://1#part", "note://1#part"),
     ],
 )
 def test_a_part_leads_to_the_whole_source(uri, whole):
@@ -109,7 +110,7 @@ def test_a_part_leads_to_the_whole_source(uri, whole):
 @pytest.mark.asyncio
 async def test_declared_type_follows_a_file_to_its_canonical_uri(tmp_path, tenants):
     # Given a file whose extension says nothing, and a declared type for it
-    # When it is ingested under a URI that is not spelled canonically
+    # When it is ingested under a URI of a part that is not spelled canonically
     storage, page = await _ingest_with_declared_type(tmp_path, tenants)
 
     # Then the declared type still routes it to the Markdown plugin
