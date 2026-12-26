@@ -602,6 +602,11 @@ class PassingEverythingOn(StoringAndConfigured):
         super().__init__(**options)
 
 
+class PassingEverythingOnWithoutStorage(Configured):
+    def __init__(self, *anything, **options):
+        super().__init__(*anything, **options)
+
+
 class PassingTheRestOn(StoringAndConfigured):
     def __init__(self, colour="green", **rest):
         super().__init__(colour=colour, **rest)
@@ -629,6 +634,7 @@ class Broken:
         (StoringAndConfigured, "storage"),
         (StoringUnderAnotherName, "tenants"),
         (PassingEverythingOn, "storage"),
+        (PassingEverythingOnWithoutStorage, None),
         (PassingTheRestOn, "storage"),
         (WithARequiredSetting, None),
     ],
