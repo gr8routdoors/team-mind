@@ -1002,15 +1002,16 @@ The URI serves as a logical identifier for `delete_by_uri` and `get_full_documen
 
 Several things can be stored under one URI, and the reply holds all of them, each in a content block of its own:
 
-- **The document's text** comes first. What registered `IngestProcessor`s stored from the URI (any record type that isn't `submittable`) counts as one document, however many of them stored it. Its text is the first of these that exists:
-  1. The text that was last sent in with `ingest_documents`. It is whole, so it includes passages that have been tombstoned since, as a live source does.
-  2. The oldest `local_payload` that one of those processors stored.
-  3. The live source of a `file:` or `http(s):` URI. If the source is gone, the call returns an error, or says so beside the records that are left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
-- **Every other record** follows, oldest first. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`. A tombstoned record is left out while anything else is stored there.
+- **The document's text** comes first, once. It is the text that was last sent in with `ingest_documents`, or else the live source of a `file:` or `http(s):` URI. It answers for every record that a registered `IngestProcessor` stored from the URI (any record type that isn't `submittable`) without keeping a text of its own.
+  - A text that was sent in is whole, so it includes passages that have been tombstoned since, as a live source does.
+  - The live source isn't read if every plugin that ingested it keeps a `local_payload`. If the source is gone, the call returns an error, or says so beside what is left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
+- **Every other record** follows. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`.
 
-When the document has no text (`service://billing`), its records come back as JSON too.
+Texts that are the same come back once. A `file:` URI also finds what is stored under its escaped spelling (`%20` for a space), and that comes first. A tombstoned record is left out while anything else is stored there.
 
-A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents does.
+When there is no text to send back for a document (`service://billing`), its records come back as JSON too.
+
+A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents answers in the same way.
 
 `semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
 

@@ -338,9 +338,9 @@ async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(storage):
     for plugin in "bc":
         storage.keep_sent_text("note://1", plugin, "Sent")
 
-        # Then it can be read back each time
-        [reply] = await retrieval.call_tool("get_full_document", {"uri": "note://1"})
-        assert reply.text == "Sent"
+        # Then it comes back once each time, followed by the first one's version
+        reply = await retrieval.call_tool("get_full_document", {"uri": "note://1"})
+        assert [block.text for block in reply] == ["Sent", "Older"]
 
 
 @pytest.mark.asyncio
@@ -390,8 +390,8 @@ async def test_the_escaped_spelling_goes_first(storage):
     # When the path is read as it was spelled
     answers = await _read_all(storage, _registry_with_reader(), "file:///my a.md")
 
-    # Then the newer text answers, and the record comes back with it
-    assert answers == ["New", {"n": 1}]
+    # Then the newer text comes first, and nothing else is hidden
+    assert answers == ["New", "Old", {"n": 1}]
 
 
 async def _read_all(storage, registry, uri: str) -> list[str]:
@@ -509,3 +509,80 @@ async def test_a_part_never_stands_for_the_whole(storage):
     # When the address is read, then the whole text comes back
     answers = await _read_all(storage, _registry_with_reader(), "note://1")
     assert answers == ["Part 1, part 2"]
+
+
+@pytest.mark.asyncio
+async def test_each_text_that_a_plugin_keeps_comes_back(storage, tmp_path):
+    # Given a file, a plugin that points to it, one that keeps two translations of
+    # it, one that keeps a translation retracted since, and a note with a text
+    page = tmp_path / "page.md"
+    page.write_text("The page")
+    uri = page.as_uri()
+    registry = _registry_with_reader()
+    for plugin in ("translator", "bad_translator"):
+        registry.register(_FileReader(plugin))
+    _save(storage, uri, "retrieval_test", "note", {"local_payload": "A note"})
+    bad = {"local_payload": "Wrong"}
+    retracted = _save(storage, uri, "bad_translator", "live_doc", bad)
+    storage.update_weight(retracted, 0, tombstone=True)
+    for text in ("La page", "Die Seite"):
+        _save(storage, uri, "translator", "live_doc", {"local_payload": text})
+    _save(storage, uri, "retrieval_test", "live_doc", {})
+
+    # When the address is read, then the file comes first and nothing is missing
+    answers = await _read_all(storage, registry, uri)
+    assert answers == ["The page", "A note", "La page", "Die Seite"]
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_that_keeps_the_text_needs_no_source(storage):
+    # Given a page that is gone, and a plugin that kept its text and a record of it
+    uri = "file:///gone.md"
+    _save(storage, uri, "retrieval_test", "live_doc", {"local_payload": "Kept"})
+    _save(storage, uri, "retrieval_test", "live_doc", {"n": 1})
+
+    # When it is read, then both come back, with no word of the page
+    answers = await _read_all(storage, _registry_with_reader(), uri)
+    assert answers == ["Kept", {"n": 1}]
+
+
+@pytest.mark.asyncio
+async def test_a_retracted_record_comes_back_only_by_itself(storage):
+    # Given a text that was sent in and retracted since
+    registry = _registry_with_reader()
+    sent = _save(storage, "topic://x", "retrieval_test", "live_doc", {})
+    storage.keep_sent_text("topic://x", "retrieval_test", "Sent")
+    storage.update_weight(sent, 0, tombstone=True)
+
+    # When it is read, then it still comes back
+    assert await _read_all(storage, registry, "topic://x") == ["Sent"]
+
+    # When another document has a segment at that address
+    text = {"local_payload": "Whole"}
+    other = storage.save_parent("note://1", "retrieval_test", "live_doc", text)
+    _save(storage, "topic://x", "retrieval_test", "live_doc", {}, parent_id=other)
+
+    # Then only that document comes back
+    assert await _read_all(storage, registry, "topic://x") == ["Whole"]
+
+
+@pytest.mark.asyncio
+async def test_all_segments_that_share_an_address_are_read(storage, tmp_path):
+    # Given a page with a part that one plugin explained twice, and another plugin
+    # only pointed to
+    page = tmp_path / "page.md"
+    page.write_text("The page")
+    uri = page.as_uri()
+    registry = _registry_with_reader()
+    registry.register(_FileReader("explainer"))
+    for plugin, segments in (
+        ("retrieval_test", [{}]),
+        ("explainer", [{"local_payload": "First"}, {"local_payload": "Second"}]),
+    ):
+        parent = storage.save_parent(uri, plugin, "live_doc", {})
+        for metadata in segments:
+            _save(storage, f"{uri}#0", plugin, "live_doc", metadata, parent_id=parent)
+
+    # When the part is read, then both explanations come back, and the page
+    answers = await _read_all(storage, registry, f"{uri}#0")
+    assert answers == ["First", "Second", "The page"]

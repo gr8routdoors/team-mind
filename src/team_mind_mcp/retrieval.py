@@ -189,49 +189,47 @@ class DocumentRetrievalPlugin(ToolProvider):
     async def _read(self, uri: str, documents: list[dict]) -> list[str]:
         """Return the full text of everything stored under a URI.
 
-        What plugins ingested from one address is one document, however many of
-        them stored it, and its text comes first. Each other record is answered by
-        itself. One that was retracted is left out while anything else is there.
+        What was retracted is left out while anything else is stored there.
 
         Raises:
             ValueError: All that is left is a source that can't be read any more.
         """
+        kept = [d for d in documents if not d["parent"]["tombstoned"]] or documents
         answers, failures = [], []
         for stored in _by_address(uri, documents):
-            records = [d for d in stored if not d["parent"]["tombstoned"]] or stored
+            records = [document for document in stored if document in kept]
+            answers += [text for d in records for text in _segment_texts(uri, d)]
+            records = [d for d in records if not _segment_texts(uri, d)]
+
+            pointers = self._find_pointers(records)
             try:
-                text = await self._read_text(uri, stored)
+                text = await _read_source_text(pointers, records, stored)
             except ValueError as gone:
                 failures.append(gone)
                 text = str(gone)
             if text is not None:
                 answers.append(text)
-                records = [d for d in records if not self._was_ingested(d["parent"])]
-            answers += [_read_record(uri, record) for record in records]
+                records = [d for d in records if d not in pointers]
+            answers += [_read_record(record) for record in records]
         if len(answers) == len(failures):
             raise failures[0]
         return list(dict.fromkeys(answers))
 
-    async def _read_text(self, uri: str, documents: list[dict]) -> str | None:
-        """Return the text that plugins ingested from one address, or None.
+    def _find_pointers(self, documents: list[dict]) -> list[dict]:
+        """Return the documents that only point to the text they were ingested from.
 
-        A stored copy comes first, then the live source. The copy of a text that was
-        sent in counts whichever record keeps it.
-
-        Raises:
-            ValueError: The source can no longer be read.
+        A plugin that keeps a text of its own answers with that one instead.
         """
         ingested = [d["parent"] for d in documents if self._was_ingested(d["parent"])]
-        texts = (
-            _segment_texts(uri, documents)
-            + _texts([document["parent"] for document in documents], SENT_TEXT)
-            + _texts(ingested, "local_payload")
-        )
-        if texts:
-            return texts[0]
-        if ingested and _is_live(ingested[0]["uri"]):
-            return await _read_live(ingested[0]["uri"])
-        return None
+        keepers = {
+            parent["plugin"] for parent in ingested if _own_text(parent) is not None
+        }
+        return [
+            document
+            for document in documents
+            if document["parent"] in ingested
+            and document["parent"]["plugin"] not in keepers
+        ]
 
     def _was_ingested(self, parent: dict) -> bool:
         """Whether a plugin stored the document from what its URI stands for.
@@ -271,38 +269,58 @@ def _by_address(uri: str, documents: list[dict]) -> list[list[dict]]:
     return [groups[address] for address in sorted(groups, key=lambda a: a != asked)]
 
 
-def _read_record(uri: str, record: dict) -> str:
-    """Return the full text that a record keeps, or else all of it, as JSON."""
-    parent = record["parent"]
-    texts = _segment_texts(uri, [record]) + _texts([parent], "local_payload")
-    if texts:
-        return texts[0]
+async def _read_source_text(
+    pointers: list[dict], records: list[dict], stored: list[dict]
+) -> str | None:
+    """Return the text that documents at one address were ingested from, or None.
+
+    Args:
+        pointers: The documents that need the text, because they keep none.
+        records: The documents that are read.
+        stored: All documents at the address, retracted ones included, because one
+            of those can hold the text that was sent in for the others.
+
+    Raises:
+        ValueError: The live source can no longer be read.
+    """
+    for document in stored:
+        sent = document["parent"]["metadata"].get(SENT_TEXT)
+        if sent is not None and (pointers or document in records):
+            return sent
+    if pointers and _is_live(pointers[0]["parent"]["uri"]):
+        return await _read_live(pointers[0]["parent"]["uri"])
+    return None
+
+
+def _read_record(document: dict) -> str:
+    """Return the text that a record keeps, or else all of it, as JSON."""
+    parent = document["parent"]
+    text = _own_text(parent)
+    if text is not None:
+        return text
     # A text that was sent in is answered by itself.
     metadata = {k: v for k, v in parent["metadata"].items() if k != SENT_TEXT}
-    return json.dumps({**record, "parent": {**parent, "metadata": metadata}})
+    return json.dumps({**document, "parent": {**parent, "metadata": metadata}})
 
 
-def _segment_texts(uri: str, documents: list[dict]) -> list[str]:
-    """Return the whole texts that segments stored under a URI keep.
+def _segment_texts(uri: str, document: dict) -> list[str]:
+    """Return the texts that a document's segments keep under a URI.
 
     A segment with its document's own URI holds a part of what the URI names, so
     it doesn't count.
     """
     asked = canonical_uri(uri)
-    segments = [
-        segment
-        for document in documents
-        if canonical_uri(document["parent"]["uri"]) != asked
-        for segment in document["segments"]
-        if canonical_uri(segment["uri"]) == asked
-    ]
-    return _texts(segments, "local_payload")
+    if canonical_uri(document["parent"]["uri"]) == asked:
+        return []
+    segments = [s for s in document["segments"] if canonical_uri(s["uri"]) == asked]
+    texts = [_own_text(segment) for segment in segments]
+    return [text for text in texts if text is not None]
 
 
-def _texts(records: list[dict], key: str) -> list[str]:
-    """Return the whole texts that records keep under a metadata key."""
-    texts = [record["metadata"].get(key) for record in records]
-    return [text for text in texts if isinstance(text, str)]
+def _own_text(record: dict) -> str | None:
+    """Return the whole text that a plugin keeps in a record, or None."""
+    text = record["metadata"].get("local_payload")
+    return text if isinstance(text, str) else None
 
 
 def without_full_text(records: list[dict]) -> list[dict]:
