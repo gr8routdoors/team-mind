@@ -43,9 +43,9 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Content Hash & Plugin Version Columns | pending |
-| STORY-002 | Plugin Version Property | pending |
-| STORY-003 | IngestionContext & URI Lookup | pending |
-| STORY-004 | Two-Phase Pipeline Provides Context | pending |
-| STORY-005 | MarkdownPlugin Idempotent Optimization | pending |
-| STORY-006 | Update Documentation | pending |
+| STORY-001 | Content Hash & Plugin Version Columns | passing |
+| STORY-002 | Plugin Version Property | passing |
+| STORY-003 | IngestionContext & URI Lookup | failing |
+| STORY-004 | Two-Phase Pipeline Provides Context | passing |
+| STORY-005 | MarkdownPlugin Idempotent Optimization | passing |
+| STORY-006 | Update Documentation | passing |

@@ -14,6 +14,6 @@
 ## Summary
 
 - Total stories: 6
-- Total ACs: 32
+- Total ACs: 36
 - Coverage gaps: None — error paths are minimal since this is a schema/model layer; validation enforcement is deferred to the Librarian spec.
 - Design principle: Every filter surface (StorageAdapter, PluginRegistry, MCP tools) accepts lists uniformly.

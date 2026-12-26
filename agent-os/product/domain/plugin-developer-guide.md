@@ -70,7 +70,7 @@ register_plugin(
 )
 ```
 
-To change a plugin's semantic types, call `unregister_plugin` and then `register_plugin` again; its data stays. For the built-in Markdown plugin, edit `~/.team-mind.toml` and restart the server.
+To change a plugin's semantic types, call `register_plugin` again with the new ones, and with the same `config` if it has one. For the built-in Markdown plugin, edit `~/.team-mind.toml` and restart the server.
 
 ## Integration Patterns
 

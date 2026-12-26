@@ -44,11 +44,13 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Spike: sqlite-vec Composite Scoring Feasibility | pending |
-| STORY-002 | Doc Weights Table & Ingestion Hook | pending |
-| STORY-003 | Provide Feedback MCP Tool | pending |
-| STORY-004 | Decay Policy on DoctypeSpec | pending |
-| STORY-005 | Composite Scoring in Retrieval | pending |
-| STORY-006 | Tombstone Support | pending |
+| STORY-001 | Spike: sqlite-vec Composite Scoring Feasibility | passing |
+| STORY-002 | Doc Weights Table & Ingestion Hook | passing |
+| STORY-003 | Provide Feedback MCP Tool | failing |
+| STORY-004 | Decay Policy on DoctypeSpec | passing |
+| STORY-005 | Composite Scoring in Retrieval | passing |
+| STORY-006 | Tombstone Support | passing |
+| STORY-007 | Cumulative Moving Average Scoring | passing |
+| STORY-008 | Document Update and Deletion | passing |
 
 **Note:** Stories 002-006 follow the recommendation of the spike (STORY-001): scoring happens in SQL.

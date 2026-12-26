@@ -14,8 +14,9 @@ stories:
       TenantStorageManager operating on system.sqlite.
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/core/test_tenant_manager.py
+      - tests/e2e/test_tenants.py
+      - tests/core/test_plugin_lifecycle.py
 
   STORY-002:
     name: Per-Tenant Database Lifecycle
@@ -28,8 +29,8 @@ stories:
       unregistered tenants.
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/core/test_per_tenant_lifecycle.py
+      - tests/e2e/test_tenants.py
 
   STORY-003:
     name: Ingestion Pipeline Routing
@@ -46,15 +47,16 @@ stories:
       is future work.
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/e2e/test_tenants.py
+      - tests/core/test_ingestion_routing.py
 
   STORY-004:
     name: Metadata Search Filters
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/e2e/test_tenants.py
+      - tests/e2e/test_ranking.py
+      - tests/core/test_metadata_filters.py
     description: >
       Add metadata_filters parameter (dict[str, str] | None) to
       retrieve_by_vector_similarity. Each entry becomes a WHERE clause
@@ -66,8 +68,9 @@ stories:
     name: Optional Vector Query (Weight-Ranked Retrieval)
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/e2e/test_tenants.py
+      - tests/core/test_metadata_filters.py
+      - tests/core/test_optional_vector_query.py
     description: >
       Make target_vector optional (None allowed) in
       retrieve_by_vector_similarity. When None, query documents table
@@ -80,8 +83,8 @@ stories:
     name: Cross-Tenant Scatter-Gather
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/e2e/test_tenants.py
+      - tests/core/test_scatter_gather.py
     description: >
       Implement TenantStorageManager.query_across_tenants. Sequential
       shard queries (MVP). Run query_fn on each tenant's StorageAdapter,
@@ -95,8 +98,9 @@ stories:
     name: MCP Tools and CLI
     status: passing
     verified_by:
-      - spec-compliance-review
-      - code-quality-review
+      - tests/e2e/test_tenants.py
+      - tests/core/test_scatter_gather.py
+      - tests/core/test_feedback_tenant.py
     description: >
       Update semantic_search tool: add tenant_ids (list[str], optional)
       and metadata_filters (dict, optional) parameters. Make query
@@ -124,7 +128,9 @@ stories:
       vector query. Add tests for system.sqlite plugin registry.
     status: passing
     verified_by:
-      - incremental (completed across STORY-001 through STORY-007)
+      - tests/e2e/test_tenants.py
+      - tests/core/test_per_tenant_lifecycle.py
+      - tests/core/test_ingestion_routing.py
 
   STORY-009:
     name: Update Documentation and Diagrams
@@ -140,9 +146,7 @@ stories:
       SPEC-010 status. Ensure structural-vs-metadata field guidance
       is documented.
     status: passing
-    verified_by:
-      - spec-compliance-review
-      - code-quality-review
+    verified_by: read against the code on 2026-12-26
 
 verification:
   criteria:

@@ -294,6 +294,16 @@ Phase 2 — Observation (parallel, after Phase 1 completes):
   → Each observer reacts to what was written
 ```
 
+Records pushed with `submit_structured` skip the processors. The pipeline checks and stores them itself, and phase 2 is the same:
+
+```
+Phase 1 — Writing:
+  Records → each one checked against the schema of its record type
+  → Each valid one stored under the plugin that owns the record type
+
+Phase 2 — Observation: as above
+```
+
 **Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor that raises is logged too, and the caller is told which plugin failed and why. What the other processors stored still counts and still reaches the observers, but the failed one's events are lost, although records it had already written stay.
 
 **The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read or store, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough. Otherwise one that couldn't read it, or that raised, counts before one that had nothing to store.
@@ -393,6 +403,8 @@ SPEC-008 (ADR-007) introduces three distinct type concepts. If you're building a
 | **Record type** | "What did the plugin *produce*?" | Plugin, at write time | `markdown_chunk`, `code_signature` |
 
 Previously called `doctype`, record type is the plugin-scoped output concept. Semantic type and media type are new columns on `documents` added in SPEC-008.
+
+The first two are independent: one semantic type can hold several media types. `payment_service` might be given `design.md` (`text/markdown`), `Payment.java` (`text/x-java`) and `rates.json` (`application/json`). Each processor registered for `payment_service` gets only the items whose media type it supports.
 
 Keep these distinct when you author record types. **`record_type` is not `semantic_type`.** A `semantic_type` labels what raw *input* means and can fan out to many record types (`meeting` → `meeting_metrics` + `architecture_strawman`). A `record_type` is what your plugin *produced*. The structured-push path below routes purely by `record_type` — the caller has already refined the input, so there is no input-semantic fan-out to resolve.
 

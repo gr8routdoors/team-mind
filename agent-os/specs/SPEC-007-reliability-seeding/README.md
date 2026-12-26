@@ -42,9 +42,9 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Reliability Hint on IngestionBundle | pending |
-| STORY-002 | Default Reliability on RecordTypeSpec | pending |
-| STORY-003 | Initial Score on save_payload | pending |
-| STORY-004 | Pipeline and MCP Tool Propagation | pending |
-| STORY-005 | MarkdownPlugin Reliability Integration | pending |
-| STORY-006 | Update Documentation | pending |
+| STORY-001 | Reliability Hint on IngestionBundle | passing |
+| STORY-002 | Default Reliability on RecordTypeSpec | passing |
+| STORY-003 | Initial Score on save_payload | passing |
+| STORY-004 | Pipeline and MCP Tool Propagation | passing |
+| STORY-005 | MarkdownPlugin Reliability Integration | passing |
+| STORY-006 | Update Documentation | passing |

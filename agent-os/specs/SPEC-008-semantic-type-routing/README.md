@@ -13,7 +13,7 @@ Introduces the three-type model (semantic type, media type, record type) and sem
 - `semantic_types` field on `EventFilter` (observers can filter by semantic type).
 - `supported_media_types` property on `IngestProcessor` (declares parsing capabilities).
 - `semantic_types` and `supported_media_types` columns on `registered_plugins` table.
-- Registration-time semantic type configuration (to change it, unregister the plugin and register it again; for the built-in markdown plugin, edit `~/.team-mind.toml` and restart).
+- Registration-time semantic type configuration (to change it, register the plugin again with other types; for the built-in markdown plugin, edit `~/.team-mind.toml` and restart).
 - Pipeline routes to plugins registered for any of the bundle's semantic types, and to wildcard plugins.
 - Pipeline filters URIs within a bundle by plugin's supported media types.
 - `ingest_documents` MCP tool accepts a `semantic_types` list, and the CLI a repeatable `--semantic-type` flag.
@@ -46,12 +46,12 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Semantic Type and Media Type Schema | pending |
-| STORY-002 | Supported Media Types on IngestProcessor | pending |
-| STORY-003 | Semantic Types on Plugin Registration | pending |
-| STORY-004 | Semantic Type on IngestionBundle and IngestionEvent | pending |
-| STORY-005 | Pipeline Semantic Type Routing | pending |
-| STORY-006 | EventFilter Semantic Type Support | pending |
-| STORY-007 | MCP Tool and CLI Semantic Type Parameter | pending |
-| STORY-008 | MarkdownPlugin Media Type and Semantic Type Awareness | pending |
-| STORY-009 | Update Documentation | pending |
+| STORY-001 | Semantic Type and Media Type Schema | passing |
+| STORY-002 | Supported Media Types on IngestProcessor | passing |
+| STORY-003 | Semantic Types on Plugin Registration | passing |
+| STORY-004 | Semantic Type on IngestionBundle and IngestionEvent | passing |
+| STORY-005 | Pipeline Semantic Type Routing | passing |
+| STORY-006 | EventFilter Semantic Type Support | passing |
+| STORY-007 | MCP Tool and CLI Semantic Type Parameter | passing |
+| STORY-008 | MarkdownPlugin Media Type and Semantic Type Awareness | passing |
+| STORY-009 | Update Documentation | passing |

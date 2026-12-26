@@ -128,6 +128,8 @@ unregister_plugin(
 
 list_plugins() -> list[{       # Core plugins too, but none that were unregistered
     name, plugin_type, tools,
+    enabled,                   # False for a processor without semantic types
+    semantic_types?,           # Only for a processor
     source,                    # Always "runtime"
     event_filter?              # Only for a plugin that is nothing but an observer
 }]

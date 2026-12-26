@@ -46,9 +46,13 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-000 | Executable Packaging & Delivery | in_requirements |
-| STORY-001 | MCP Gateway & Plugin Registry | in_requirements |
-| STORY-002 | SQLite Embedded Storage Engine | in_requirements |
-| STORY-003 | URI-based Bundle Ingestion Loop | in_requirements |
-| STORY-004 | Markdown Vector Plugin | in_requirements |
-| STORY-005 | Document Retrieval Plugin | in_requirements |
+| STORY-000 | Executable Packaging & Delivery | passing |
+| STORY-001 | MCP Gateway & Plugin Registry | passing |
+| STORY-002 | SQLite Embedded Storage Engine | passing |
+| STORY-003 | URI-based Bundle Ingestion Loop | passing |
+| STORY-004 | Markdown Vector Plugin | passing |
+| STORY-005 | Document Retrieval Plugin | passing |
+| STORY-006 | CLI Configuration & Environment Variables | passing |
+| STORY-007 | Bulk CLI Ingestion Subcommand | passing |
+| STORY-008 | Live MCP Ingestion Tool | passing |
+| STORY-009 | Decouple Plugin Interfaces | passing |

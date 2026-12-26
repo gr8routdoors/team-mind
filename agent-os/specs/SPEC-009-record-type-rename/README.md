@@ -46,10 +46,10 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 
 See `stories.yml` for current status.
 
-| ID | Story | Scope |
-|----|-------|-------|
-| STORY-001 | Core Types and Interfaces | `DoctypeSpec→RecordTypeSpec`, `IngestionEvent.doctype→record_type`, `EventFilter.doctypes→record_types`, `IngestProcessor.doctypes→record_types`, `PluginRegistry` internals |
-| STORY-002 | Storage Layer | SQL `documents.doctype→record_type`, index rename, all `StorageAdapter` method params |
-| STORY-003 | MCP Tools and Lifecycle | `discovery.py` tool rename, `lifecycle.py` EventFilter, `PluginRegistry` public methods |
-| STORY-004 | MarkdownPlugin | `DoctypeSpec→RecordTypeSpec`, `doctype=` kwargs to `record_type=` |
-| STORY-005 | Documentation | ADRs, plugin guides, system overview, roadmap, README |
+| ID | Story | Scope | Status |
+|----|-------|-------|--------|
+| STORY-001 | Core Types and Interfaces | `DoctypeSpec→RecordTypeSpec`, `IngestionEvent.doctype→record_type`, `EventFilter.doctypes→record_types`, `IngestProcessor.doctypes→record_types`, `PluginRegistry` internals | passing |
+| STORY-002 | Storage Layer | SQL `documents.doctype→record_type`, index rename, all `StorageAdapter` method params | passing |
+| STORY-003 | MCP Tools and Lifecycle | `discovery.py` tool rename, `lifecycle.py` EventFilter, `PluginRegistry` public methods | passing |
+| STORY-004 | MarkdownPlugin | `DoctypeSpec→RecordTypeSpec`, `doctype=` kwargs to `record_type=` | passing |
+| STORY-005 | Documentation | ADRs, plugin guides, system overview, roadmap, README | passing |

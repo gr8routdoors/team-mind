@@ -42,8 +42,8 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | IngestionEvent Data Model | pending |
-| STORY-002 | Rename IngestListener to IngestProcessor | pending |
-| STORY-003 | IngestObserver Interface | pending |
-| STORY-004 | Two-Phase Ingestion Pipeline | pending |
-| STORY-005 | Update Documentation | pending |
+| STORY-001 | IngestionEvent Data Model | passing |
+| STORY-002 | Rename IngestListener to IngestProcessor | passing |
+| STORY-003 | IngestObserver Interface | passing |
+| STORY-004 | Two-Phase Ingestion Pipeline | passing |
+| STORY-005 | Update Documentation | passing |

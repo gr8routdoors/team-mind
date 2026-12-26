@@ -55,12 +55,12 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | system.sqlite and TenantStorageManager | pending |
-| STORY-002 | Per-Tenant Database Lifecycle | pending |
-| STORY-003 | Ingestion Pipeline Routing | pending |
-| STORY-004 | Metadata Search Filters | pending |
-| STORY-005 | Optional Vector Query (Weight-Ranked Retrieval) | pending |
-| STORY-006 | Cross-Tenant Scatter-Gather | pending |
-| STORY-007 | MCP Tools and CLI | pending |
-| STORY-008 | Update Existing Tests | pending |
-| STORY-009 | Update Documentation and Diagrams | pending |
+| STORY-001 | system.sqlite and TenantStorageManager | passing |
+| STORY-002 | Per-Tenant Database Lifecycle | passing |
+| STORY-003 | Ingestion Pipeline Routing | passing |
+| STORY-004 | Metadata Search Filters | passing |
+| STORY-005 | Optional Vector Query (Weight-Ranked Retrieval) | passing |
+| STORY-006 | Cross-Tenant Scatter-Gather | passing |
+| STORY-007 | MCP Tools and CLI | passing |
+| STORY-008 | Update Existing Tests | passing |
+| STORY-009 | Update Documentation and Diagrams | passing |

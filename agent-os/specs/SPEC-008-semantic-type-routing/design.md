@@ -186,7 +186,7 @@ This ensures backward-compatible out-of-the-box markdown ingestion without manua
 ### Task 3: Registration
 - Semantic types and media types stored in registered_plugins.
 - PluginRegistry.register() accepts semantic_types.
-- LifecyclePlugin accepts these on registration. To change them, unregister the plugin and register it again.
+- LifecyclePlugin accepts these on registration. To change them, register the plugin again with other ones.
 - load_persisted_plugins reloads semantic_types from DB.
 - *Stories:* STORY-003
 

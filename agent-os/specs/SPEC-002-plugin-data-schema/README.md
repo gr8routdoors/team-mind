@@ -47,9 +47,9 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Doctype Specification Model | pending |
-| STORY-002 | Storage Schema Evolution | pending |
-| STORY-003 | Scoped Storage Queries | pending |
-| STORY-004 | Doctype Registry & Catalog | pending |
-| STORY-005 | Doctype Discovery MCP Tool | pending |
-| STORY-006 | Migrate Existing Plugins to Doctypes | pending |
+| STORY-001 | Doctype Specification Model | passing |
+| STORY-002 | Storage Schema Evolution | passing |
+| STORY-003 | Scoped Storage Queries | passing |
+| STORY-004 | Doctype Registry & Catalog | passing |
+| STORY-005 | Doctype Discovery MCP Tool | passing |
+| STORY-006 | Migrate Existing Plugins to Doctypes | passing |

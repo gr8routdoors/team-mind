@@ -52,14 +52,14 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Parent ID Schema and Index | pending |
-| STORY-002 | Save Parent Storage Method | pending |
-| STORY-003 | Parent ID on Save Payload | pending |
-| STORY-004 | Parent ID in Search Results | pending |
-| STORY-005 | Get Document with Segments | pending |
-| STORY-006 | Aggregate Parent Scoring | pending |
-| STORY-007 | Delete Operations (Cascade + delete_by_id) | pending |
-| STORY-008 | MarkdownPlugin Segment Migration | pending |
-| STORY-009 | Update Documentation, Diagrams, and Fix Stale References | pending |
-| STORY-010 | Segment Ordering Test Coverage | pending |
-| STORY-011 | Document Segment Ordering Contract | pending |
+| STORY-001 | Parent ID Schema and Index | passing |
+| STORY-002 | Save Parent Storage Method | passing |
+| STORY-003 | Parent ID on Save Payload | passing |
+| STORY-004 | Parent ID in Search Results | passing |
+| STORY-005 | Get Document with Segments | passing |
+| STORY-006 | Aggregate Parent Scoring | passing |
+| STORY-007 | Delete Operations (Cascade + delete_by_id) | passing |
+| STORY-008 | MarkdownPlugin Segment Migration | passing |
+| STORY-009 | Update Documentation, Diagrams, and Fix Stale References | passing |
+| STORY-010 | Segment Ordering Test Coverage | passing |
+| STORY-011 | Document Segment Ordering Contract | passing |

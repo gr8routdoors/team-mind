@@ -18,7 +18,7 @@ specs:
     stories_complete: 10
 
   SPEC-002:
-    name: Plugin Data Schema & Doctype System
+    name: Plugin Data Schema & Record Type System
     slug: plugin-data-schema
     status: complete
     created: 2026-03-25
@@ -36,18 +36,18 @@ specs:
   SPEC-004:
     name: Relevance Weighting System
     slug: relevance-weighting
-    status: complete
+    status: in_progress
     created: 2026-03-25
     stories: 8
-    stories_complete: 8
+    stories_complete: 7
 
   SPEC-005:
     name: Idempotent Ingestion with Content Hashing
     slug: idempotent-ingestion
-    status: complete
+    status: in_progress
     created: 2026-03-26
     stories: 6
-    stories_complete: 6
+    stories_complete: 5
 
   SPEC-006:
     name: Plugin Lifecycle Management

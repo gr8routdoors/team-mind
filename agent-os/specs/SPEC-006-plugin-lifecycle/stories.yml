@@ -8,7 +8,9 @@ stories:
       Define EventFilter dataclass with optional plugins and doctypes lists.
       Add event_filter property to IngestObserver (default None = fire hose).
     status: passing
-    verified_by: tests/core/test_event_filter.py
+    verified_by:
+      - tests/core/test_event_filter.py
+      - tests/core/test_event_filter_semantic.py
 
   STORY-002:
     name: Filtered Observer Broadcast
@@ -17,7 +19,9 @@ stories:
       to each observer. Observers with no filter get all events. Observers with
       a filter get only matching events. Empty match list means observer is skipped.
     status: passing
-    verified_by: tests/core/test_event_filter.py
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/core/test_event_filter.py
 
   STORY-003:
     name: Plugin State Persistence Table
@@ -26,7 +30,9 @@ stories:
       config, event_filter, enabled flag, and registered_at. Persists dynamically
       registered plugins across restarts.
     status: passing
-    verified_by: tests/core/test_plugin_lifecycle.py
+    verified_by:
+      - tests/core/test_plugin_lifecycle.py
+      - tests/e2e/test_plugins.py
 
   STORY-004:
     name: Dynamic Registration MCP Tools
@@ -36,7 +42,9 @@ stories:
       the module path, instantiates the plugin, and persists to the table.
       Unregistration removes from registry and marks as disabled.
     status: passing
-    verified_by: tests/core/test_plugin_lifecycle.py
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/core/test_plugin_lifecycle.py
 
   STORY-005:
     name: Plugin Loader & Startup Recovery
@@ -45,7 +53,10 @@ stories:
       Import by module_path, instantiate with stored config, apply event_filter,
       and register with PluginRegistry. Failed loads are logged but don't block startup.
     status: passing
-    verified_by: tests/core/test_plugin_lifecycle.py
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/e2e/test_command_line.py
+      - tests/core/test_plugin_lifecycle.py
 
   STORY-006:
     name: Update Documentation
@@ -55,7 +66,7 @@ stories:
       key files), system overview (dynamic plugins), and SPEC-003 design
       (event_filter on observer, filtered Phase 2).
     status: passing
-    verified_by: null
+    verified_by: read against the code on 2026-12-26
 
 verification:
   criteria:
