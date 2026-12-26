@@ -626,7 +626,7 @@ Registered plugins exist in one of two states:
 
 **Key rule: no semantic types = no processing.** A registered plugin with no semantic type associations is available but idle. This is intentional — newly installed plugins don't automatically process all content. An admin must explicitly enable processing for specific semantic types.
 
-`["*"]` is a wildcard that opts the plugin into processing all semantic types (respecting media type filtering). It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides.
+`["*"]` is a wildcard that opts the plugin into processing all semantic types (respecting media type filtering). It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides, until the plugin is [unregistered](#runtime-registration-dynamic-plugins).
 
 ## Declaring Your Media Type Capabilities
 
@@ -700,6 +700,8 @@ Dynamically registered plugins:
 - Can be given other `semantic_types` or `supported_media_types` by calling `register_plugin` again, with the same `config` if they have one. The change counts from the next ingestion on, and what is left out stays as it is. To change anything else, unregister the plugin first.
 - Can be unregistered via `unregister_plugin(plugin_name)`
 - Can be listed via `list_plugins()`
+
+Core plugins can be unregistered too. Those that only have tools are back after a restart. The built-in Markdown plugin stays away until you register `team_mind_mcp.markdown.MarkdownPlugin`, and then keeps the settings that you give there. Give it `semantic_types`, such as `["*"]`, because without them it is idle like any other plugin. `~/.team-mind.toml` no longer counts for it.
 
 ### What happens on registration:
 - Your tools are added to the MCP tool catalog (visible to AI clients).

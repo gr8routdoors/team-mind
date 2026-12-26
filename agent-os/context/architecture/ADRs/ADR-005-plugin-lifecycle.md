@@ -82,7 +82,7 @@ CREATE TABLE registered_plugins (
 ```
 
 On startup, the system:
-1. Loads hardcoded "core" plugins (MarkdownPlugin, RetrievalPlugin, etc.) as today
+1. Loads hardcoded "core" plugins (MarkdownPlugin, RetrievalPlugin, etc.) as today. MarkdownPlugin is left out if the table has a row for it, which it gets when it is unregistered
 2. Reads `registered_plugins` table for dynamically-registered plugins
 3. Imports and instantiates each one
 4. Registers them with the `PluginRegistry`
@@ -148,5 +148,5 @@ Automatically discover plugins by scanning a `plugins/` directory.
 
 ### Neutral
 
-- Core plugins (Markdown, Retrieval, Ingestion, Discovery, Feedback, Lifecycle, Tenant) remain hardcoded in `cli.py`. The persistence table is for dynamically-added plugins only.
+- Core plugins (Markdown, Retrieval, Ingestion, Discovery, Feedback, Lifecycle, Tenant) remain hardcoded in `cli.py`. The persistence table is for dynamically-added plugins, and for the Markdown plugin once it was unregistered. The other core plugins are back after a restart, because Team Mind can't be managed without them.
 - The `EventFilter` model mirrors the existing filter patterns in `StorageAdapter` and `DoctypeDiscoveryPlugin` — consistent API design.

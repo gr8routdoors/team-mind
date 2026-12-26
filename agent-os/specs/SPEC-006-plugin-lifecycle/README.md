@@ -35,7 +35,7 @@ Transforms Team Mind's plugin system from a compile-time module registry to a ru
 | Opt-in event filtering | Mandatory vs opt-in | Backward compatible — existing observers get fire hose by default. |
 | Database persistence | DB vs config file | Single source of truth — DB is already our persistence layer. |
 | Module path loading | Path vs scanning vs entry points | Simplest to implement, uses Python's import system. Scanning layered on later. |
-| Core plugins stay hardcoded | All dynamic vs hybrid | Core plugins (Markdown, Retrieval, etc.) are always needed. No reason to make them dynamic. |
+| Core plugins stay hardcoded | All dynamic vs hybrid | Core plugins (Markdown, Retrieval, etc.) are needed from the start. They can still be unregistered. One that only has tools is back after a restart, and the Markdown plugin stays away until it is registered again. |
 
 ## Stories
 

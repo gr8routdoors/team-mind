@@ -168,6 +168,9 @@ semantic_types = ["*"]
 **Default behavior** (no config file): MarkdownPlugin registered with `semantic_types=["*"]`.
 This ensures backward-compatible out-of-the-box markdown ingestion without manual setup.
 
+The file and the default count until the plugin is unregistered with `unregister_plugin`. After that,
+it is away, or has what it was registered again with (SPEC-006).
+
 `pyproject.toml` requires Python >= 3.11 to use stdlib `tomllib` with no extra dependencies.
 
 ## Execution Plan

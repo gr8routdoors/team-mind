@@ -11,6 +11,8 @@ import pytest
 
 pytestmark = pytest.mark.asyncio
 
+MARKDOWN_PLUGIN = "team_mind_mcp.markdown.MarkdownPlugin"
+
 
 @pytest.fixture
 def log(tmp_path: Path) -> Path:
@@ -96,6 +98,55 @@ async def test_an_added_plugin_survives_a_restart_until_removed(team_mind):
     # And it stays gone
     async with team_mind.server() as client:
         assert "count_journal_entries" not in await client.tools()
+
+
+async def test_the_removed_markdown_plugin_stays_removed(team_mind, notes):
+    # Given a server whose built-in Markdown plugin was removed
+    (notes / "a.md").write_text("Alpha")
+    async with team_mind.server() as client:
+        await client.call("unregister_plugin", plugin_name="markdown_plugin")
+
+    # When the server starts again, then the plugin is still away
+    async with team_mind.server() as client:
+        assert "markdown_plugin" not in await _plugin_names(client)
+
+        # And when it is added again, then it works as before
+        await client.call(
+            "register_plugin", module_path=MARKDOWN_PLUGIN, semantic_types=["*"]
+        )
+        await client.ingest(notes)
+        assert len(await client.search("Alpha")) == 1
+
+
+async def test_the_markdown_plugin_keeps_its_changed_settings(team_mind, notes):
+    # Given the built-in Markdown plugin, added again for recipes only
+    (notes / "a.md").write_text("Alpha")
+    async with team_mind.server() as client:
+        await client.call("unregister_plugin", plugin_name="markdown_plugin")
+        await client.call(
+            "register_plugin", module_path=MARKDOWN_PLUGIN, semantic_types=["recipes"]
+        )
+
+    # When the server starts again, and files are ingested there and from the shell
+    async with team_mind.server() as client:
+        await client.ingest(notes)
+        team_mind.run("ingest", str(notes))
+
+        # Then it still receives nothing but recipes
+        assert await client.search("Alpha") == []
+        team_mind.run("ingest", str(notes), "--semantic-type", "recipes")
+        assert len(await client.search("Alpha")) == 1
+
+
+async def test_a_removed_core_tool_is_back_after_a_restart(team_mind):
+    # Given a server without the tools that manage plugins
+    async with team_mind.server() as client:
+        await client.call("unregister_plugin", plugin_name="lifecycle_plugin")
+        assert "register_plugin" not in await client.tools()
+
+    # When the server starts again, then they are there
+    async with team_mind.server() as client:
+        assert "register_plugin" in await client.tools()
 
 
 async def test_an_added_tool_can_read_stored_records(team_mind):

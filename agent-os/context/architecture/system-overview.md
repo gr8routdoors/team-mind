@@ -77,7 +77,7 @@ Registered plugins exist in one of two operational states:
 - **Available:** Plugin is registered, its tools are active and discoverable — but it has no semantic type associations, so it receives no ingestion traffic.
 - **Enabled:** Plugin has one or more semantic types configured (`["architecture_docs"]` or `["*"]` for wildcard). It processes ingestion bundles for those types, subject to its media type capabilities.
 
-This model ensures that newly installed plugins don't silently process all content. Activation requires an explicit admin action — associating semantic types with the plugin at registration time. The built-in Markdown plugin is enabled with `["*"]` when there is no `~/.team-mind.toml`; otherwise that file decides.
+This model ensures that newly installed plugins don't silently process all content. Activation requires an explicit admin action — associating semantic types with the plugin at registration time. The built-in Markdown plugin is enabled with `["*"]` when there is no `~/.team-mind.toml`; otherwise that file decides, until the plugin is unregistered. When it is registered again, the types given there count.
 
 ## Multi-Tenancy & Metadata Search (SPEC-010)
 

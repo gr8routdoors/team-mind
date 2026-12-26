@@ -13,7 +13,7 @@ Introduces the three-type model (semantic type, media type, record type) and sem
 - `semantic_types` field on `EventFilter` (observers can filter by semantic type).
 - `supported_media_types` property on `IngestProcessor` (declares parsing capabilities).
 - `semantic_types` and `supported_media_types` columns on `registered_plugins` table.
-- Registration-time semantic type configuration (to change it, register the plugin again with other types; for the built-in markdown plugin, edit `~/.team-mind.toml` and restart).
+- Registration-time semantic type configuration (to change it, register the plugin again with other types; for the built-in markdown plugin, edit `~/.team-mind.toml` and restart, or unregister it and register it again).
 - Pipeline routes to plugins registered for any of the bundle's semantic types, and to wildcard plugins.
 - Pipeline filters URIs within a bundle by plugin's supported media types.
 - `ingest_documents` MCP tool accepts a `semantic_types` list, and the CLI a repeatable `--semantic-type` flag.

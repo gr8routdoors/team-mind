@@ -91,6 +91,21 @@ def _open_database(db_path: Path) -> TenantStorageManager:
     return tenant_manager
 
 
+def _register_markdown_plugin(
+    tenant_manager: TenantStorageManager, registry: PluginRegistry
+) -> None:
+    """Register the built-in Markdown plugin with the settings in the config file.
+
+    Once it was removed with ``unregister_plugin``, the stored record of it counts
+    instead: it stays away, or comes with the settings that it was added again with.
+    """
+    plugin = MarkdownPlugin(tenant_manager)
+    if tenant_manager.has_plugin_record(plugin.name):
+        return
+    semantic_types = load_cli_config().get(plugin.name, {}).get("semantic_types")
+    registry.register(plugin, semantic_types=semantic_types)
+
+
 async def run_server(db_path: Path) -> int:
     """Initializes the database, registers plugins, and starts the MCP stdio loop."""
     print(f"Team Mind MCP Server initializing... (DB: {db_path})", file=sys.stderr)
@@ -100,8 +115,6 @@ async def run_server(db_path: Path) -> int:
     gateway = MCPGateway()
 
     # Register core plugins
-    config = load_cli_config()
-    markdown_plugin = MarkdownPlugin(tenant_manager)
     retrieval_plugin = DocumentRetrievalPlugin(tenant_manager, gateway.registry)
     ingestion_plugin = IngestionPlugin(gateway.registry, tenant_manager=tenant_manager)
 
@@ -110,8 +123,7 @@ async def run_server(db_path: Path) -> int:
     lifecycle_plugin = LifecyclePlugin(gateway.registry, tenant_manager)
     tenant_plugin = TenantPlugin(tenant_manager)
 
-    markdown_semantic_types = config.get("markdown_plugin", {}).get("semantic_types")
-    gateway.registry.register(markdown_plugin, semantic_types=markdown_semantic_types)
+    _register_markdown_plugin(tenant_manager, gateway.registry)
     gateway.registry.register(retrieval_plugin)
     gateway.registry.register(ingestion_plugin)
     gateway.registry.register(discovery_plugin)
@@ -136,8 +148,7 @@ async def run_server(db_path: Path) -> int:
 def _register_ingesting_plugins(tenant_manager: TenantStorageManager) -> PluginRegistry:
     """Set up the plugins that store documents, for a command that needs them."""
     registry = MCPGateway().registry
-    semantic_types = load_cli_config().get("markdown_plugin", {}).get("semantic_types")
-    registry.register(MarkdownPlugin(tenant_manager), semantic_types=semantic_types)
+    _register_markdown_plugin(tenant_manager, registry)
     load_persisted_plugins(tenant_manager, registry)
     return registry
 
