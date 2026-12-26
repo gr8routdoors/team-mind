@@ -31,6 +31,9 @@ class StorageAdapter:
 
     def _get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
+        # Otherwise a transaction that outgrows SQLite's cache locks out every other
+        # program that wants to read, until it ends.
+        conn.execute("PRAGMA cache_spill = OFF")
         conn.enable_load_extension(True)
         try:
             sqlite_vec.load(conn)
