@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
-from team_mind_mcp.sent_texts import forgetting_what_is_undone, note_stored
+from team_mind_mcp.sent_texts import note_stored
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -241,7 +241,7 @@ class StorageAdapter:
             raise RuntimeError("Database not initialized")
 
         if not self._in_step:
-            with forgetting_what_is_undone(), self._conn:
+            with self._conn:
                 # Taking the write lock at once makes another program's write wait
                 # its turn, where a later upgrade of the lock could fail.
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -258,8 +258,7 @@ class StorageAdapter:
         self._require_open_step()
         self._conn.execute("SAVEPOINT inner_step")
         try:
-            with forgetting_what_is_undone():
-                yield
+            yield
         except BaseException:
             if self._conn.in_transaction:
                 self._conn.execute("ROLLBACK TO inner_step")
@@ -318,7 +317,7 @@ class StorageAdapter:
                 ),
             )
             doc_id = cursor.fetchone()[0]
-            note_stored(self, uri, plugin, doc_id)
+            note_stored(self, uri, plugin)
             return doc_id
 
     def save_payload(
@@ -377,7 +376,7 @@ class StorageAdapter:
                 (doc_id, initial_score, decay_half_life_days),
             )
             if parent_id is None:
-                note_stored(self, uri, plugin, doc_id)
+                note_stored(self, uri, plugin)
 
             return doc_id
 
@@ -439,7 +438,7 @@ class StorageAdapter:
             ),
         )
         if parent_id is None and old_parent_id is None:
-            note_stored(self, uri, plugin, doc_id)
+            note_stored(self, uri, plugin)
 
     def update_payload(
         self,
@@ -618,7 +617,7 @@ class StorageAdapter:
                 (doc_id, initial_score, decay_half_life_days),
             )
             if parent_id is None:
-                note_stored(self, uri, plugin, doc_id)
+                note_stored(self, uri, plugin)
 
             return doc_id
 
@@ -681,6 +680,8 @@ class StorageAdapter:
         Cascades to children: if a matching document is a parent, all its child
         segments (weights, vectors, document rows) are also deleted.
 
+        A text that was sent in moves to what is left there of the plugin.
+
         Returns the total number of documents deleted (parents + children).
         Used by plugins to wipe old chunks before re-ingesting an updated document.
         """
@@ -697,6 +698,7 @@ class StorageAdapter:
 
             if not doc_ids:
                 return 0
+            sent_text = self.read_sent_text(uri)
 
             # Collect child IDs for any parent documents
             all_ids = list(doc_ids)
@@ -723,6 +725,8 @@ class StorageAdapter:
                 f"DELETE FROM documents WHERE id IN ({placeholders})",
                 all_ids,
             )
+            if sent_text is not None:
+                self.keep_sent_text(uri, plugin, sent_text, replace=False)
 
             return len(all_ids)
 
@@ -732,6 +736,7 @@ class StorageAdapter:
         If parent (has children): cascades — deletes all children then parent.
         If segment (has parent_id): surgical — deletes only this segment.
         If standalone: deletes just this document.
+        A text that was sent in moves to what is left there of the plugin.
 
         Returns total count of deleted documents. Returns 0 if doc_id not found.
         """
@@ -741,10 +746,13 @@ class StorageAdapter:
         with self.transaction():
             # Check if the document exists
             row = self._conn.execute(
-                "SELECT id FROM documents WHERE id = ?", (doc_id,)
+                "SELECT uri, plugin, json_extract(metadata, ?) "
+                "FROM documents WHERE id = ?",
+                (f"$.{SENT_TEXT}", doc_id),
             ).fetchone()
             if row is None:
                 return 0
+            uri, plugin, sent_text = row
 
             # Find any children of this document
             child_cursor = self._conn.execute(
@@ -768,6 +776,8 @@ class StorageAdapter:
                 f"DELETE FROM documents WHERE id IN ({placeholders})",
                 all_ids,
             )
+            if sent_text is not None:
+                self.keep_sent_text(uri, plugin, sent_text, replace=False)
 
             return len(all_ids)
 
@@ -1305,13 +1315,6 @@ class StorageAdapter:
             (f"$.{SENT_TEXT}", uri, SENT_TEXT),
         ).fetchone()
         return row and row[0]
-
-    def has_document(self, doc_id: int) -> bool:
-        """Whether a document is stored under an id."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        row = self._conn.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,))
-        return row.fetchone() is not None
 
     def find_root_documents(self, uri: str) -> list[int]:
         """Return the ids of the documents stored under a URI, oldest first.

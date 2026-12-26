@@ -21,10 +21,15 @@ class _Plugin(IngestProcessor):
         self.adds_before_it_removes = False
         self.stores_a_draft_first = False
         self.first_try_fails = False
+        self.marks_its_progress = False
         self.problem = None
 
     async def process_bundle(self, bundle) -> list[IngestionEvent]:
         for uri in bundle.uris:
+            if self.marks_its_progress:
+                mark = bundle.storage.save_payload(
+                    uri, {}, [0.0] * 768, self.name, "progress"
+                )
             text = bundle.contents.get(uri, "the file")
             if self.stores_a_draft_first:
                 self._store(bundle.storage, uri, {"made_from": text})
@@ -35,6 +40,9 @@ class _Plugin(IngestProcessor):
                 bundle.failures[uri] = self.problem
                 return []
             self._store(bundle.storage, uri, {"made_from": text})
+            if self.marks_its_progress:
+                bundle.storage.update_metadata(mark, {"done": True})
+                bundle.storage.delete_by_id(mark)
             if self.problem == "raises":
                 raise RuntimeError("broken")
             if self.problem:
@@ -157,6 +165,48 @@ async def test_a_text_outlives_the_record_that_the_plugin_replaced(
 
     # Then the newer text is kept with the new record
     assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
+
+
+@pytest.mark.asyncio
+async def test_a_text_outlives_a_record_of_the_plugins_progress(
+    storage, plugin, ingest
+):
+    # Given a plugin that stores its progress next to its record for a while
+    plugin.marks_its_progress = True
+
+    # When a text is sent in
+    await ingest(NOTE, "First")
+
+    # Then the text is kept with the record that is left
+    assert _made_from_and_kept(storage, NOTE) == [("First", "First")]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_of_texts_does_not_bring_back_a_replaced_one(
+    storage, plugin, tmp_path
+):
+    # Given a batch of texts, where the plugin takes long over the second
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+    registry = PluginRegistry()
+    registry.register(plugin, semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+    plugin.seconds_to_work = {"Second": 0.1}
+    texts = {uri: "First", NOTE: "Second"}
+    types = dict.fromkeys(texts, "text/plain")
+    batch = asyncio.create_task(
+        pipeline.ingest(list(texts), contents=texts, declared_media_types=types)
+    )
+    while not storage.lookup_existing_docs(uri, "notes", "note"):
+        await asyncio.sleep(0)
+
+    # When the first address is ingested from its file meanwhile
+    await pipeline.ingest([uri])
+    assert not batch.done()
+    await batch
+
+    # Then the end of the batch leaves the file's record as it is
+    assert _made_from_and_kept(storage, uri) == [("the file", None)]
 
 
 @pytest.mark.parametrize("first_source", ["First", None], ids=["text", "file"])

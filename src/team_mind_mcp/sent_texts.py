@@ -7,7 +7,7 @@ match, whichever ingest ends first.
 """
 
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
@@ -39,100 +39,57 @@ class Ingest:
         self._texts = texts
         # The text kept under each URI when the plugin started, or last stored it
         self._kept = {uri: storage.read_sent_text(uri) for uri in uris}
-        # Every document that the plugin stored, with its URI
-        self._stored: list[tuple[str, int]] = []
-        self._has_ended = False
+        self._stored: set[str] = set()
+        # A task that the plugin started for this ingest can serve a later one too.
+        self.has_ended = False
 
-    def add_document(
-        self, storage: "StorageAdapter", uri: str, plugin: str, doc_id: int
-    ) -> None:
-        """Note that a document is being stored, inside the storage's transaction."""
-        if self._has_ended or storage is not self._storage or plugin != self._plugin:
+    def add_document(self, storage: "StorageAdapter", uri: str, plugin: str) -> None:
+        """Keep the text with a document that is being stored, in its transaction."""
+        if self.has_ended or storage is not self._storage or plugin != self._plugin:
             return
         if uri not in self._kept:
             return
-        self._stored.append((uri, doc_id))
+        self._stored.add(uri)
         kept = storage.read_sent_text(uri)
         if uri not in self._texts:
             self._kept[uri] = kept
         elif kept != self._texts[uri]:
             storage.keep_sent_text(uri, plugin, self._texts[uri])
 
-    @contextmanager
-    def forgetting_what_is_undone(self) -> Iterator[None]:
-        """Take the documents back that were noted in a transaction that failed."""
-        count = len(self._stored)
-        try:
-            yield
-        except BaseException:
-            del self._stored[count:]
-            raise
-
     def finish(self, reported: set[str], failures: Mapping[str, str]) -> None:
         """Settle which text is kept, after the plugin is done.
 
         A text sent in earlier is dropped once the plugin reports that it stored the
         URI's content from the source. No report can mean that the source couldn't be
-        read, and then the text may be the only copy. A text that another ingest
-        stored meanwhile belongs to its record, so it stays.
+        read, and then the text may be the only copy. A text that was sent in now is
+        also kept if the plugin skipped it, because it had stored the same before.
+        What another ingest did to the text meanwhile belongs to its record, and stays.
 
         Args:
             reported: The URIs that the plugin says it stored.
             failures: The URIs that it couldn't store.
         """
-        stored = self._end()
         for uri, before in self._kept.items():
             text = self._texts.get(uri)
             if uri in failures or (text is None and uri not in reported):
                 continue
-            if text is not None and uri in stored:
-                continue
+            if text is not None and uri in self._stored:
+                continue  # Done, together with the record.
             if text == before:
                 continue  # Nothing to change, so other programs needn't wait.
             with self._storage.transaction():
                 if self._storage.read_sent_text(uri) == before:
                     self._storage.keep_sent_text(uri, self._plugin, text)
 
-    def fail(self) -> None:
-        """Keep the texts with whatever was stored before the plugin raised.
-
-        Where it stored nothing, an earlier text still fits what is there, and stays.
-        """
-        stored = self._end()
-        for uri, text in self._texts.items():
-            if uri not in stored:
-                self._storage.keep_sent_text(uri, self._plugin, text, replace=False)
-
-    def _end(self) -> dict[str, int]:
-        """Return the last document that was stored under each URI.
-
-        A text can have been kept with an older document that the plugin removed
-        since. It is put back here.
-        """
-        self._has_ended = True
-        stored = dict(self._stored)
-        for uri, doc_id in stored.items():
-            if uri not in self._texts or self._storage.read_sent_text(uri) is not None:
-                continue
-            if self._storage.has_document(doc_id):
-                self._storage.keep_sent_text(uri, self._plugin, self._texts[uri])
-        return stored
-
 
 _current: ContextVar[Ingest | None] = ContextVar("current_ingest", default=None)
 
 
-def note_stored(storage: "StorageAdapter", uri: str, plugin: str, doc_id: int) -> None:
+def note_stored(storage: "StorageAdapter", uri: str, plugin: str) -> None:
     """Tell the ingest that is running, if any, that a document is being stored."""
     ingest = _current.get()
     if ingest is not None:
-        ingest.add_document(storage, uri, plugin, doc_id)
-
-
-def forgetting_what_is_undone() -> AbstractContextManager[None]:
-    """Make the ingest that is running forget what a failed transaction stored."""
-    ingest = _current.get()
-    return nullcontext() if ingest is None else ingest.forgetting_what_is_undone()
+        ingest.add_document(storage, uri, plugin)
 
 
 @contextmanager
@@ -143,3 +100,4 @@ def ingesting(ingest: Ingest) -> Iterator[None]:
         yield
     finally:
         _current.reset(token)
+        ingest.has_ended = True

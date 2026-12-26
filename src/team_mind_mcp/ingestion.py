@@ -375,12 +375,8 @@ class IngestionPipeline:
         if bundle.storage is None:
             return await processor.process_bundle(bundle)
         ingest = Ingest(bundle.storage, processor.name, bundle.uris, bundle.contents)
-        try:
-            with ingesting(ingest):
-                events = await processor.process_bundle(bundle)
-        except BaseException:
-            ingest.fail()
-            raise
+        with ingesting(ingest):
+            events = await processor.process_bundle(bundle)
         reported = {uri for event in events or [] for uri in event.uris}
         ingest.finish(reported, bundle.failures)
         return events
