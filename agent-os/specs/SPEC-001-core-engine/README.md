@@ -2,20 +2,20 @@
 
 ## Overview
 
-The Core Information Architecture establishes the foundational "Team Mind" knowledge base. It builds an extensible MCP Server gateway, an event-driven resource bundle ingestion pipeline, an embedded SQLite storage abstraction for vectors and documents, and a foundational Markdown plugin that powers semantic search and full-document context retrieval for AI tooling.
+The Core Information Architecture establishes the foundational "Team Mind" knowledge base. It builds an extensible MCP Server gateway, a resource bundle ingestion pipeline, an embedded SQLite storage abstraction for vectors and documents, and a foundational Markdown plugin that powers semantic search and full-document context retrieval for AI tooling.
 
 ## Scope
 
 **In scope:**
 - Base Python MCP Server allowing client connections.
 - Plugin registration and tool-routing system.
-- Bundle-based broadcast ingestion loop.
+- Bundle-based ingestion pipeline that hands the URIs to the enabled processors.
 - Abstract storage layer backed natively by SQLite (with `sqlite-vec` + JSON).
 - A basic Markdown semantic plugin that provides fast vector search.
-- A dedicated Document Retrieval plugin that resolves and fetches live file content from Pointers (URIs).
+- A dedicated Document Retrieval plugin that fetches the content behind Pointers (URIs), live or from the stored copy.
 
 **Out of scope:**
-- The Librarian validation pipeline (reserved for SPEC-002).
+- The Librarian validation pipeline (retired in ADR-006; SPEC-007 seeds reliability scores instead).
 - Native MS Teams / Chat integrations (reserved for future specs).
 - Complex domain plugins like AST parsers or Metric aggregators.
 - Enterprise MongoDB migration.
@@ -23,7 +23,7 @@ The Core Information Architecture establishes the foundational "Team Mind" knowl
 ## Context
 
 **References:**
-- `agent-os/context/architecture/system-overview.md` — Explains the broadcast pipeline and pluggable model.
+- `agent-os/context/architecture/system-overview.md` — Explains the ingestion pipeline and pluggable model.
 - `agent-os/product/mission.md` — The guiding philosophy of token-optimized, precision retrieval.
 
 **Standards:**

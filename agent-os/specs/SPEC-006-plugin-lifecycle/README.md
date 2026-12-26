@@ -19,7 +19,7 @@ Transforms Team Mind's plugin system from a compile-time module registry to a ru
 - File system plugin discovery (scanning a `plugins/` directory) — deferred to future spec.
 - Plugin sandboxing or dependency isolation.
 - Plugin marketplace or distribution mechanism.
-- Hot-reloading (updating a plugin's code without unregister/re-register).
+- Hot-reloading (a change to a plugin's code takes effect after a restart).
 
 ## Context
 

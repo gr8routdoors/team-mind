@@ -12,7 +12,7 @@ This spec adds runtime plugin management: dynamic registration/unregistration, f
 | IngestObserver | Plugin Interface | **Extended** — `event_filter` property (default None = fire hose). |
 | IngestionPipeline | Event Loop | **Extended** — Phase 2 applies filters per observer. |
 | registered_plugins | Storage | **New** — Table persisting dynamic plugin roster. |
-| PluginRegistry | Core Manager | **Extended** — `unregister()` method, loader integration. |
+| PluginRegistry | Core Manager | **Extended** — `unregister()` method, and an event filter that can be given at registration. |
 | LifecyclePlugin | Plugin | **New** — MCP tools for register/unregister/list. |
 | PluginLoader | Utility | **New** — Imports and instantiates plugins from module paths. |
 
@@ -25,13 +25,14 @@ This spec adds runtime plugin management: dynamic registration/unregistration, f
 class EventFilter:
     plugins: list[str] | None = None
     record_types: list[str] | None = None
+    semantic_types: list[str] | None = None  # SPEC-008
 ```
 
 Matching semantics (same as all our other filters):
 - `None` = no filter on this dimension (match all)
 - `[]` = match nothing
-- `["a", "b"]` = match if value in list
-- Both set = intersection (must match both)
+- `["a", "b"]` = match if value in list (for semantic types: if any of the event's is in it)
+- Several set = intersection (must match all of them)
 
 ### registered_plugins table
 
@@ -42,6 +43,8 @@ CREATE TABLE registered_plugins (
     module_path TEXT NOT NULL,
     config JSON,
     event_filter JSON,
+    semantic_types JSON,         -- SPEC-008
+    supported_media_types JSON,  -- SPEC-008
     enabled INTEGER DEFAULT 1,
     registered_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -76,13 +79,15 @@ Phase 2 (updated):
 ### Dynamic Registration Flow
 
 ```
-1. Admin calls register_plugin(module_path, config?, event_filter?)
+1. Admin calls register_plugin(module_path, config?, event_filter?, semantic_types?,
+   supported_media_types?)
 2. LifecyclePlugin validates module_path is importable
 3. LifecyclePlugin instantiates the plugin class with its config, and with the
    storage if the constructor takes it; a config that doesn't fit is an error
 4. PluginRegistry.register(plugin) — tools, processor, observer all routed
 5. Persisted to registered_plugins table
-6. Plugin is now live — tools visible, ingestion active
+6. Plugin is now live — tools visible, and ingestion active if semantic_types
+   were given (SPEC-008)
 ```
 
 ### Startup Recovery Flow
@@ -108,30 +113,32 @@ The `ingest` command does the same, so these plugins take part in what the comma
 register_plugin(
     module_path: str,          # e.g., "my_plugins.travel.TravelPlugin"
     config?: dict,             # Plugin-specific config passed to constructor
-    event_filter?: {           # Optional subscription filter
+    event_filter?: {           # For an observer: replaces the filter it declares
         plugins?: list[str],
         record_types?: list[str],
         semantic_types?: list[str]
     },
     semantic_types?: list[str],        # SPEC-008
     supported_media_types?: list[str]  # SPEC-008
-) -> {status, plugin_name, tools_registered}
+) -> {status, plugin_name, plugin_type, tools_registered, semantic_types}
 
 unregister_plugin(
-    plugin_name: str
-) -> {status, tools_removed}
+    plugin_name: str           # Also a core plugin, which is back after a restart
+) -> {status, plugin_name, tools_removed}  # Status is "unregistered" for an unknown name too
 
-list_plugins() -> list[{
-    name, plugin_type, module_path, enabled,
-    event_filter, registered_at, tools
+list_plugins() -> list[{       # Core plugins too, but none that were unregistered
+    name, plugin_type, tools,
+    source,                    # Always "runtime"
+    event_filter?              # Only for a plugin that is nothing but an observer
 }]
 ```
 
 ### PluginRegistry (extended)
 
 ```python
-def unregister(self, plugin_name: str) -> None:
-    """Remove a plugin from all internal collections. Does not delete data."""
+def unregister(self, plugin_name: str) -> list[str]:
+    """Remove a plugin from all internal collections. Does not delete data.
+    Returns list of removed tool names."""
 ```
 
 ## Execution Plan
@@ -143,7 +150,7 @@ def unregister(self, plugin_name: str) -> None:
 - *Stories:* STORY-001, STORY-002
 
 ### Task 2: Persistence Table
-- Create registered_plugins table in StorageAdapter.initialize().
+- Create registered_plugins table in TenantStorageManager.initialize(), which keeps it in `system.sqlite` (since SPEC-010).
 - CRUD methods for plugin records.
 - *Stories:* STORY-003
 

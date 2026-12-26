@@ -8,8 +8,8 @@ Platform-managed relevance weighting that combines usage feedback signals with t
 
 | Component | Type | Change |
 |-----------|------|--------|
-| doc_weights table | Storage | **New** — Separate table for usage scores, timestamps, tombstone flags. |
-| DoctypeSpec | Data Model | **Extended** — Optional `decay_half_life_days` field. |
+| doc_weights table | Storage | **New** — Separate table for usage scores, signal counts, timestamps, tombstone flags. |
+| RecordTypeSpec | Data Model | **Extended** — Optional `decay_half_life_days` field. |
 | StorageAdapter | Abstraction | **Extended** — Weight row creation on save, composite scoring on retrieval. |
 | FeedbackPlugin | Plugin | **New** — ToolProvider exposing `provide_feedback` MCP tool. |
 | PluginRegistry | Core Manager | **Unchanged** — FeedbackPlugin registers like any other ToolProvider. |
@@ -82,11 +82,11 @@ Key observations:
 
 The Python re-ranking approach is a viable fallback but offers no performance advantage and adds code complexity. Keep it as a documented alternative in case future sqlite-vec versions change the MATCH operator behavior.
 
-**For STORY-005 implementation, use this query pattern:**
+**Searches use this query pattern (STORY-005). `retrieve_by_vector_similarity` in `src/team_mind_mcp/storage.py` has the whole query:**
 ```sql
-SELECT d.id, d.uri, d.plugin, d.doctype, d.metadata, v.distance,
+SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, v.distance,
        COALESCE(w.usage_score, 0.0) AS usage_score,
-       (v.distance - COALESCE(w.usage_score, 0.0) * :weight_influence) AS final_rank
+       (v.distance - COALESCE(w.usage_score, 0.0) * :weight_influence * decay_factor) AS final_rank
 FROM vec_documents v
 JOIN documents d ON v.id = d.id
 LEFT JOIN doc_weights w ON d.id = w.doc_id
@@ -95,13 +95,14 @@ WHERE v.embedding MATCH ? AND k = ?
       SELECT d.id FROM documents d LEFT JOIN doc_weights w ON d.id = w.doc_id
       WHERE COALESCE(w.tombstoned, 0) = 0
         [AND d.plugin IN (...)]
-        [AND d.doctype IN (...)]
+        [AND d.record_type IN (...)]
+        [AND ... for each metadata filter (SPEC-010)]
   )
 ORDER BY final_rank ASC
 LIMIT ?
 ```
 
-The conditions stand in the subquery, because a condition outside it applies only after the nearest `k` are picked. Hidden or filtered-out records would then use up those places. `k` is 4 times the limit, so a well-rated record can pass nearer ones.
+The conditions stand in the subquery, because a condition outside it applies only after the nearest `k` are picked. Hidden or filtered-out records would then use up those places. `k` is 4 times the limit, but at most 4096, so a well-rated record can pass nearer ones. A limit above 4096 is refused.
 
 ## Data Model
 
@@ -111,8 +112,9 @@ The conditions stand in the subquery, because a condition outside it applies onl
 CREATE TABLE doc_weights (
     doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
     usage_score REAL DEFAULT 0.0,
-    last_accessed TEXT,
-    created_at TEXT NOT NULL,
+    signal_count INTEGER DEFAULT 0,
+    last_accessed TEXT,             -- time of the last feedback
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
     tombstoned INTEGER DEFAULT 0,
     decay_half_life_days REAL
 );
@@ -120,40 +122,45 @@ CREATE TABLE doc_weights (
 CREATE INDEX idx_doc_weights_tombstoned ON doc_weights(tombstoned);
 ```
 
-### DoctypeSpec extension
+### RecordTypeSpec extension
 
 ```python
 @dataclass
-class DoctypeSpec:
+class RecordTypeSpec:
     name: str
     description: str
     schema: dict = field(default_factory=dict)
     plugin: str = ""
     decay_half_life_days: float | None = None  # None = no decay
+    default_reliability: float | None = None   # 0.0 to 1.0, the starting score (SPEC-007)
+    submittable: bool = False                  # Callers can send such records in (SPEC-012)
+    embed_source: list[str] | None = None      # Payload fields whose text is embedded (SPEC-012)
 ```
 
 ## Signal Model
 
 | Signal | Value | Behavior |
 |--------|-------|----------|
-| Strong promote | +3 to +5 | Significantly boost usage_score |
-| Soft positive | +1 | Mild boost |
-| Soft negative | -1 | Mild demotion |
-| Strong demote | -3 to -5 | Significantly lower usage_score |
-| Tombstone | flag | Set tombstoned=1, excluded from all results |
+| Strong promote | +3 to +5 | Pulls usage_score far up |
+| Soft positive | +1 | Pulls usage_score towards +1 |
+| Soft negative | -1 | Pulls usage_score towards -1 |
+| Strong demote | -3 to -5 | Pulls usage_score far down |
+| Tombstone | flag | Set tombstoned=1, excluded from all search results |
 | Un-tombstone | flag | Set tombstoned=0, document re-enters results |
+
+Signals are averaged, not added up (STORY-007). A new record has a `signal_count` of 0 and a starting `usage_score`: the caller's `reliability_hint`, or else the record type's `default_reliability`, or else 0.0 (since SPEC-007). Every signal raises `signal_count` by one. The first is added to the starting score, and each later one moves the score by `(signal - usage_score) / signal_count`. So a signal of +1 lowers a score of 4. The score always stays from -5 to +5. A signal that is sent along with a tombstone flag counts too, even a 0.
 
 ## Composite Scoring Formula
 
 ```
 effective_score = usage_score * decay_factor
 decay_factor = 0.5 ^ (days_since_creation / decay_half_life_days)
-    (if decay_half_life_days is NULL, decay_factor = 1.0)
+    (if decay_half_life_days is NULL or not above 0, decay_factor = 1.0)
 
 final_rank = vector_distance - (effective_score * weight_influence)
 ```
 
-Lower `final_rank` is better (closer match + higher weight). The `weight_influence` constant controls how much weight affects ranking relative to vector distance.
+Lower `final_rank` is better (closer match + higher weight). The `weight_influence` constant (0.1) controls how much weight affects ranking relative to vector distance.
 
 ## MCP Tool
 
@@ -162,21 +169,22 @@ provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombsto
 ```
 
 - `signal`: integer from -5 to +5
-- `reason`: optional freeform text for audit trail
-- `tombstone`: if true, sets tombstoned flag regardless of signal value
-- Returns confirmation with the new usage_score
+- `reason`: optional freeform text, which is repeated in the reply and not stored
+- `tombstone`: if true, sets tombstoned flag regardless of signal value; if false, clears it
+- Returns confirmation with the new usage_score, signal_count and tombstoned flag
+- Fails for a document without a weight row, such as a segment parent (SPEC-011)
 
 ## Execution Plan
 
-### Task 1: Spike (MUST complete before Tasks 2-6)
+### Task 1: Spike (MUST complete before Tasks 2-4)
 - Build benchmark test file.
-- Test all three scoring approaches.
+- Test both scoring approaches against the baseline.
 - Write recommendation.
 - *Stories:* STORY-001
 
-### Task 2: Weights Table + DoctypeSpec Extension
+### Task 2: Weights Table + RecordTypeSpec Extension
 - Create doc_weights table in StorageAdapter.initialize().
-- Add decay_half_life_days to DoctypeSpec.
+- Add decay_half_life_days to RecordTypeSpec.
 - Auto-create weight row on save_payload.
 - *Stories:* STORY-002, STORY-004
 
