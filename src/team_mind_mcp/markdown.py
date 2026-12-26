@@ -7,8 +7,9 @@ from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.media_types import get_media_type
-from team_mind_mcp.retrieval import without_full_text
+from team_mind_mcp.retrieval import TENANT_IDS_OPTION, without_full_text
 from team_mind_mcp.sources import read_source
+from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     RecordValidationError,
     validate_record,
@@ -28,8 +29,8 @@ logger = logging.getLogger(__name__)
 class MarkdownPlugin(ToolProvider, IngestProcessor):
     """Parses markdown resources, generates embeddings, and exposes semantic search."""
 
-    def __init__(self, storage: StorageAdapter | None):
-        self.storage = storage
+    def __init__(self, tenant_manager: TenantStorageManager):
+        self.tenant_manager = tenant_manager
 
     @property
     def name(self) -> str:
@@ -85,7 +86,10 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         return [
             Tool(
                 name="semantic_search",
-                description="Search the knowledge base using semantic document similarity.",
+                description=(
+                    "Search the knowledge base using semantic document similarity. "
+                    "Each result names the tenant that it belongs to."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -107,6 +111,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                             "items": {"type": "string"},
                             "description": "Filter results to these document types only.",
                         },
+                        "tenant_ids": TENANT_IDS_OPTION,
                     },
                     "required": ["query"],
                 },
@@ -121,16 +126,17 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         if not query:
             raise ValueError("Query is required for semantic_search")
 
-        limit = arguments.get("limit", 5)
-        plugins_filter = arguments.get("plugins")
-        record_types_filter = arguments.get("record_types")
-
+        limit = int(arguments.get("limit", 5))
         vector = _mock_embed(query)
-        results = self.storage.retrieve_by_vector_similarity(
-            vector,
+        results = self.tenant_manager.query_across_tenants(
+            lambda storage: storage.retrieve_by_vector_similarity(
+                vector,
+                limit=limit,
+                plugins=arguments.get("plugins"),
+                record_types=arguments.get("record_types"),
+            ),
+            tenant_ids=arguments.get("tenant_ids"),
             limit=limit,
-            plugins=plugins_filter,
-            record_types=record_types_filter,
         )
 
         # Format the SQLite results into an MCP TextContent response

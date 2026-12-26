@@ -150,17 +150,18 @@ class TenantStorageManager:
 
     def query_across_tenants(
         self,
-        tenant_ids: list[str],
         query_fn: Callable[[StorageAdapter], list[dict]],
-        limit: int,
         sort_key: str = "final_rank",
+        sort_descending: bool = False,
+        tenant_ids: list[str] | None = None,
+        limit: int | None = None,
     ) -> list[dict]:
         """Scatter-gather: run query_fn on each tenant shard, merge results."""
 ```
 
 **Connection management:**
 - Tenant databases are opened lazily on first access.
-- An LRU eviction policy closes idle connections to bound memory usage.
+- An LRU eviction policy closes idle connections to bound memory usage. An adapter that an ingestion is using is never closed.
 - The default tenant (`"default"`) is auto-created on first startup if it doesn't exist.
 
 ### 5. Single-Tenant Query (Common Case)

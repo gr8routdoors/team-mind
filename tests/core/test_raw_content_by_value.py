@@ -16,6 +16,7 @@ from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import IngestProcessor, MCPGateway, PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 # ---------------------------------------------------------------------------
@@ -44,12 +45,13 @@ class _TrackingProcessor(IngestProcessor):
         return [IngestionEvent(plugin=self.name, record_type="doc", uris=bundle.uris)]
 
 
-def _markdown_gateway() -> tuple[IngestionPlugin, StorageAdapter]:
-    """A gateway wiring MarkdownPlugin as a wildcard processor over :memory: SQLite."""
+def _markdown_gateway(
+    tenants: TenantStorageManager,
+) -> tuple[IngestionPlugin, StorageAdapter]:
+    """A gateway wiring MarkdownPlugin as a wildcard processor for one tenant."""
     gateway = MCPGateway()
-    storage = StorageAdapter(":memory:")
-    storage.initialize()
-    md = MarkdownPlugin(storage)
+    storage = tenants.get_adapter("default")
+    md = MarkdownPlugin(tenants)
     gateway.registry.register(md, semantic_types=["*"])
     plugin = IngestionPlugin(gateway.registry, storage=storage)
     return plugin, storage
@@ -67,10 +69,10 @@ def _uris_in_storage(storage: StorageAdapter) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_ac001_inline_content_processed_without_fetch() -> None:
+async def test_ac001_inline_content_processed_without_fetch(tenants) -> None:
     """AC-001: inline content on a non-fetchable uri is processed with no fetch."""
     # Given a non-fetchable uri carrying inline markdown content
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     documents = [
         {
             "uri": "mem://note/1",
@@ -101,10 +103,10 @@ async def test_ac001_inline_content_processed_without_fetch() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ac002_content_without_media_type_rejected() -> None:
+async def test_ac002_content_without_media_type_rejected(tenants) -> None:
     """AC-002: content present but no media_type is rejected; nothing is written."""
     # Given an inline item with content but no media_type
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     documents = [{"uri": "mem://note/2", "content": "Some body text."}]
 
     # When ingestion runs
@@ -123,10 +125,10 @@ async def test_ac002_content_without_media_type_rejected() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ac003_mixed_batch_uri_and_inline(tmp_path) -> None:
+async def test_ac003_mixed_batch_uri_and_inline(tmp_path, tenants) -> None:
     """AC-003: a URI-only item is fetched; an inline item uses provided content."""
     # Given one fetchable URI-only item and one inline item
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     md_file = tmp_path / "on_disk.md"
     md_file.write_text("Disk paragraph.")
     inline_uri = "mem://note/3"
@@ -160,10 +162,10 @@ async def test_ac003_mixed_batch_uri_and_inline(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_ac004_uri_is_identity_key_for_inline() -> None:
+async def test_ac004_uri_is_identity_key_for_inline(tenants) -> None:
     """AC-004: re-ingesting the same uri with new content updates, not duplicates."""
     # Given an inline item first ingested under mem://note/42
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     uri = "mem://note/42"
 
     await plugin.call_tool(
@@ -242,9 +244,9 @@ async def test_ac005_media_type_filtering_applies_to_inline() -> None:
 
 
 @pytest.mark.asyncio
-async def test_declared_media_type_ignores_case_and_parameters() -> None:
+async def test_declared_media_type_ignores_case_and_parameters(tenants) -> None:
     # Given inline markdown whose media type carries a charset and capitals
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
 
     # When it is ingested
     await plugin.call_tool(
@@ -266,9 +268,9 @@ async def test_declared_media_type_ignores_case_and_parameters() -> None:
 
 
 @pytest.mark.asyncio
-async def test_inline_content_nobody_accepts_is_reported() -> None:
+async def test_inline_content_nobody_accepts_is_reported(tenants) -> None:
     # Given one item a processor accepts and one that none accepts
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     documents = [
         {"uri": "mem://ok", "content": "Body.", "media_type": "text/markdown"},
         {"uri": "mem://lost", "content": "<p>x</p>", "media_type": "text/html"},
@@ -317,9 +319,9 @@ async def test_inline_content_nobody_accepts_is_reported() -> None:
         ),
     ],
 )
-async def test_one_uri_with_two_sources_is_rejected(arguments) -> None:
+async def test_one_uri_with_two_sources_is_rejected(arguments, tenants) -> None:
     # Given one identity key with two different sources in one call
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
 
     # When it is ingested
     response = await plugin.call_tool("ingest_documents", arguments)
@@ -332,10 +334,10 @@ async def test_one_uri_with_two_sources_is_rejected(arguments) -> None:
 
 
 @pytest.mark.asyncio
-async def test_rejected_items_do_not_stop_the_others(tmp_path) -> None:
+async def test_rejected_items_do_not_stop_the_others(tmp_path, tenants) -> None:
     # Given an ambiguous item, a missing file and an unknown scheme, and one
     # item with nothing wrong
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     markdown = "text/markdown"
     documents = [
         {"uri": "mem://twice", "content": "A", "media_type": markdown},
@@ -372,9 +374,9 @@ async def test_rejected_items_do_not_stop_the_others(tmp_path) -> None:
         ({"uris": [""], "documents": []}, "item 1 of uris (it has to be a string"),
     ],
 )
-async def test_a_malformed_item_does_not_stop_the_others(bad, named) -> None:
+async def test_a_malformed_item_does_not_stop_the_others(bad, named, tenants) -> None:
     # Given an item that isn't what the tool asks for, and a good one
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     good = {"uri": "mem://good", "content": "Good.", "media_type": "text/markdown"}
     arguments = bad | {"documents": [*bad["documents"], good]}
 
@@ -388,9 +390,9 @@ async def test_a_malformed_item_does_not_stop_the_others(bad, named) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_folder_that_cannot_be_listed_is_named(tmp_path) -> None:
+async def test_a_folder_that_cannot_be_listed_is_named(tmp_path, tenants) -> None:
     # Given a good text, and a folder that the server may not list
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     good = {"uri": "mem://good", "content": "Good.", "media_type": "text/markdown"}
 
     # When they are ingested together
@@ -406,9 +408,11 @@ async def test_a_folder_that_cannot_be_listed_is_named(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_every_problem_is_named_when_nothing_can_be_stored(tmp_path) -> None:
+async def test_every_problem_is_named_when_nothing_can_be_stored(
+    tmp_path, tenants
+) -> None:
     # Given an untyped item and a missing file
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     missing = (tmp_path / "missing.md").as_uri()
 
     # When they are ingested together
@@ -425,9 +429,9 @@ async def test_every_problem_is_named_when_nothing_can_be_stored(tmp_path) -> No
 
 
 @pytest.mark.asyncio
-async def test_overlapping_references_ingest_a_file_once(tmp_path) -> None:
+async def test_overlapping_references_ingest_a_file_once(tmp_path, tenants) -> None:
     # Given a directory listed together with a file inside it
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     md_file = tmp_path / "a.md"
     md_file.write_text("One.\n\nTwo.")
 
@@ -453,9 +457,9 @@ def test_tool_schemas_have_no_top_level_combinator() -> None:
 
 
 @pytest.mark.asyncio
-async def test_inline_document_can_be_read_back() -> None:
+async def test_inline_document_can_be_read_back(tenants) -> None:
     # Given an inline document under a uri that cannot be fetched
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     await plugin.call_tool(
         "ingest_documents",
         {
@@ -470,7 +474,7 @@ async def test_inline_document_can_be_read_back() -> None:
     )
 
     # When its full document is requested
-    response = await DocumentRetrievalPlugin(storage, PluginRegistry()).call_tool(
+    response = await DocumentRetrievalPlugin(tenants, PluginRegistry()).call_tool(
         "get_full_document", {"uri": "mem://note/7"}
     )
 

@@ -40,10 +40,13 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "tenant_id": {
                             "type": "string",
-                            "description": "Tenant to apply feedback to (default: 'default').",
+                            "description": (
+                                "Tenant that owns the document: the tenant_id of "
+                                "the search result."
+                            ),
                         },
                     },
-                    "required": ["doc_id", "signal"],
+                    "required": ["doc_id", "signal", "tenant_id"],
                 },
             )
         ]

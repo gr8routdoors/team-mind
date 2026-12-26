@@ -31,7 +31,7 @@ def _get_usage_scores(adapter: StorageAdapter) -> list[float]:
 
 
 @pytest.mark.asyncio
-async def test_ac001_uses_hint_when_provided(storage, tmp_path):
+async def test_ac001_uses_hint_when_provided(storage, tmp_path, tenants):
     """
     AC-001: Uses Hint When Provided
 
@@ -42,7 +42,7 @@ async def test_ac001_uses_hint_when_provided(storage, tmp_path):
     # Given
     md_file = tmp_path / "doc.md"
     md_file.write_text("Paragraph one.\n\nParagraph two.")
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     bundle = IngestionBundle(
         uris=[md_file.as_uri()],
@@ -61,7 +61,7 @@ async def test_ac001_uses_hint_when_provided(storage, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_ac002_falls_back_to_default(tmp_path):
+async def test_ac002_falls_back_to_default(tmp_path, tenants):
     """
     AC-002: Falls Back to Default
 
@@ -87,7 +87,7 @@ async def test_ac002_falls_back_to_default(tmp_path):
 
     md_file = tmp_path / "doc.md"
     md_file.write_text("Hello world.\n\nSecond para.")
-    plugin = MarkdownPluginWithDefault(storage)
+    plugin = MarkdownPluginWithDefault(tenants)
 
     bundle = IngestionBundle(
         uris=[md_file.as_uri()],
@@ -111,7 +111,7 @@ async def test_ac002_falls_back_to_default(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_ac003_no_hint_no_default_uses_zero(storage, tmp_path):
+async def test_ac003_no_hint_no_default_uses_zero(storage, tmp_path, tenants):
     """
     AC-003: No Hint No Default Uses Zero
 
@@ -122,7 +122,7 @@ async def test_ac003_no_hint_no_default_uses_zero(storage, tmp_path):
     # Given — standard MarkdownPlugin has default_reliability=None
     md_file = tmp_path / "doc.md"
     md_file.write_text("Only one paragraph.")
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Confirm no default_reliability set on the markdown_chunk record type (index 1)
     chunk_rt = next(rt for rt in plugin.record_types if rt.name == "markdown_chunk")
@@ -144,7 +144,7 @@ async def test_ac003_no_hint_no_default_uses_zero(storage, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_ac004_plugin_can_override_hint(tmp_path):
+async def test_ac004_plugin_can_override_hint(tmp_path, tenants):
     """
     AC-004: Plugin Can Override Hint
 
@@ -183,7 +183,7 @@ async def test_ac004_plugin_can_override_hint(tmp_path):
                 for chunk in chunks:
                     vector = _mock_embed(chunk)
                     metadata = {"chunk": chunk, "plugin": self.name}
-                    doc_id = self.storage.save_payload(
+                    doc_id = bundle.storage.save_payload(
                         uri,
                         metadata,
                         vector,
@@ -215,10 +215,11 @@ async def test_ac004_plugin_can_override_hint(tmp_path):
 
     md_file = tmp_path / "doc.md"
     md_file.write_text("Single paragraph content.")
-    plugin = AlwaysHighReliabilityPlugin(storage)
+    plugin = AlwaysHighReliabilityPlugin(tenants)
 
     bundle = IngestionBundle(
         uris=[md_file.as_uri()],
+        storage=storage,
         reliability_hint=0.3,
     )
 

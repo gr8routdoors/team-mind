@@ -6,13 +6,31 @@ from team_mind_mcp.embedding import mock_embed
 from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
+from team_mind_mcp.storage import SENT_TEXT
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 _LIVE_SCHEMES = ("file", "http", "https")
 
 # The metadata that holds a whole text.
 _FULL_TEXT_KEYS = (SENT_TEXT, "local_payload")
+
+# The option of a search tool that says where to look.
+TENANT_IDS_OPTION = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Search these tenants only (default: all tenants).",
+}
+
+# The option of a tool that reads what one tenant has stored under a URI.
+_TENANT_ID_OPTION = {
+    "type": "string",
+    "default": "default",
+    "description": (
+        "Tenant to read from, such as the tenant_id of a search result. Defaults to "
+        "'default'."
+    ),
+}
 
 
 class DocumentRetrievalPlugin(ToolProvider):
@@ -23,13 +41,13 @@ class DocumentRetrievalPlugin(ToolProvider):
     is answered from the stored copy, whatever its URI looks like.
 
     Args:
-        storage: The adapter to read from.
+        tenant_manager: The storage of every tenant.
         registry: Tells which record types are read from a source rather than
             sent in by callers.
     """
 
-    def __init__(self, storage: StorageAdapter, registry: PluginRegistry):
-        self.storage = storage
+    def __init__(self, tenant_manager: TenantStorageManager, registry: PluginRegistry):
+        self.tenant_manager = tenant_manager
         self.registry = registry
 
     @property
@@ -43,7 +61,8 @@ class DocumentRetrievalPlugin(ToolProvider):
                 description=(
                     "Search stored documents. Use 'vector' mode for semantic similarity "
                     "(requires query_text), or 'weight' mode for recency/usage ranked "
-                    "retrieval (no query_text needed)."
+                    "retrieval (no query_text needed). Each result names the "
+                    "tenant that it belongs to."
                 ),
                 inputSchema={
                     "type": "object",
@@ -69,6 +88,7 @@ class DocumentRetrievalPlugin(ToolProvider):
                             "type": "integer",
                             "description": "Maximum number of results (default 10).",
                         },
+                        "tenant_ids": TENANT_IDS_OPTION,
                     },
                     "required": [],
                 },
@@ -85,7 +105,8 @@ class DocumentRetrievalPlugin(ToolProvider):
                         "uri": {
                             "type": "string",
                             "description": "The URI the document was ingested under.",
-                        }
+                        },
+                        "tenant_id": _TENANT_ID_OPTION,
                     },
                     "required": ["uri"],
                 },
@@ -103,7 +124,8 @@ class DocumentRetrievalPlugin(ToolProvider):
                         "uri": {
                             "type": "string",
                             "description": "The URI of a document or a segment.",
-                        }
+                        },
+                        "tenant_id": _TENANT_ID_OPTION,
                     },
                     "required": ["uri"],
                 },
@@ -116,21 +138,29 @@ class DocumentRetrievalPlugin(ToolProvider):
         query_text = arguments.get("query_text")
         limit = int(arguments.get("limit", 5))
         metadata_filters = arguments.get("metadata_filters") or None
+        tenant_ids = arguments.get("tenant_ids")
 
         if query_mode == "weight":
-            results = self.storage.retrieve_by_weight(
+            results = self.tenant_manager.query_across_tenants(
+                lambda storage: storage.retrieve_by_weight(
+                    limit=limit, metadata_filters=metadata_filters
+                ),
+                sort_key="weight_rank",
+                sort_descending=True,
+                tenant_ids=tenant_ids,
                 limit=limit,
-                metadata_filters=metadata_filters,
             )
         else:
             # vector mode (default)
             if not query_text:
                 raise ValueError("query_text is required for vector mode")
             vector = mock_embed(query_text)
-            results = self.storage.retrieve_by_vector_similarity(
-                vector,
+            results = self.tenant_manager.query_across_tenants(
+                lambda storage: storage.retrieve_by_vector_similarity(
+                    vector, limit=limit, metadata_filters=metadata_filters
+                ),
+                tenant_ids=tenant_ids,
                 limit=limit,
-                metadata_filters=metadata_filters,
             )
 
         listed = without_full_text(results)
@@ -139,50 +169,39 @@ class DocumentRetrievalPlugin(ToolProvider):
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
         if name == "retrieve_documents":
             return await self._retrieve_documents(arguments)
-        if name == "get_document_segments":
-            document = self._get_segments(arguments.get("uri"))
-            return [TextContent(type="text", text=json.dumps(document))]
-        if name != "get_full_document":
+        if name not in ("get_document_segments", "get_full_document"):
             raise ValueError(f"Unsupported tool: {name}")
 
         uri = arguments.get("uri")
-        documents = self._find_stored(uri)
+        documents = self._find_stored(uri, arguments.get("tenant_id", "default"))
+        if name == "get_document_segments":
+            document = _pick_segments(documents)
+            return [TextContent(type="text", text=json.dumps(document))]
         texts = await self._read(uri, documents)
         return [TextContent(type="text", text=text) for text in texts]
 
-    def _get_segments(self, uri: str | None) -> dict:
-        """Return the document stored under a URI, with its segments.
-
-        When several documents share the URI, the oldest one that has segments
-        is returned.
-        """
-        documents = self._find_stored(uri)
-        document = next((d for d in documents if d["segments"]), documents[0])
-        [parent, *segments] = without_full_text(
-            [document["parent"], *document["segments"]]
-        )
-        return {"parent": parent, "segments": segments}
-
-    def _find_stored(self, uri: str | None) -> list[dict]:
-        """Return the documents stored under a URI, oldest first.
+    def _find_stored(self, uri: str | None, tenant_id: str) -> list[dict]:
+        """Return the documents that a tenant has stored under a URI, oldest first.
 
         A segment's URI finds the document that the segment belongs to. A file URI
         also finds what is stored under its canonical spelling, and that comes first.
         Each has the shape of ``StorageAdapter.get_document_with_segments``.
 
         Raises:
-            ValueError: The URI is missing, or nothing is stored under it.
+            ValueError: The URI is missing, nothing is stored under it, or there is
+                no such tenant.
         """
         if not uri:
             raise ValueError("The uri argument is required")
-        find = self.storage.find_root_documents
+        storage = self.tenant_manager.get_adapter(tenant_id)
+        find = storage.find_root_documents
         documents = [
-            self.storage.get_document_with_segments(doc_id)
+            storage.get_document_with_segments(doc_id)
             for doc_id in dict.fromkeys([*find(canonical_uri(uri)), *find(uri)])
         ]
         if not documents:
             raise ValueError(
-                f"Nothing has been ingested under {uri} in the default tenant"
+                f"Nothing has been ingested under {uri} in the tenant {tenant_id!r}"
             )
         return documents
 
@@ -246,6 +265,13 @@ class DocumentRetrievalPlugin(ToolProvider):
             if processor.name == parent["plugin"]
             for record_type in processor.record_types
         )
+
+
+def _pick_segments(documents: list[dict]) -> dict:
+    """Return the oldest document that has segments, or else the oldest one."""
+    document = next((d for d in documents if d["segments"]), documents[0])
+    [parent, *segments] = without_full_text([document["parent"], *document["segments"]])
+    return {"parent": parent, "segments": segments}
 
 
 def _is_live(uri: str) -> bool:

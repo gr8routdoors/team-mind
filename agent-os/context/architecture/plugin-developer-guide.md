@@ -52,6 +52,8 @@ class MyToolPlugin(ToolProvider):
         ...
 ```
 
+Get the adapter again after every `await`: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
+
 `get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
 
 ## Plugin Interfaces
@@ -806,7 +808,7 @@ The platform automatically manages relevance weighting for all plugins. You don'
 
 ### What you get for free
 
-- **Usage-based ranking**: When an AI agent or human calls `provide_feedback(doc_id, signal)`, the platform updates the document's score. Higher-scored documents rank higher in search results.
+- **Usage-based ranking**: When an AI agent or human calls `provide_feedback(doc_id, signal, tenant_id)`, the platform updates the document's score. Higher-scored documents rank higher in search results.
 - **Composite scoring**: Search results are ranked by `final_rank = vector_distance - (usage_score * weight_influence * decay_factor)`, not just vector distance alone.
 - **Tombstoning**: Bad documents can be flagged out of all search results without being deleted.
 
@@ -1017,7 +1019,25 @@ A segment with a URI of its own gives its own `local_payload`, if it has one and
 
 > **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so the live source is read. Send the text in again to store it.
 
-> **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`, `get_document_segments`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
+#### Reading across tenants
+
+`semantic_search` and `retrieve_documents` look in every tenant, or only in the ones that `tenant_ids` lists. A tenant that doesn't exist holds nothing, so naming one is not an error. Each result has a `tenant_id`.
+
+An `id` and a `uri` are unique only within a tenant, so pass a result's `tenant_id` on to `get_full_document`, `get_document_segments` or `provide_feedback`. `provide_feedback` requires it, because the same `id` can be another document in another tenant. The other two use the default tenant when none is given.
+
+If your own tool searches, do the same with `TenantStorageManager.query_across_tenants`:
+
+```python
+results = self._tenants.query_across_tenants(
+    lambda storage: storage.retrieve_by_weight(limit=limit),
+    sort_key="weight_rank",      # or "final_rank" for retrieve_by_vector_similarity
+    sort_descending=True,        # False for "final_rank", where lower is better
+    tenant_ids=arguments.get("tenant_ids"),
+    limit=limit,
+)
+```
+
+A tenant whose data can't be read is left out with a warning in the log, if another tenant has results. If nothing was found and a tenant couldn't be read, the call is an error.
 
 ### Chunks are a plugin concept, not a core concept
 
@@ -1149,11 +1169,11 @@ sequenceDiagram
     participant Storage as StorageAdapter
 
     Client->>Search: semantic_search(query="hiking trails")
-    Search-->>Client: [{id: 57, parent_id: 42, uri: "...#chunk-2", ...}]
+    Search-->>Client: [{id: 57, parent_id: 42, tenant_id: "user-123", uri: "...#chunk-2", ...}]
 
     Note over Client: parent_id is non-null — this is a segment
 
-    Client->>Tool: get_document_segments(uri="...#chunk-2")
+    Client->>Tool: get_document_segments(uri="...#chunk-2", tenant_id="user-123")
     Tool->>Storage: get_document_with_segments(42)
     Storage-->>Client: {parent: {id: 42, uri, metadata, aggregate_score}, segments: [{id: 55, ...}, {id: 56, ...}, {id: 57, ...}]}
 

@@ -87,11 +87,8 @@ class _RecordingObserver(IngestObserver):
 
 
 @pytest.fixture
-def storage():
-    adapter = StorageAdapter(":memory:")
-    adapter.initialize()
-    yield adapter
-    adapter.close()
+def storage(tenants):
+    return tenants.get_adapter("default")
 
 
 @pytest.fixture
@@ -456,13 +453,13 @@ async def test_cancelled_observer_still_cancels_the_call(registry, storage):
 
 
 @pytest.mark.asyncio
-async def test_pushed_record_can_be_read_back(plugin, storage):
+async def test_pushed_record_can_be_read_back(plugin, storage, tenants):
     # Given a pushed record under a uri that cannot be fetched
     record = _profile("service://a", "A", "team a payments service")
     await plugin.call_tool("submit_structured", {"records": [record]})
 
     # When its full document is requested
-    response = await DocumentRetrievalPlugin(storage, PluginRegistry()).call_tool(
+    response = await DocumentRetrievalPlugin(tenants, PluginRegistry()).call_tool(
         "get_full_document", {"uri": "service://a"}
     )
 

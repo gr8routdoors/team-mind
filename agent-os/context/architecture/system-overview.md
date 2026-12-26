@@ -116,7 +116,7 @@ graph LR
 
     Pipeline -->|tenant_id| GET
     MCPTools -->|tenant_id| GET
-    MCPTools -.->|"tenant_ids (not wired up yet)"| QAT
+    MCPTools -->|tenant_ids| QAT
     GET --> SYS[(system.sqlite)]
     GET --> SA[StorageAdapter<br/>per-tenant data.sqlite]
     QAT --> SA
@@ -127,7 +127,7 @@ graph LR
 
 **Responsibilities:**
 - Opens `system.sqlite` and ensures `registered_plugins` and `tenants` tables exist on `initialize()`.
-- `get_adapter(tenant_id)` opens the tenant's `data.sqlite` lazily on first access and caches it (LRU eviction, max 64 open connections). Raises `ValueError` for unregistered tenants, and for an id that doesn't name a folder of its own.
+- `get_adapter(tenant_id)` opens the tenant's `data.sqlite` lazily on first access and caches it (LRU eviction, max 64 open connections). `keep_open(tenant_id)` lends it for work that waits in between, such as an ingestion, and it isn't closed until that work is done. Raises `ValueError` for unregistered tenants, and for an id that doesn't name a folder of its own.
 - `create_tenant(tenant_id)` registers the tenant in `system.sqlite`; its directory is made on first access. Idempotent. Refuses an id that can't name a folder ([ADR-010](ADRs/ADR-010-tenant-sharding.md)).
 - `IngestionPipeline` auto-creates unregistered tenants on ingest (try → `ValueError` → create → retry).
 - `query_across_tenants` implements scatter-gather: runs `query_fn` on each shard sequentially, injects `tenant_id` into each result dict, merges and re-sorts.
@@ -136,18 +136,18 @@ graph LR
 
 ```mermaid
 sequenceDiagram
-    participant Tool as Caller
+    participant Tool as Search tool
     participant TSM as TenantStorageManager
     participant SA1 as StorageAdapter<br/>(user-123)
     participant SA2 as StorageAdapter<br/>(user-456)
 
-    Tool->>TSM: query_across_tenants(query_fn, tenant_ids=["user-123","user-456"])
+    Tool->>TSM: query_across_tenants(query_fn, tenant_ids=["user-123","user-456"], limit=5)
     TSM->>SA1: query_fn(adapter) → rows
     SA1-->>TSM: [{doc_id, final_rank, ...}, ...]
     TSM->>SA2: query_fn(adapter) → rows
     SA2-->>TSM: [{doc_id, final_rank, ...}, ...]
     TSM->>TSM: inject tenant_id into each row
-    TSM->>TSM: merge + sort by sort_key
+    TSM->>TSM: merge + sort by sort_key, keep the best 5
     TSM-->>Tool: [{doc_id, tenant_id, final_rank, ...}, ...]
 ```
 
@@ -155,7 +155,9 @@ sequenceDiagram
 
 When `tenant_ids` is omitted, all registered tenants are queried (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
 
-**No bundled MCP tool calls this yet.** `semantic_search`, `retrieve_documents`, `get_full_document` and `get_document_segments` read the default tenant only, so records written to another tenant can't be read back through them.
+`semantic_search` and `retrieve_documents` always go through this query. `get_full_document`, `get_document_segments` and `provide_feedback` act on one tenant, given by `tenant_id`, because a URI or an id is unique only within a tenant. Only `provide_feedback` requires it; the others use `"default"` when it is left out.
+
+A tenant that can't be read is left out with a warning in the log, if another one has results. If nothing was found and a tenant couldn't be read, the call is an error.
 
 ### Metadata Search
 

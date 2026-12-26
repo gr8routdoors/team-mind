@@ -3,7 +3,6 @@ STORY-008: MarkdownPlugin Media Type and Semantic Type Awareness
 """
 
 import pytest
-from unittest.mock import MagicMock
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle
@@ -14,11 +13,10 @@ from team_mind_mcp.ingestion import IngestionBundle
 # ---------------------------------------------------------------------------
 
 
-def test_supported_media_types_property():
+def test_supported_media_types_property(tenants):
     """MarkdownPlugin declares supported_media_types."""
     # Given the MarkdownPlugin processor
-    storage = MagicMock(spec=StorageAdapter)
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # When supported_media_types is accessed
     result = plugin.supported_media_types
@@ -33,14 +31,14 @@ def test_supported_media_types_property():
 
 
 @pytest.mark.asyncio
-async def test_process_bundle_passes_semantic_type_to_save_payload(tmp_path):
+async def test_process_bundle_passes_semantic_type_to_save_payload(tmp_path, tenants):
     """process_bundle passes semantic_type to save_payload."""
     # Given a bundle with semantic_type="architecture_docs" routed to the MarkdownPlugin
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     md_file = tmp_path / "design.md"
     md_file.write_text("Architecture overview paragraph.")
@@ -66,14 +64,14 @@ async def test_process_bundle_passes_semantic_type_to_save_payload(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_process_bundle_joins_multiple_semantic_types(tmp_path):
+async def test_process_bundle_joins_multiple_semantic_types(tmp_path, tenants):
     """process_bundle comma-joins multiple semantic_types."""
     # Given a bundle with multiple semantic_types
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     md_file = tmp_path / "design.md"
     md_file.write_text("Some content.")
@@ -104,14 +102,14 @@ async def test_process_bundle_joins_multiple_semantic_types(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_process_bundle_passes_media_type_for_md_file(tmp_path):
+async def test_process_bundle_passes_media_type_for_md_file(tmp_path, tenants):
     """process_bundle stores media_type=text/markdown for .md URIs."""
     # Given a URI "design.md" processed by the MarkdownPlugin
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     md_file = tmp_path / "design.md"
     md_file.write_text("Design content.")
@@ -133,14 +131,14 @@ async def test_process_bundle_passes_media_type_for_md_file(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_process_bundle_passes_media_type_for_txt_file(tmp_path):
+async def test_process_bundle_passes_media_type_for_txt_file(tmp_path, tenants):
     """process_bundle stores media_type=text/plain for .txt URIs."""
     # Given a URI "notes.txt" processed by the MarkdownPlugin
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     txt_file = tmp_path / "notes.txt"
     txt_file.write_text("Plain text content.")
@@ -167,14 +165,14 @@ async def test_process_bundle_passes_media_type_for_txt_file(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_plugin_accepts_txt_uris(tmp_path):
+async def test_plugin_accepts_txt_uris(tmp_path, tenants):
     """MarkdownPlugin processes .txt files when passed in bundle (no .md extension gate)."""
     # Given the MarkdownPlugin processor with no hardcoded .md extension check
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # And a .txt file passed in the bundle (pipeline handles media type filtering)
     txt_file = tmp_path / "readme.txt"
@@ -221,14 +219,14 @@ def test_no_md_extension_check_in_source():
 
 
 @pytest.mark.asyncio
-async def test_process_bundle_includes_semantic_types_in_event(tmp_path):
+async def test_process_bundle_includes_semantic_types_in_event(tmp_path, tenants):
     """process_bundle includes semantic_types in the returned IngestionEvent."""
     # Given a bundle with semantic_types routed to MarkdownPlugin
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     md_file = tmp_path / "spec.md"
     md_file.write_text("Spec content paragraph.")

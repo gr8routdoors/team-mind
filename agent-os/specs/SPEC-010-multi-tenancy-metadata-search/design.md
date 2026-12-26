@@ -28,7 +28,7 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
 | IngestionBundle | Data Model | **Extended** — `tenant_id: str` field (default `"default"`) for routing. `storage: StorageAdapter` field injected by pipeline. |
 | IngestionEvent | Data Model | **Extended** — `tenant_id: str` field for observer awareness. |
 | IngestionPipeline.ingest | Event Loop | **Extended** — `tenant_id: str = "default"` parameter, routes to shard. |
-| MarkdownPlugin | Plugin | **Unchanged** — Uses `bundle.storage` instead of `self.storage`. No constructor changes. |
+| MarkdownPlugin | Plugin | **Updated** — Ingestion uses `bundle.storage` instead of `self.storage`. The constructor takes `TenantStorageManager`, because `semantic_search` reads every tenant. |
 | IngestionPlugin | Plugin | **Updated** — `tenant_id` parameter on `ingest_documents` tool. |
 | semantic_search tool | Plugin (Markdown) | **Extended** — `tenant_ids` and `metadata_filters` parameters, optional `query`. |
 | FeedbackPlugin | Plugin | **Updated** — Constructor takes `TenantStorageManager` instead of `StorageAdapter`. `call_tool` resolves adapter from `tenant_id` in tool arguments via `self.tenant_manager.get_adapter(arguments["tenant_id"])`. `provide_feedback` tool schema gains required `tenant_id`. |
@@ -143,11 +143,11 @@ class TenantStorageManager:
 
     def query_across_tenants(
         self,
-        tenant_ids: list[str] | None,
         query_fn: Callable[[StorageAdapter], list[dict]],
-        limit: int,
         sort_key: str = "final_rank",
         sort_descending: bool = False,
+        tenant_ids: list[str] | None = None,
+        limit: int | None = None,
     ) -> list[dict]:
         """Scatter-gather: run query_fn on each tenant shard, merge results.
 
@@ -189,7 +189,8 @@ class TenantStorageManager:
 
 **Connection management:**
 - Tenant databases are opened lazily on first `get_adapter` call.
-- LRU eviction policy closes idle connections (configurable max, default 64).
+- LRU eviction policy closes idle connections (max 64).
+- `keep_open(tenant_id)` is a context manager that lends an adapter and keeps it from being evicted. The pipeline holds the tenant's adapter with it for a whole ingestion, because a search across many tenants can run in between.
 - Default tenant auto-created on `initialize()`.
 
 ### How processors get the tenant-specific adapter
@@ -212,8 +213,9 @@ The pipeline injects the tenant-specific adapter into the bundle before passing 
 
 ```python
 # In IngestionPipeline.ingest():
-adapter = self.tenant_manager.get_adapter(tenant_id)
-bundle.storage = adapter
+with self._tenant_storage(tenant_id) as adapter:  # Held open until the work is done
+    bundle.storage = adapter
+    ...
 
 # Processor uses bundle.storage for all storage operations:
 class MarkdownPlugin(IngestProcessor):
@@ -237,12 +239,13 @@ class MarkdownPlugin(IngestProcessor):
 However, the **ingestion pipeline auto-creates unknown tenants** to support zero-friction use:
 
 ```python
-# In IngestionPipeline.ingest():
+# In IngestionPipeline._tenant_storage():
 try:
-    adapter = self.tenant_manager.get_adapter(tenant_id)
+    self.tenant_manager.get_adapter(tenant_id)
 except ValueError:
     self.tenant_manager.create_tenant(tenant_id)
-    adapter = self.tenant_manager.get_adapter(tenant_id)
+with self.tenant_manager.keep_open(tenant_id) as adapter:
+    yield adapter
 ```
 
 **The rule:**
@@ -348,6 +351,14 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
 ```
 
 `semantic_search` **always** routes through `TenantStorageManager.query_across_tenants` — even for a single tenant. This ensures consistent result format: every result dict includes `tenant_id`, regardless of how many tenants were queried. When `tenant_ids` is omitted, queries all registered tenants.
+
+A tenant that exists but can't be read is left out with a warning in the log, so one damaged file doesn't stop every search. If nothing was found and a tenant couldn't be read, the call is an error.
+
+> **As built:** `query` is still required, and `metadata_filters` is offered by `retrieve_documents` instead.
+
+### Retrieval MCP tools
+
+`retrieve_documents` takes the same optional `tenant_ids` and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
 
 ### ingest_documents MCP tool
 

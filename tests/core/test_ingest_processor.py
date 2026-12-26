@@ -63,14 +63,14 @@ async def test_process_bundle_returns_events():
 
 
 @pytest.mark.asyncio
-async def test_markdown_plugin_returns_events(tmp_path):
+async def test_markdown_plugin_returns_events(tmp_path, tenants):
     """
     AC-004: MarkdownPlugin Returns Events
     """
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Given MarkdownPlugin processes a bundle with markdown files
     f1 = tmp_path / "a.md"

@@ -232,7 +232,7 @@ async def test_bundle_storage_is_tenant_specific_adapter(tmp_path, tenant_manage
 
 
 @pytest.mark.asyncio
-async def test_tenant_isolation_same_uri(tmp_path, tenant_manager):
+async def test_tenant_isolation_same_uri(tmp_path, tenant_manager, tenants):
     """Same URI ingested into two different tenants creates isolated documents."""
     tenant_manager.create_tenant("tenant-a")
     tenant_manager.create_tenant("tenant-b")
@@ -241,7 +241,7 @@ async def test_tenant_isolation_same_uri(tmp_path, tenant_manager):
     md_file.write_text("# Shared content\n\nParagraph text here.")
 
     # Use a real MarkdownPlugin that writes to bundle.storage
-    processor_a = MarkdownPlugin(storage=None)  # storage=None — uses bundle.storage
+    processor_a = MarkdownPlugin(tenants)
 
     class _TwoTenantRegistry:
         def __init__(self, processor):
@@ -279,14 +279,14 @@ async def test_tenant_isolation_same_uri(tmp_path, tenant_manager):
 
 
 @pytest.mark.asyncio
-async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager):
-    """MarkdownPlugin writes to bundle.storage, not self.storage."""
+async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager, tenants):
+    """MarkdownPlugin writes to bundle.storage, not to its own tenants."""
     tenant_manager.create_tenant("md-tenant")
 
     md_file = tmp_path / "test.md"
     md_file.write_text("# Title\n\nParagraph one.\n\nParagraph two.")
 
-    plugin = MarkdownPlugin(storage=None)  # No self.storage — must use bundle.storage
+    plugin = MarkdownPlugin(tenants)
 
     class _MDRegistry:
         def __init__(self, p):
@@ -308,14 +308,16 @@ async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager):
 
 
 @pytest.mark.asyncio
-async def test_markdown_plugin_events_carry_tenant_id(tmp_path, tenant_manager):
+async def test_markdown_plugin_events_carry_tenant_id(
+    tmp_path, tenant_manager, tenants
+):
     """IngestionEvents emitted during ingest carry the correct tenant_id."""
     tenant_manager.create_tenant("event-tenant")
 
     md_file = tmp_path / "events.md"
     md_file.write_text("# Events\n\nSome content here.")
 
-    plugin = MarkdownPlugin(storage=None)
+    plugin = MarkdownPlugin(tenants)
 
     class _MDRegistry:
         def __init__(self, p):

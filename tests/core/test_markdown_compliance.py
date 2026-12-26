@@ -38,11 +38,11 @@ def _rows(adapter: StorageAdapter, sql: str, params: tuple = ()) -> list:
 # AC-001: Markdown ingestion still yields parent + segments (SPEC-011 parity)
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_ac001_ingestion_yields_parent_and_segments(storage, tmp_path):
+async def test_ac001_ingestion_yields_parent_and_segments(storage, tmp_path, tenants):
     # Given a markdown file with two paragraphs
     md_file = tmp_path / "doc.md"
     md_file.write_text("Paragraph one.\n\nParagraph two.")
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # When MarkdownPlugin processes it via the raw path
     bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
@@ -93,11 +93,11 @@ async def test_ac001_ingestion_yields_parent_and_segments(storage, tmp_path):
 # AC-002: Chunk metadata is payload-only (no envelope fields such as `plugin`)
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_ac002_chunk_metadata_is_payload_only(storage, tmp_path):
+async def test_ac002_chunk_metadata_is_payload_only(storage, tmp_path, tenants):
     # Given a markdown file processed by the migrated MarkdownPlugin
     md_file = tmp_path / "notes.md"
     md_file.write_text("Only paragraph.")
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # When a chunk is written
     bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
@@ -122,9 +122,9 @@ async def test_ac002_chunk_metadata_is_payload_only(storage, tmp_path):
 # AC-003: Markdown chunk writes go through validation (same path as any record)
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_ac003_chunk_writes_go_through_validation(storage):
+async def test_ac003_chunk_writes_go_through_validation(storage, tenants):
     # Given the plugin's real markdown_chunk record type spec
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     chunk_spec = next(rt for rt in plugin.record_types if rt.name == "markdown_chunk")
 
     # When a chunk payload that violates the schema (chunk must be a string) is
@@ -148,20 +148,20 @@ async def test_ac003_chunk_writes_go_through_validation(storage):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("record_type", ["markdown_source", "markdown_chunk"])
 async def test_ac003_plugin_has_no_unvalidated_write_path(
-    storage, tmp_path, monkeypatch, record_type
+    storage, tmp_path, monkeypatch, record_type, tenants
 ):
     # Given the plugin's real specs, with one schema tightened so that whatever
     # the plugin writes for that record type is invalid
     md_file = tmp_path / "doc.md"
     md_file.write_text("Paragraph.")
-    specs = MarkdownPlugin(storage).record_types
+    specs = MarkdownPlugin(tenants).record_types
     tightened = next(spec for spec in specs if spec.name == record_type)
     tightened.schema["required"] = ["field_the_plugin_never_writes"]
     monkeypatch.setattr(MarkdownPlugin, "record_types", specs)
 
     # When the plugin itself processes a file
     bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
-    events = await MarkdownPlugin(storage).process_bundle(bundle)
+    events = await MarkdownPlugin(tenants).process_bundle(bundle)
 
     # Then its own write was rejected, and nothing of the file was stored
     assert events == []
@@ -172,7 +172,7 @@ async def test_ac003_plugin_has_no_unvalidated_write_path(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [sqlite3.OperationalError, KeyboardInterrupt])
 async def test_a_file_that_cannot_be_updated_keeps_its_old_version(
-    storage, tmp_path, monkeypatch, failure
+    storage, tmp_path, monkeypatch, failure, tenants
 ):
     # Given an ingested file whose content then changes, and a new file
     md_file = tmp_path / "doc.md"
@@ -180,7 +180,7 @@ async def test_a_file_that_cannot_be_updated_keeps_its_old_version(
     new_file = tmp_path / "new.md"
     new_file.write_text("New.")
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
     await pipeline.ingest([md_file.as_uri()])
     md_file.write_text("One.\n\nTwo.")
@@ -199,7 +199,7 @@ async def test_a_file_that_cannot_be_updated_keeps_its_old_version(
     both = [md_file.as_uri(), new_file.as_uri()]
     if failure is KeyboardInterrupt:
         with pytest.raises(KeyboardInterrupt):
-            await MarkdownPlugin(storage).process_bundle(
+            await MarkdownPlugin(tenants).process_bundle(
                 IngestionBundle(uris=both, storage=storage)
             )
     else:
@@ -224,11 +224,11 @@ async def test_a_file_that_cannot_be_updated_keeps_its_old_version(
 
 @pytest.mark.asyncio
 async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
-    storage, monkeypatch
+    storage, monkeypatch, tenants
 ):
     # Given a text that was sent in, and storage that then fails
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
     note = "note://1"
     media_types = {note: "text/markdown"}
@@ -257,11 +257,11 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
 
 @pytest.mark.asyncio
 async def test_a_text_that_another_program_stores_first_is_stored_once(
-    storage, monkeypatch
+    storage, monkeypatch, tenants
 ):
     # Given another program that stores the same text just before this one does
     async def ingest(adapter):
-        return await MarkdownPlugin(adapter).process_bundle(
+        return await MarkdownPlugin(tenants).process_bundle(
             IngestionBundle(
                 uris=["note://1"], contents={"note://1": "Same."}, storage=adapter
             )
@@ -293,17 +293,17 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_text_does_not_wait_for_other_writers(storage):
+async def test_an_unchanged_text_does_not_wait_for_other_writers(storage, tenants):
     # Given a stored text, and another program that is writing
     texts = {"note://1": "Same."}
     bundle = IngestionBundle(uris=list(texts), contents=texts, storage=storage)
-    await MarkdownPlugin(storage).process_bundle(bundle)
+    await MarkdownPlugin(tenants).process_bundle(bundle)
     storage._conn.execute("PRAGMA busy_timeout = 0")
     other = sqlite3.connect(storage.db_path)
     other.execute("BEGIN IMMEDIATE")
 
     # When the text is ingested again
-    await MarkdownPlugin(storage).process_bundle(bundle)
+    await MarkdownPlugin(tenants).process_bundle(bundle)
     other.close()
 
     # Then it is skipped, with nothing to wait for
@@ -311,13 +311,13 @@ async def test_an_unchanged_text_does_not_wait_for_other_writers(storage):
 
 
 @pytest.mark.asyncio
-async def test_other_work_goes_on_during_a_batch(storage, tmp_path):
+async def test_other_work_goes_on_during_a_batch(storage, tmp_path, tenants):
     # Given a batch of a sent text and two files, and other work that watches it
     files = [tmp_path / "1.md", tmp_path / "2.md"]
     for file in files:
         file.write_text(file.name)
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     seen = set()
 
     async def watch():

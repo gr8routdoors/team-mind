@@ -189,12 +189,12 @@ def test_plugin_declares_custom_version():
     assert proc.version == "2.1.0"
 
 
-def test_markdown_plugin_has_version(tmp_path):
+def test_markdown_plugin_has_version(tmp_path, tenants):
     """AC-003: Version Stored on Ingestion"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     assert plugin.version == "1.0.0"
     storage.close()
@@ -391,13 +391,13 @@ async def test_no_existing_docs_means_fresh_context(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_skips_unchanged_content(tmp_path):
+async def test_markdown_skips_unchanged_content(tmp_path, tenants):
     """AC-001: Skips Unchanged Content"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -425,13 +425,13 @@ async def test_markdown_skips_unchanged_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_replaces_changed_content(tmp_path):
+async def test_markdown_replaces_changed_content(tmp_path, tenants):
     """AC-002: Replaces Changed Content"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -467,7 +467,7 @@ async def test_markdown_replaces_changed_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_reprocesses_on_version_change(tmp_path):
+async def test_markdown_reprocesses_on_version_change(tmp_path, tenants):
     """AC-003: Re-processes on Version Change"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
@@ -488,7 +488,7 @@ async def test_markdown_reprocesses_on_version_change(tmp_path):
     )
 
     # Now ingest with current MarkdownPlugin (version 1.0.0)
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -509,13 +509,13 @@ async def test_markdown_reprocesses_on_version_change(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path):
+async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path, tenants):
     """AC-004: Fresh Ingest Works Normally"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -539,12 +539,14 @@ async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_page_asked_for_twice_at_once_is_stored_once(tmp_path, monkeypatch):
+async def test_a_page_asked_for_twice_at_once_is_stored_once(
+    tmp_path, monkeypatch, tenants
+):
     # Given a page that arrives only once both ingestions wait for it
     storage = StorageAdapter(str(tmp_path / "test.sqlite"))
     storage.initialize()
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage)
     both_wait = asyncio.Barrier(2)
 

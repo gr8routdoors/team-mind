@@ -61,16 +61,13 @@ async def run_server(db_path: Path) -> int:
     tenant_manager = TenantStorageManager(str(db_path.parent))
     tenant_manager.initialize()
 
-    # Default tenant adapter for non-tenant-aware plugins
-    default_storage = tenant_manager.get_adapter("default")
-
     # Initialize Gateway and Registry
     gateway = MCPGateway()
 
     # Register core plugins
     config = load_cli_config()
-    markdown_plugin = MarkdownPlugin(default_storage)
-    retrieval_plugin = DocumentRetrievalPlugin(default_storage, gateway.registry)
+    markdown_plugin = MarkdownPlugin(tenant_manager)
+    retrieval_plugin = DocumentRetrievalPlugin(tenant_manager, gateway.registry)
     ingestion_plugin = IngestionPlugin(gateway.registry, tenant_manager=tenant_manager)
 
     discovery_plugin = DoctypeDiscoveryPlugin(gateway.registry)
@@ -113,10 +110,9 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     # Needs Plugins initialized so pipeline has somewhere to send data
     config = load_cli_config()
     gateway = MCPGateway()
-    default_storage = tenant_manager.get_adapter("default")
     markdown_semantic_types = config.get("markdown_plugin", {}).get("semantic_types")
     gateway.registry.register(
-        MarkdownPlugin(default_storage), semantic_types=markdown_semantic_types
+        MarkdownPlugin(tenant_manager), semantic_types=markdown_semantic_types
     )
 
     from team_mind_mcp.ingestion import IngestionPipeline
