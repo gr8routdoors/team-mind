@@ -48,16 +48,16 @@ class Ingest:
         if not self._covers(storage, uri, plugin):
             return
         self._stored.add(uri)
-        kept = storage.read_sent_text(uri)
         if uri not in self._texts:
-            self._kept[uri] = kept
-        elif kept != self._texts[uri]:
+            # If this store removed the text, it is back after a rollback.
+            self._kept[uri] = storage.read_sent_text(uri) or self._kept[uri]
+        elif storage.read_sent_text(uri, plugin) != self._texts[uri]:
             storage.keep_sent_text(uri, plugin, self._texts[uri])
 
     def move_text(
         self, storage: "StorageAdapter", uri: str, plugin: str, text: str | None
     ) -> None:
-        """Move a text to a document that is left, as the one that held it is gone.
+        """Move a text to a document that the plugin has left, as its holder is gone.
 
         A plugin can delete a helper record, or add its new record before it deletes
         the old one. An outdated text is not moved.
@@ -111,10 +111,10 @@ class Ingest:
                 continue
             if text is not None and uri in self._stored:
                 continue  # Done, together with the record.
-            if text == before:
+            if self._storage.read_sent_text(uri, self._plugin) == text == before:
                 continue  # Nothing to change, so other programs needn't wait.
             with self._storage.transaction():
-                if self._storage.read_sent_text(uri) == before:
+                if self._storage.read_sent_text(uri) in (before, text):
                     self._storage.keep_sent_text(uri, self._plugin, text)
 
 

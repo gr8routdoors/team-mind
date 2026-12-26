@@ -563,6 +563,61 @@ async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
     assert document["segments"][0]["metadata"] == {"made_from": "old"}
 
 
+@pytest.mark.parametrize("way", ["by id", "by uri", "payload"])
+@pytest.mark.asyncio
+async def test_each_plugin_has_its_own_copy_of_the_text(storage, way):
+    # Given a text that two plugins stored
+    async def store(storage, uri, text) -> None:
+        _save(storage, uri, "notes", {"made_from": text})
+
+    async def store_too(storage, uri, text) -> None:
+        _save(storage, uri, "others", {})
+
+    plugins = [_Storing("others", store_too), _Storing("notes", store)]
+    await _ingest_with(storage, NOTE, "Sent", *plugins)
+
+    # When the record of one is deleted or gets a text of its own
+    [record] = storage.lookup_existing_docs(NOTE, "others", "note")
+    if way == "by id":
+        storage.delete_by_id(record["id"])
+    elif way == "by uri":
+        storage.delete_by_uri(NOTE, "others", "note")
+    else:
+        storage.update_metadata(record["id"], {"local_payload": "Own"})
+
+    # Then the other still has the text
+    assert _made_from_and_kept(storage, NOTE) == [("Sent", "Sent")]
+
+
+@pytest.mark.asyncio
+async def test_an_old_text_goes_if_a_second_store_of_a_file_is_undone(
+    storage, tmp_path
+):
+    # Given a text that was sent in for a file
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+
+    async def store(storage, uri, text) -> None:
+        stored = storage.lookup_existing_docs(uri, "notes", "note")
+        if not stored:
+            _save(storage, uri, "notes", {"made_from": text})
+            return
+        storage.update_metadata(stored[0]["id"], {"made_from": text})
+        with pytest.raises(RuntimeError), storage.transaction():
+            storage.delete_by_id(stored[0]["id"])
+            _save(storage, uri, "notes", {"made_from": text})
+            raise RuntimeError("broken")
+
+    plugin = _Storing("notes", store)
+    await _ingest_with(storage, uri, "Sent", plugin)
+
+    # When the plugin reads the file, and undoes a part of what it stored
+    await _ingest_with(storage, uri, None, plugin)
+
+    # Then the text is gone
+    assert _made_from_and_kept(storage, uri) == [("the file", None)]
+
+
 def test_a_text_moves_off_a_new_segment_outside_an_ingest(storage):
     # Given a record that holds a text, and one without
     first = _save(storage, NOTE, "notes", {"made_from": "Sent"})
