@@ -124,6 +124,9 @@ class Ingest:
                 continue
             if text is not None and uri in self._stored:
                 continue  # Done, together with the record.
+            copies = self._storage.read_sent_texts(uri)
+            if copies.get(self._plugin) == text and {*copies.values()} <= {text}:
+                continue  # Nothing to change, so other programs needn't wait.
             with self._storage.transaction():
                 copies = self._storage.read_sent_texts(uri)
                 own = copies.get(self._plugin)

@@ -1,10 +1,15 @@
 """A text that was sent in is kept with the record that was made from it."""
 
 import asyncio
+import sqlite3
 
 import pytest
 
-from team_mind_mcp.ingestion import IngestionEvent, IngestionPipeline
+from team_mind_mcp.ingestion import (
+    IngestionBundle,
+    IngestionEvent,
+    IngestionPipeline,
+)
 from team_mind_mcp.server import IngestProcessor, PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 
@@ -349,14 +354,14 @@ def _save(storage, uri, plugin, metadata) -> int:
     return storage.save_payload(uri, metadata, [0.0] * 768, plugin, "note")
 
 
-async def _ingest_with(storage, uri, text, *plugins) -> None:
+async def _ingest_with(storage, uri, text, *plugins) -> IngestionBundle:
     registry = PluginRegistry()
     for plugin in plugins:
         registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
     sent = {} if text is None else {uri: text}
     types = {uri: "text/plain"}
-    await pipeline.ingest([uri], contents=sent, declared_media_types=types)
+    return await pipeline.ingest([uri], contents=sent, declared_media_types=types)
 
 
 @pytest.mark.parametrize("deleted", ["by id", "by uri"])
@@ -660,3 +665,31 @@ def test_a_text_moves_off_a_new_segment_outside_an_ingest(storage):
     document = storage.get_document_with_segments(second)
     assert document["parent"]["metadata"]["_sent_text"] == "Sent"
     assert document["segments"][0]["metadata"] == {}
+
+
+@pytest.mark.parametrize("text", ["Sent", None], ids=["sent", "file"])
+@pytest.mark.asyncio
+async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
+    storage, tmp_path, text
+):
+    # Given a stored text or file, and another program that is writing
+    uri = (tmp_path / "a.txt").as_uri()
+    (tmp_path / "a.txt").write_text("the file")
+    other = sqlite3.connect(tmp_path / "db.sqlite")
+
+    async def store(storage, uri, text) -> None:
+        if storage.lookup_existing_docs(uri, "notes", "note"):
+            other.execute("BEGIN IMMEDIATE")
+        else:
+            _save(storage, uri, "notes", {"made_from": text})
+
+    plugin = _Storing("notes", store)
+    await _ingest_with(storage, uri, text, plugin)
+    storage._conn.execute("PRAGMA busy_timeout = 0")
+
+    # When the same is ingested again
+    # Then there is nothing to change, so nothing to wait for
+    result = await _ingest_with(storage, uri, text, plugin)
+    assert other.in_transaction
+    assert not result.plugin_errors
+    other.close()
