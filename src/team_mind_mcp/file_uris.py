@@ -1,9 +1,58 @@
 """The addresses that documents are read from and stored under."""
 
+import errno
 import os
 import re
+import stat
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import unquote_to_bytes, urlsplit, urlunsplit
+
+
+def files_in(
+    folder: Path,
+    unreadable: dict[Path, OSError],
+    *,
+    recursive: bool = True,
+    is_left_out: Callable[[Path], bool] = lambda path: False,
+) -> Iterator[Path]:
+    """List the files in a folder.
+
+    Links to other folders are not followed, and links that lead nowhere are skipped.
+
+    Args:
+        folder: The folder to look in.
+        unreadable: Filled with each subfolder that can't be listed and each file
+            that can't be looked up, and with the reason.
+        recursive: Whether to look in the subfolders too.
+        is_left_out: Whether to skip a file, or a folder with all that it holds.
+    """
+
+    def note(error: OSError) -> None:
+        unreadable[Path(error.filename)] = error
+
+    for parent, folders, names in os.walk(folder, onerror=note):
+        folders[:] = [
+            name
+            for name in folders
+            if recursive and not is_left_out(Path(parent, name))
+        ]
+        for path in (Path(parent, name) for name in names):
+            try:
+                if not is_left_out(path) and _is_file(path):
+                    yield path
+            except OSError as error:
+                unreadable[path] = error
+
+
+def _is_file(path: Path) -> bool:
+    """Do what ``Path.is_file`` does until Python 3.14, which hides every error."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return False
+        raise
 
 
 def path_from_uri(uri: str) -> Path:

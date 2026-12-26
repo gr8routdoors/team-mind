@@ -7,7 +7,12 @@ from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri, source_uri
+from team_mind_mcp.file_uris import (
+    canonical_uri,
+    files_in,
+    path_from_uri,
+    source_uri,
+)
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import Ingest, ingesting
@@ -109,7 +114,11 @@ class ResourceResolver:
     """Expands URIs (like directories) into constituent valid file URIs and validates schemas."""
 
     @staticmethod
-    def resolve(uris: List[str], inline_uris: set[str] | None = None) -> List[str]:
+    def resolve(
+        uris: List[str],
+        inline_uris: set[str] | None = None,
+        failures: dict[str, str] | None = None,
+    ) -> List[str]:
         """Expand by-reference URIs into concrete file/http URIs.
 
         A URI reached more than once (listed twice, or listed next to its own
@@ -124,6 +133,8 @@ class ResourceResolver:
                 validation, no filesystem existence check, no fetch — because
                 their content is already supplied out of band (e.g. a
                 ``mem://note/42`` URI is a valid identity key, not a location).
+            failures: Filled with the URI of each thing in a folder that can't be
+                read, and with the reason. Without it, the first one is raised.
         """
         inline_uris = inline_uris or set()
         resolved = []
@@ -148,10 +159,16 @@ class ResourceResolver:
             if path.is_file():
                 resolved.append(canonical_uri(uri))
             elif path.is_dir():
-                next(path.iterdir(), None)  # rglob hides that it can't be listed.
-                for file_path in path.rglob("*"):
-                    if file_path.is_file():
-                        resolved.append(canonical_uri(file_path.as_uri()))
+                next(path.iterdir(), None)  # Raises if it can't be listed.
+                unreadable: dict[Path, OSError] = {}
+                for file_path in files_in(path, unreadable):
+                    resolved.append(canonical_uri(file_path.as_uri()))
+                for entry, error in unreadable.items():
+                    if failures is None:
+                        raise error
+                    entry_uri = canonical_uri(entry.as_uri())
+                    if entry_uri not in inline_uris:
+                        failures[entry_uri] = str(error)
         return list(dict.fromkeys(resolved))
 
     @staticmethod
@@ -162,13 +179,13 @@ class ResourceResolver:
 
         Returns:
             The resolved URIs, as :meth:`resolve` gives them, and the reason for
-            each URI that could not be resolved.
+            each URI that could not be resolved, also for one inside a folder.
         """
         resolved: list[str] = []
         failures: dict[str, str] = {}
         for uri in uris:
             try:
-                resolved += ResourceResolver.resolve([uri], inline_uris)
+                resolved += ResourceResolver.resolve([uri], inline_uris, failures)
             except (ValueError, OSError) as error:
                 failures[uri] = str(error)
         return list(dict.fromkeys(resolved)), failures
