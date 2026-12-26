@@ -83,13 +83,21 @@ def _resolve_existing_doc_id(
     record_type: str,
     context: IngestionContext | None,
 ) -> int | None:
-    """Find the doc_id to update, if any (context first, storage fallback)."""
-    if context is not None and context.previous_doc_ids:
-        return context.previous_doc_ids[0]
-    existing = storage.lookup_existing_docs(uri, plugin, record_type)
-    if existing:
-        return existing[0]["id"]
-    return None
+    """Find the doc_id to update, if any.
+
+    Identity is always ``(uri, plugin, record_type)``. A pipeline-built context
+    is per URI, so its ``previous_doc_ids`` can hold rows of the plugin's other
+    record types, or rows of a parent URI when a segment is being written. A
+    context id is therefore used only when it is one of the matching rows.
+    """
+    matching_ids = [
+        doc["id"] for doc in storage.lookup_existing_docs(uri, plugin, record_type)
+    ]
+    if context is not None:
+        for doc_id in context.previous_doc_ids:
+            if doc_id in matching_ids:
+                return doc_id
+    return matching_ids[0] if matching_ids else None
 
 
 def write_record(
@@ -103,9 +111,9 @@ def write_record(
     reliability_hint: float | None = None,
     context: IngestionContext | None = None,
     parent_id: int | None = None,
-    semantic_type: str = "",
-    media_type: str = "",
-    plugin_version: str = "0.0.0",
+    semantic_type: str | None = None,
+    media_type: str | None = None,
+    plugin_version: str | None = None,
 ) -> int:
     """Canonical record write. Owns, in order:
 
@@ -116,14 +124,20 @@ def write_record(
     3. content_hash over the canonical payload.
     4. Reliability ladder: ``reliability_hint`` → ``spec.default_reliability`` → 0.0.
     5. Idempotency: INSERT a new doc, or UPDATE the existing one in place
-       (preserving doc_id + weight row), based on ``context`` / storage lookup.
+       (preserving doc_id + weight row), keyed on ``(uri, plugin, record_type)``
+       through ``context`` / storage lookup.
     6. Store the payload 1:1 as ``metadata``. Return the doc_id.
 
-    ``semantic_type``, ``media_type`` and ``plugin_version`` are envelope fields
-    threaded onto the row on INSERT. They default to empty/``"0.0.0"`` so the
-    structured-push path (which carries no input ``semantic_type``) is unchanged;
-    the raw-ingestion path (e.g. MarkdownPlugin) passes real values so segment
-    rows keep their ``semantic_type``/``media_type`` for scoped retrieval.
+    On INSERT the record type's ``decay_half_life_days`` is copied onto the
+    weight row (ADR-003). On UPDATE the weight row is preserved as it stands, so
+    ``reliability_hint`` and the declared decay have no effect on it.
+
+    ``semantic_type``, ``media_type``, ``plugin_version`` and ``parent_id`` are
+    envelope fields written to the row. Omitted (None) they are stored as
+    empty/``"0.0.0"``/NULL on INSERT and left as they are on UPDATE, so the
+    structured-push path (which carries no input ``semantic_type``) needs none
+    of them, while the raw-ingestion path (e.g. MarkdownPlugin) passes real
+    values so rows stay current for scoped retrieval and version checks.
     """
     # 1. VALIDATION — always, before any write.
     errors = validate_record(payload, spec.schema)
@@ -154,10 +168,26 @@ def write_record(
     if existing_id is not None:
         if vector is not None:
             storage.update_payload(
-                existing_id, payload, vector, content_hash=payload_hash
+                existing_id,
+                payload,
+                vector,
+                content_hash=payload_hash,
+                plugin_version=plugin_version,
+                semantic_type=semantic_type,
+                media_type=media_type,
+                parent_id=parent_id,
             )
         else:
-            storage.update_metadata(existing_id, payload, content_hash=payload_hash)
+            storage.update_metadata(
+                existing_id,
+                payload,
+                content_hash=payload_hash,
+                plugin_version=plugin_version,
+                semantic_type=semantic_type,
+                media_type=media_type,
+                parent_id=parent_id,
+                drop_vector=True,
+            )
         return existing_id
 
     # 6. INSERT — payload stored 1:1 as metadata; envelope fields on the row.
@@ -169,10 +199,11 @@ def write_record(
             plugin=spec.plugin,
             record_type=record_type,
             parent_id=parent_id,
+            decay_half_life_days=spec.decay_half_life_days,
             content_hash=payload_hash,
-            plugin_version=plugin_version,
-            semantic_type=semantic_type,
-            media_type=media_type,
+            plugin_version=plugin_version or "0.0.0",
+            semantic_type=semantic_type or "",
+            media_type=media_type or "",
             initial_score=initial_score,
         )
     return storage.save_metadata_record(
@@ -181,9 +212,10 @@ def write_record(
         plugin=spec.plugin,
         record_type=record_type,
         parent_id=parent_id,
+        decay_half_life_days=spec.decay_half_life_days,
         content_hash=payload_hash,
-        plugin_version=plugin_version,
-        semantic_type=semantic_type,
-        media_type=media_type,
+        plugin_version=plugin_version or "0.0.0",
+        semantic_type=semantic_type or "",
+        media_type=media_type or "",
         initial_score=initial_score,
     )

@@ -3,6 +3,7 @@ import json
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import ToolProvider, PluginRegistry
 from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.media_types import normalize_media_type
 
 
 class IngestionPlugin(ToolProvider):
@@ -22,7 +23,7 @@ class IngestionPlugin(ToolProvider):
         return [
             Tool(
                 name="ingest_documents",
-                description="Ingest new documents or URIs into the central knowledge base.",
+                description="Ingest new documents or URIs into the central knowledge base. Requires at least one item in 'uris' or 'documents'.",
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -67,10 +68,9 @@ class IngestionPlugin(ToolProvider):
                             "description": "Tenant to ingest documents into (default: 'default').",
                         },
                     },
-                    "anyOf": [
-                        {"required": ["uris"]},
-                        {"required": ["documents"]},
-                    ],
+                    # "uris or documents" is checked in the handler: several
+                    # model APIs reject a tool whose schema has a top-level
+                    # anyOf, which would take every other tool down with it.
                 },
             ),
             Tool(
@@ -134,8 +134,10 @@ class IngestionPlugin(ToolProvider):
         with inline content — SPEC-012 STORY-006 AC-002).
 
         Raises:
-            ValueError: for an item missing ``uri`` or supplying ``content``
-                without ``media_type``.
+            ValueError: for an item missing ``uri``, supplying ``content``
+                without ``media_type``, or giving one ``uri`` two different
+                sources (two contents, or a content and a reference). The uri is
+                the identity key, so only one of them could be kept.
         """
         norm_uris: list[str] = list(uris)
         contents: dict[str, str] = {}
@@ -146,11 +148,15 @@ class IngestionPlugin(ToolProvider):
             if not uri:
                 raise ValueError("Each document item requires a 'uri'.")
             content = item.get("content")
-            media_type = item.get("media_type")
+            media_type = normalize_media_type(item.get("media_type") or "")
             if content is not None and not media_type:
                 raise ValueError(
                     f"Document item '{uri}' supplies content but no media_type; "
                     "media_type is required with inline content."
+                )
+            if uri in norm_uris and contents.get(uri) != content:
+                raise ValueError(
+                    f"'{uri}' is listed more than once with different sources; give one content or one reference."
                 )
             norm_uris.append(uri)
             if content is not None:
@@ -185,12 +191,21 @@ class IngestionPlugin(ToolProvider):
                 declared_media_types=declared_media_types,
             )
             if bundle:
-                return [
-                    TextContent(
-                        type="text",
-                        text=f"Successfully queued {len(bundle.uris)} items for ingestion.",
+                skipped = bundle.unprocessed_inline_uris
+                queued = len(bundle.uris) - len(skipped)
+                messages = []
+                if queued:
+                    messages.append(
+                        f"Successfully queued {queued} items for ingestion."
                     )
-                ]
+                if skipped:
+                    listed = ", ".join(
+                        f"{uri} ({declared_media_types[uri]})" for uri in skipped
+                    )
+                    messages.append(
+                        f"Not stored: no enabled processor accepts {listed}."
+                    )
+                return [TextContent(type="text", text=" ".join(messages))]
             else:
                 return [
                     TextContent(

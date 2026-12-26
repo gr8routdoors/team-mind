@@ -6,7 +6,7 @@
 
 When you build a plugin, you own:
 
-1. **Your record types** — You declare what types of documents your plugin produces (e.g., `user_interest`, `trip_review`, `code_signature`). These are namespaced to your plugin automatically (`your_plugin:your_record_type`), so you'll never collide with other plugins.
+1. **Your record types** — You declare what types of documents your plugin produces (e.g., `user_interest`, `trip_review`, `code_signature`). These are namespaced to your plugin automatically (`your_plugin:your_record_type`), so two plugins may use the same name. The one exception is a `submittable` record type (see [Authoring a Submittable Record Type](#authoring-a-submittable-record-type-structured-push)): an external caller names it without a plugin, so only one plugin may declare that name as submittable.
 
 2. **Your metadata schema** — The `metadata` JSON column is yours. Store whatever structure you need per document — free-form fields, nested objects, arrays. You declare a **JSON Schema** describing this payload; it is your design, but as of SPEC-012 it is **mandatory and enforced on every write** (see [Record Type Schemas Are Mandatory and Enforced](#record-type-schemas-are-mandatory-and-enforced)).
 
@@ -25,19 +25,34 @@ When you build a plugin, you own:
 
 You don't build these — they're shared infrastructure:
 
-- **The `documents` table** — A per-tenant table with columns: `id`, `uri`, `plugin`, `record_type`, `metadata` (JSON). Your plugin writes rows tagged with your plugin name and record type. Other plugins can read your data by querying your record type.
+- **The `documents` table** — A per-tenant table with columns: `id`, `uri`, `plugin`, `record_type`, `metadata` (JSON), plus `content_hash`, `plugin_version`, `semantic_type`, `media_type`, and `parent_id`. Your plugin writes rows tagged with your plugin name and record type. Other plugins can read your data by querying your record type.
 - **The `vec_documents` table** — Vector embeddings linked to document rows. Used for semantic (KNN) search.
 - **The `doc_weights` table** — Per-document relevance scores, decay configuration, and tombstone flag. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
 - **The `IngestionPipeline`** — Two-phase pipeline: broadcasts bundles to processors (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
-- **The `TenantStorageManager`** — Manages per-tenant SQLite databases. Plugins never interact with this directly — the pipeline resolves the correct adapter and injects it via `bundle.storage`.
+- **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.storage`. Tools ask it for an adapter (see below).
 - **Cross-plugin queries** — Any plugin can query by `plugins` and/or `record_types` lists. If your data is useful to others, they can discover it via `list_record_types` and query it via `semantic_search`.
 
 ### Tenant Transparency
 
 **Plugins are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.storage` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.storage` — the pipeline and `TenantStorageManager` handle all tenant routing.
 
-You will never see `TenantStorageManager` in your plugin code. Tenant routing is a pipeline/manager concern, not a plugin concern.
+Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.storage` and nothing else.
+
+**Tools are different.** A tool call carries no bundle, so a `ToolProvider` that reads or writes data keeps its own storage. A plugin loaded with `register_plugin` is constructed with the `TenantStorageManager`, not with a `StorageAdapter`. Ask it for the adapter you need before you call a storage method:
+
+```python
+class MyToolPlugin(ToolProvider):
+    def __init__(self, storage):
+        self._tenants = storage        # a TenantStorageManager
+
+    async def call_tool(self, name, arguments):
+        storage = self._tenants.get_adapter(arguments.get("tenant_id", "default"))
+        results = storage.retrieve_by_weight(limit=10)
+        ...
+```
+
+`get_adapter` raises `ValueError` for a tenant that does not exist. In the query examples below, `storage` is such an adapter.
 
 ## Plugin Interfaces
 
@@ -138,7 +153,7 @@ class MyIngestionPlugin(IngestProcessor):
                     "type": "object",
                     "properties": {
                         "summary": {"type": "string"},
-                        "local_payload": {"type": "string"},   # embedded-mode content
+                        "local_payload": {"type": "string"},   # embedded mode only
                     },
                     "required": ["summary"],
                 },
@@ -160,34 +175,35 @@ class MyIngestionPlugin(IngestProcessor):
             if not self._is_relevant(uri):
                 continue
 
+            # The caller may supply the content inline (see "Raw Content by
+            # Value"); such a URI is only an identity key and can't be fetched.
+            if uri in bundle.contents:
+                content = bundle.contents[uri]
+            else:
+                content = self._fetch(uri)
             processed_uris.append(uri)
-            content = self._fetch_and_process(uri)
+
+            # Pointer mode: store what search needs; the full content stays at
+            # the source. For embedded mode, also carry the content itself:
+            #   payload["local_payload"] = content
+            # Inline content has no source to go back to, so embed it.
+            payload = {"summary": content[:200]}
+            if uri in bundle.contents:
+                payload["local_payload"] = content
 
             # Write through the canonical path. write_record validates the payload
             # against the schema, embeds embed_source, hashes, seeds reliability
-            # (bundle.reliability_hint -> default -> 0.0), and inserts-or-updates
-            # idempotently via the URI's context. No manual embedding or
+            # (bundle.reliability_hint -> default -> 0.0), and inserts, or updates
+            # the record already stored for this uri. No manual embedding or
             # save_payload — those bypass schema validation.
-
-            # Pointer mode: store a reference-sized summary; fetch full content on demand
             doc_id = write_record(
                 bundle.storage, "processed_item",
-                {"summary": content[:200]},
+                payload,
                 uri, bundle.tenant_id,
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
                 context=bundle.contexts.get(uri),
-            )
-            doc_ids.append(doc_id)
-
-            # OR Embedded mode: also carry the full content inside the payload
-            doc_id = write_record(
-                bundle.storage, "processed_item",
-                {"summary": content[:200], "local_payload": content},
-                uri, bundle.tenant_id,
-                spec=spec,
-                reliability_hint=bundle.reliability_hint,
-                context=bundle.contexts.get(uri),
+                plugin_version=self.version,   # stored only if you pass it
             )
             doc_ids.append(doc_id)
 
@@ -197,7 +213,9 @@ class MyIngestionPlugin(IngestProcessor):
                 plugin=self.name,
                 record_type="processed_item",
                 uris=processed_uris,
-                doc_ids=doc_ids
+                doc_ids=doc_ids,
+                semantic_types=bundle.semantic_types,
+                tenant_id=bundle.tenant_id,
             )]
         return []
 ```
@@ -229,7 +247,7 @@ class IngestionEvent:
     plugin: str                 # Which processor wrote the data
     record_type: str            # What record type was written
     uris: list[str]             # Which source URIs were processed
-    doc_ids: list[int]          # IDs of the document rows created
+    doc_ids: list[int]          # IDs of the document rows written (inserted or updated)
     semantic_types: list[str]   # Input semantic types (empty for structured push)
     tenant_id: str              # Which tenant shard was written to (default: "default")
 ```
@@ -262,7 +280,7 @@ Phase 2 — Observation (parallel, after Phase 1 completes):
   → Each observer reacts to what was written
 ```
 
-**Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable.
+**Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor is different: if one raises, the whole ingestion call fails and no observer runs, although records already written stay.
 
 ## Storage: How Your Data Lives in the Database
 
@@ -274,8 +292,8 @@ The `documents` table is shared, but your data is yours:
 ├────┬──────────────────┬───────────────────┬─────────────┬───────────┤
 │ id │ uri              │ plugin            │ record_type │ metadata  │
 ├────┼──────────────────┼───────────────────┼─────────────┼───────────┤
-│  1 │ file:///doc.md   │ markdown_plugin   │ md_chunk    │ {chunk…}  │
-│  2 │ file:///doc.md   │ markdown_plugin   │ md_chunk    │ {chunk…}  │
+│  1 │ file:///d.md     │ markdown_plugin   │ md_source   │ {count…}  │
+│  2 │ …/d.md#chunk-0   │ markdown_plugin   │ md_chunk    │ {chunk…}  │
 │  3 │ user://input     │ travel_plugin     │ interest    │ {local…}  │
 │  4 │ https://dest.com │ travel_plugin     │ dest_info   │ {name…}   │
 │  5 │ file:///code.py  │ ast_plugin        │ signature   │ {func…}   │
@@ -286,10 +304,11 @@ The `documents` table is shared, but your data is yours:
 ```
 
 **Key points:**
-- The `plugin` column is always set to your plugin's `name` property. This is automatic ownership.
+- The `plugin` column marks ownership. `write_record` takes it from `spec.plugin`, so set that to your plugin's `name`. The lower-level storage methods take it as `plugin=`.
 - The `record_type` column is whatever you declared in your `record_types` property. One plugin can have multiple record types.
 - The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is exactly the validated payload, 1:1.
-- The `uri` column identifies the source. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).
+- The `uri` column identifies the record. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).
+- **A record's identity is `(uri, plugin, record_type)`.** `write_record` keeps one record per identity: a second write to the same three updates the first. When one source yields several records of one type, give each its own URI (`file:///d.md#chunk-0`, `file:///d.md#chunk-1`).
 
 ## Querying Data (Yours or Other Plugins')
 
@@ -329,7 +348,7 @@ results = storage.retrieve_by_vector_similarity(
 
 Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only).
 
-**Optional vector query:** When the caller omits `target_vector`, the storage layer queries the `documents` table directly without a KNN join and ranks results by composite weight score (`usage_score * decay`) descending. All metadata, plugin, and record_type filters still apply.
+**Optional vector query:** `retrieve_by_vector_similarity` always needs a vector. To rank without one, call `retrieve_by_weight`, which takes the same filters, queries the `documents` table directly without a KNN join and ranks results by composite weight score (`usage_score * decay`) descending. All metadata, plugin, and record_type filters still apply.
 
 ### Structural Fields vs. Metadata Fields
 
@@ -362,7 +381,7 @@ Keep these distinct when you author record types. **`record_type` is not `semant
 
 As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two rules now hold for **every** record type you declare — submittable or not:
 
-1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema.
+1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
 2. **It is enforced on every write.** Every write goes through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output.
 
 The schema describes the **`metadata` sub-document (the payload) 1:1** — nothing else. Envelope fields live on the containing record and **must not** appear as schema properties:
@@ -373,7 +392,9 @@ The schema describes the **`metadata` sub-document (the payload) 1:1** — nothi
 #   (also record_type, plugin_version, semantic_type, media_type, parent_id)
 ```
 
-For `submittable` record types the registration guard actively rejects a schema that declares any of `{id, uri, plugin, content_hash, vector, tenant}` as a property, and rejects a second plugin declaring the same submittable record type (one declarer per submittable `record_type`).
+An unknown payload field is accepted unless your schema sets `"additionalProperties": false`.
+
+For `submittable` record types the registration guard actively rejects a schema that declares any of `{id, uri, plugin, content_hash, vector, tenant}` as a property, and rejects a second declaration of the same submittable record type (one declarer per submittable `record_type`).
 
 **Payload field naming:** use `snake_case`, 1:1 with the stored key (no aliasing), and never flatten — the payload stays nested under `metadata`. Because storage and queries are by name, **renaming a payload field is storage-breaking** (it orphans existing rows and stored queries); adding a field is safe.
 
@@ -384,21 +405,26 @@ All record writes go through one toolkit method, `team_mind_mcp.toolkit.write_re
 ```python
 from team_mind_mcp.toolkit import write_record, RecordValidationError
 
-# spec is the RecordTypeSpec for this record_type (yours, or resolved by the framework)
+# spec is the RecordTypeSpec for this record_type. Set its plugin: write_record
+# stores spec.plugin as the record's owner. (Registration sets it on the specs it
+# reads, but a record_types property that builds new specs returns them without it.)
+spec = next(rt for rt in self.record_types if rt.name == "processed_item")
+spec.plugin = self.name
+
 try:
     doc_id = write_record(
         bundle.storage,                 # the per-tenant StorageAdapter
         "processed_item",               # record_type (routing / ownership key)
-        {"content": "..."},             # payload — stored 1:1 as metadata
-        uri,                            # identity key (idempotency / updates)
+        {"summary": "..."},             # payload — stored 1:1 as metadata
+        uri,                            # identity, with plugin and record_type
         bundle.tenant_id,
         spec=spec,                      # keyword-only from here on
         reliability_hint=bundle.reliability_hint,  # top rung of the SPEC-007 ladder
-        context=bundle.contexts.get(uri),          # insert vs. update-in-place
+        context=bundle.contexts.get(uri),          # optional — see below
         parent_id=parent_id,            # optional — link a segment to its parent
-        semantic_type=",".join(bundle.semantic_types),  # envelope fields, raw path only
+        semantic_type=",".join(bundle.semantic_types) or None,  # envelope fields, raw path only
         media_type=media_type,
-        plugin_version=self.version,
+        plugin_version=self.version,    # pass it, or every re-ingest looks like a version change
     )
 except RecordValidationError as exc:
     # Payload failed the record type's JSON Schema — nothing was written.
@@ -406,7 +432,16 @@ except RecordValidationError as exc:
     ...
 ```
 
-What `write_record` does, in order: **(1) validate** the payload against `spec.schema` (reject on failure, write nothing); **(2) embed** the text at `spec.embed_source` if declared, else store no vector; **(3) content_hash** the payload; **(4) seed reliability** via the SPEC-007 ladder (`reliability_hint` → `spec.default_reliability` → `0.0`); **(5) idempotency** — insert a new row or update the existing one in place (preserving its `doc_id` and weight) based on `context`; **(6) store** the payload 1:1 as `metadata`. It returns the `doc_id`.
+What `write_record` does, in order: **(1) validate** the payload against `spec.schema` (reject on failure, write nothing); **(2) embed** the text at `spec.embed_source` if declared, else store no vector; **(3) content_hash** the payload; **(4) seed reliability** via the SPEC-007 ladder (`reliability_hint` → `spec.default_reliability` → `0.0`); **(5) idempotency** — insert a new row, or update the existing one in place (preserving its `doc_id` and weight); **(6) store** the payload 1:1 as `metadata`. It returns the `doc_id`.
+
+**Insert or update** is decided by identity: if a row with the same `(uri, plugin, record_type)` exists, it is updated. `context` only says which row to prefer if there are several; leaving it out does **not** force an insert. To start fresh, delete the old row first (see [Updating and replacing documents](#updating-and-replacing-documents)).
+
+| Field | On insert | On update |
+|---|---|---|
+| payload, `content_hash`, vector | written | replaced (the vector is added or removed if `embed_source` was) |
+| `plugin_version`, `semantic_type`, `media_type`, `parent_id` | written; if omitted, `"0.0.0"`, empty, empty, `NULL` | replaced if passed, otherwise unchanged |
+| reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays |
+| `decay_half_life_days` | copied from the spec | unchanged |
 
 > Parents are the one exception: a SPEC-011 parent (via `save_parent`) has no vector and no weight row, so it is not written through `write_record`. Validate the parent payload explicitly with `validate_record(payload, spec.schema)` (as MarkdownPlugin does), then call `save_parent`. Segments go through `write_record` as normal.
 
@@ -429,6 +464,7 @@ RecordTypeSpec(
 
 - `embed_source` set → the record gets a vector and is findable via `semantic_search`.
 - `embed_source` omitted (`None`) → no vector; the record is metadata-only, still findable via SPEC-010 metadata search.
+- List the `embed_source` fields in the schema's `required`. A field missing from a payload is skipped, and if all of them are missing the record is embedded as empty text, which matches nothing useful.
 
 ## Authoring a Submittable Record Type (Structured Push)
 
@@ -447,7 +483,7 @@ RecordTypeSpec(
             "language":     {"type": "string"},
             "summary":      {"type": "string"},
         },
-        "required": ["service_name"],
+        "required": ["service_name", "summary"],
     },
     submittable=True,                     # exposes it to submit_structured
     embed_source=["summary"],             # optional — vectorize the summary
@@ -455,7 +491,7 @@ RecordTypeSpec(
 )
 ```
 
-Registration enforces: a non-empty schema, **no envelope fields** in the schema, and a **single submittable declarer** for the name. There is **no `semantic_types` field** on `RecordTypeSpec` — pushed routing is by `record_type` alone.
+Registration enforces: a valid, non-empty schema (as for every record type), **no envelope fields** in the schema, and a **single submittable declarer** for the name. There is **no `semantic_types` field** on `RecordTypeSpec` — pushed routing is by `record_type` alone.
 
 ### What `submit_structured` accepts
 
@@ -477,11 +513,11 @@ Registration enforces: a non-empty schema, **no envelope fields** in the schema,
 ```
 
 - **Batch, matching `ingest_documents`.** Each record `{record_type, payload, uri, reliability_hint?}` is validated and written **independently**. A single record is a one-element list.
-- **`payload`** is validated against the record type's schema and stored 1:1 as `metadata`. **`uri`** is the identity key for idempotency and updates. **`reliability_hint`** is optional (top of the SPEC-007 ladder).
-- **Strict per record, best-effort across the batch.** An invalid or not-submittable record returns its errors and writes nothing; valid siblings still land. There is no all-or-nothing rollback.
+- **`payload`** is validated against the record type's schema and stored 1:1 as `metadata`. **`uri`** is the identity key for idempotency and updates. **`reliability_hint`** is optional (top of the SPEC-007 ladder), and applies only when the record is first written.
+- **Strict per record, best-effort across the batch.** A record that is malformed, invalid, not submittable, or fails to store returns its errors and writes nothing; valid siblings still land. There is no all-or-nothing rollback.
 - **An empty `records` list is an error** (at least one record required).
 
-The response is a per-record result list — `{"uri", "record_type", "status": "written", "doc_id"}` on success, or `{..., "status": "error", "errors": [...]}` on rejection.
+The response is a per-record result list — `{"uri", "record_type", "status": "written", "doc_id"}` on success, or `{..., "status": "error", "errors": [...]}` when it was not written.
 
 ### Observers fire on pushed records too
 
@@ -489,7 +525,7 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 
 ## Raw Content by Value (Inline `ingest_documents`)
 
-`ingest_documents` accepts documents **by value** as well as by reference. Alongside `uris` (fetched by reference), you may pass a `documents` array whose items carry inline content:
+`ingest_documents` accepts documents **by value** as well as by reference. Alongside `uris` (fetched by reference), you may pass a `documents` array whose items carry inline content. At least one of the two is required:
 
 ```json
 {
@@ -507,7 +543,10 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 }
 ```
 
-- When `content` is present the pipeline uses it directly — **no fetch** — and `media_type` is **required** (an inline URI has no extension to infer from). The `uri` is still the identity key.
+- `content` is a string, so this carries text. Binary formats still need a reference.
+- When `content` is present the pipeline uses it directly — **no fetch** — and `media_type` is **required** (an inline URI has no extension to infer from). The `uri` is still the identity key. Case and parameters in `media_type` are ignored (`Text/Markdown; charset=utf-8` counts as `text/markdown`).
+- If no enabled processor accepts an inline item, nothing is stored and the reply names it.
+- One `uri` given twice with different sources (two contents, or a content and a reference) is an error. Listing the same reference twice ingests it once.
 - Omit `content` and the item is fetched by reference as before.
 - Inline content is threaded to your processor via `bundle.contents[uri]` (and the declared media type via `bundle.declared_media_types[uri]`). **Decoding stays in your plugin** — there is no framework decoder or intermediate representation; use standard Python libraries.
 
@@ -599,6 +638,10 @@ from team_mind_mcp.server import IngestObserver, EventFilter
 
 class AuditPlugin(IngestObserver):
     @property
+    def name(self) -> str:
+        return "audit_plugin"
+
+    @property
     def event_filter(self) -> EventFilter | None:
         # Only care about architecture docs, regardless of which plugin processed them
         return EventFilter(
@@ -629,7 +672,7 @@ When a document is first saved, its `usage_score` in `doc_weights` is seeded to 
 
 | Layer | Source | How |
 |-------|--------|-----|
-| **1. Ingest hint** | Ingestion caller | `reliability_hint` parameter on `ingest_documents` MCP tool or `ingest --reliability` CLI flag |
+| **1. Ingest hint** | Ingestion caller | `reliability_hint` parameter on the `ingest_documents` tool, on each `submit_structured` record, or the `ingest --reliability` CLI flag |
 | **2. Plugin default** | `RecordTypeSpec.default_reliability` | Declared on the record type at plugin definition time |
 | **3. Platform default** | `0.0` | Used when neither of the above is provided |
 
@@ -639,10 +682,14 @@ You do not resolve these layers yourself — **the canonical `write_record` reso
 
 ```python
 from team_mind_mcp.server import IngestProcessor, RecordTypeSpec
-from team_mind_mcp.ingestion import IngestionBundle
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.toolkit import write_record
 
 class MyPlugin(IngestProcessor):
+    @property
+    def name(self) -> str:
+        return "my_plugin"
+
     @property
     def record_types(self) -> list[RecordTypeSpec]:
         return [
@@ -662,9 +709,10 @@ class MyPlugin(IngestProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         spec = next(rt for rt in self.record_types if rt.name == "my_record_type")
         spec.plugin = self.name
+        doc_ids = []
 
         for uri in bundle.uris:
-            content = self._fetch_and_process(uri)
+            content = bundle.contents[uri] if uri in bundle.contents else self._fetch(uri)
 
             # write_record applies the ladder: bundle.reliability_hint (Layer 1)
             # -> spec.default_reliability (Layer 2) -> 0.0 (Layer 3), seeding
@@ -676,14 +724,25 @@ class MyPlugin(IngestProcessor):
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
                 context=bundle.contexts.get(uri),
+                plugin_version=self.version,
             )
+            doc_ids.append(doc_id)
+
+        return [IngestionEvent(
+            plugin=self.name,
+            record_type="my_record_type",
+            uris=bundle.uris,
+            doc_ids=doc_ids,
+            semantic_types=bundle.semantic_types,
+            tenant_id=bundle.tenant_id,
+        )]
 ```
 
 > Under the hood `write_record` passes the resolved value as `initial_score` to `save_payload` — the mechanism below is unchanged, you just no longer wire it by hand.
 
 ### What `initial_score` does
 
-`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, so the first real feedback signal will average in normally. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
+`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, so the seed holds until the first feedback signal, which replaces it. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
 
 - `initial_score=0.0` (default) — no bias; ranking is purely by vector distance.
 - `initial_score=0.8` — document gets a moderate quality head start in rankings.
@@ -705,7 +764,7 @@ class MyPlugin(IngestProcessor):
 
 **Via CLI:**
 ```bash
-uv run team-mind ingest --reliability 0.9 /path/to/doc.md
+uv run team-mind-mcp ingest --reliability 0.9 /path/to/doc.md
 ```
 
 ## Integration Options Summary
@@ -724,7 +783,7 @@ Team Mind plugins support a wide array of integration patterns:
 | **Idempotent ingestion** | Content hashing, plugin versioning, `IngestionContext` per URI |
 | **Relevance weighting** | Decay policy per record type, feedback signals, tombstoning |
 | **Reliability seeding** | Three-layer initial score (ingest hint > plugin default > 0.0), resolved inside `write_record` |
-| **Document updates** | In-place or wipe-and-replace, both through `write_record` (insert vs. update chosen from context) |
+| **Document updates** | In-place or wipe-and-replace, both through `write_record` (it updates the record with the same identity, or inserts) |
 
 ## Relevance Weighting (Platform-Managed)
 
@@ -744,18 +803,21 @@ Declare `decay_half_life_days` on your `RecordTypeSpec` to control how fast your
 RecordTypeSpec(
     name="meeting_notes",
     description="Notes from team meetings.",
+    schema=meeting_notes_schema,  # mandatory, as for every record type
     decay_half_life_days=30,     # Loses half its boost every 30 days
 )
 
 RecordTypeSpec(
     name="code_signature",
     description="Function signatures from source code.",
+    schema=code_signature_schema,
     decay_half_life_days=None,   # No decay — code doesn't age
 )
 ```
 
 - `None` (default) = no decay. Usage score stays at full value forever.
 - A number = half-life in days. After that many days, the effective score is halved.
+- `write_record` copies the value onto the record when it is first written. Changing the declaration later affects new records only.
 
 ### How scoring works
 
@@ -768,16 +830,16 @@ RecordTypeSpec(
 
 ### What if you don't care about weighting?
 
-Don't set `decay_half_life_days`. Don't call `provide_feedback`. Your documents get `usage_score=0.0`, `decay_factor=1.0`, and results are ranked by **pure vector distance** — identical to a system with no weighting at all.
+Don't set `decay_half_life_days`. Don't call `provide_feedback`. Don't set a reliability default or hint. Your documents get `usage_score=0.0`, `decay_factor=1.0`, and results are ranked by **pure vector distance** — identical to a system with no weighting at all.
 
 ### The `doc_weights` table
 
-Each document gets one row in `doc_weights` (auto-created when the document is saved):
+Each document except a segment parent gets one row in `doc_weights` (auto-created when the document is saved):
 
 ```
 doc_weights
 ├── doc_id          → FK to documents
-├── usage_score     → Running average of feedback signals (starts at 0.0)
+├── usage_score     → Running average of feedback signals (holds the reliability seed until the first signal replaces it)
 ├── signal_count    → Number of signals received (for averaging math)
 ├── created_at      → When the doc was ingested
 ├── last_accessed   → Last feedback timestamp
@@ -789,54 +851,60 @@ There is **one row per document**, not one row per feedback event. The running a
 
 ### Idempotent ingestion (content hashing & plugin versioning)
 
-When the pipeline broadcasts a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. This tells your processor whether the URI has been ingested before, whether the content changed, and whether your plugin version has changed:
+When the pipeline broadcasts a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. It tells your processor what is already stored under **that exact URI**: `is_update`, `previous_doc_ids`, `previous_content_hash`, `previous_plugin_version`, and `plugin_version_changed`. The platform can't tell whether the content changed, because only your plugin reads it, so `content_changed` is `None`: comparing is your job.
+
+What to do depends on how many records a source yields.
+
+**One record per source:** just write it. `write_record` updates the record already stored for the URI, so nothing is duplicated and its score is kept:
 
 ```python
-from team_mind_mcp.toolkit import write_record
-
-async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-    spec = next(rt for rt in self.record_types if rt.name == "my_type")
-    spec.plugin = self.name
-
-    for uri in bundle.uris:
-        ctx = bundle.contexts.get(uri)
-        content = self._fetch(uri)
-
-        if ctx and ctx.is_update:
-            # The skip/wipe DECISION is yours. If your plugin version changed,
-            # re-process; otherwise let write_record's context handle the update.
-            if not ctx.plugin_version_changed and not self._content_changed(uri, content):
-                continue  # Nothing changed — skip re-embedding
-
-            # Structure may change (paragraph count differs) — wipe, then re-insert fresh.
-            bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="my_type")
-
-        # The WRITE goes through write_record: it validates the payload, embeds,
-        # content-hashes, seeds reliability, and stores — never a raw save_payload.
-        # Pass context for automatic insert-vs-update-in-place on stable-identity
-        # records; omit it (as here) after a wipe, so it inserts fresh.
-        doc_id = write_record(
-            bundle.storage, "my_type",
-            {"content": content},
-            uri, bundle.tenant_id,
-            spec=spec,
-            reliability_hint=bundle.reliability_hint,
-            context=None,   # fresh insert after a wipe; pass ctx for in-place update
-            plugin_version=self.version,
-        )
+for uri in bundle.uris:
+    content = bundle.contents[uri] if uri in bundle.contents else self._fetch(uri)
+    write_record(
+        bundle.storage, "my_type",
+        {"content": content},
+        uri, bundle.tenant_id,
+        spec=spec,
+        reliability_hint=bundle.reliability_hint,
+        context=bundle.contexts.get(uri),
+        plugin_version=self.version,
+    )
 ```
 
-> **On change detection:** `write_record` computes and stores its own hash *over the payload* and, when you pass `context=bundle.contexts.get(uri)`, updates the record in place instead of inserting. The context's `previous_content_hash` therefore reflects that payload hash — so an early "skip if unchanged" optimization is the plugin's own concern: keep a fingerprint of the raw source (as MarkdownPlugin does on its parent row via `save_parent(content_hash=...)`) and compare it before re-embedding. For records with a stable shape, the simplest correct approach is to skip the manual hashing entirely and just pass `context` so `write_record` updates in place; use the wipe-and-replace path above only when the number of segments can change.
+**Several records per source:** use a parent with segments (see [Working with Segments](#working-with-segments-spec-011)). The parent row sits at the source's own URI, so its context finds it, and it holds a hash of the raw source. That is what lets you skip unchanged sources. This is what MarkdownPlugin does:
 
-**Plugin decision matrix:**
+```python
+from team_mind_mcp.embedding import content_hash
 
-| is_update | content_changed | version_changed | Typical action |
+for uri in bundle.uris:
+    content = bundle.contents[uri] if uri in bundle.contents else self._fetch(uri)
+    source_hash = content_hash(content)
+
+    ctx = bundle.contexts.get(uri)
+    if ctx and ctx.is_update:
+        if ctx.previous_content_hash == source_hash and not ctx.plugin_version_changed:
+            continue  # Nothing changed — skip re-embedding
+
+        # The number of segments may differ, so wipe and start fresh.
+        # Deleting the parent deletes its segments too.
+        bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+
+    # save_parent(plugin_version=self.version, ...), then one write_record per
+    # segment, then store source_hash on the parent. The order matters: see
+    # "Creating parents and segments".
+```
+
+> **Which hash is it?** For a parent, `previous_content_hash` is whatever you stored on it, so a hash of the raw source works. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the raw source.
+
+**Plugin decision matrix** (for a parent with segments):
+
+| `is_update` | Source hash changed | `plugin_version_changed` | Typical action |
 |-----------|----------------|-----------------|----------------|
 | false | N/A | N/A | Fresh insert |
-| true | false | false | Skip (nothing changed) |
-| true | true | false | Wipe and replace |
-| true | false | true | Re-process (plugin logic changed) |
-| true | true | true | Wipe and replace |
+| true | no | false | Skip (nothing changed) |
+| true | yes | false | Wipe and replace |
+| true | no | true | Wipe and replace (your logic changed) |
+| true | yes | true | Wipe and replace |
 
 **Declaring your plugin version:**
 
@@ -847,46 +915,37 @@ class MyPlugin(IngestProcessor):
         return "1.0.0"  # Bump when your processing logic changes
 ```
 
-Default is `"0.0.0"`. The platform stores this with every document so future versions of your plugin can detect docs processed by older logic.
+Default is `"0.0.0"`. Pass it as `plugin_version=self.version` to `write_record` and `save_parent`: it is stored with the record, and the next ingestion compares it with your current version. A record written without it is stored as `"0.0.0"`, so a plugin with a real version sees `plugin_version_changed` every time.
 
 ### Updating and replacing documents
 
-Both patterns for keeping data current go through `write_record` — it validates every write and chooses insert vs. update-in-place from the URI's context:
-
-**Update a record in place** (preserves its weight) — pass the `context`; when the record already exists `write_record` updates it in place, preserving `doc_id`, `uri`, `plugin`, `record_type`, and `usage_score`:
+**Update a record in place** (keeps its `doc_id` and score) by writing to the same URI again:
 ```python
 doc_id = write_record(
     bundle.storage, "my_type",
     {"chunk": "updated content", "version": 2},
     uri, bundle.tenant_id,
     spec=spec,
-    context=bundle.contexts.get(uri),   # existing doc → update in place
+    context=bundle.contexts.get(uri),
+    plugin_version=self.version,
 )
 ```
 
-**Wipe and re-ingest a whole document** (fresh start) — when the segment structure changes (paragraphs added/removed), delete first, then write fresh (no context, so each write inserts):
+**Wipe and re-ingest** (fresh start, scores included) when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments):
 ```python
-# Delete all old chunks for this URI, then re-ingest
 deleted = bundle.storage.delete_by_uri(
     uri="file:///doc.md",
     plugin=self.name,
-    record_type="markdown_chunk",
+    record_type="document_source",   # the parent; its segments go with it
 )
-# Now insert new chunks — they start with usage_score=0.0
-for chunk in new_chunks:
-    write_record(
-        bundle.storage, "markdown_chunk",
-        {"chunk": chunk},
-        f"file:///doc.md#chunk-{chunk.index}", bundle.tenant_id,
-        spec=chunk_spec,
-    )
+# New segments start from the reliability seed, not from the old scores.
 ```
 
-`delete_by_uri` is scoped to your plugin and record type — it won't touch another plugin's data for the same URI. Deletion removes the document, vector, and weight rows together.
+`delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together.
 
-**Which to use:** If your records have stable identities (e.g., a user preference by ID), pass `context` and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use wipe-and-replace.
+**Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use wipe-and-replace.
 
-> **Prefer `write_record`.** The lower-level `save_payload` / `update_payload` on `StorageAdapter` bypass schema validation, embedding, hashing, and reliability seeding — they are `write_record`'s internals, reserved for framework-internal use and the parent-container case below. Plugin record writes should always go through `write_record`.
+> **Prefer `write_record`.** The lower-level `save_payload` / `update_payload` on `StorageAdapter` bypass schema validation, embedding, hashing, and reliability seeding — they are `write_record`'s internals, reserved for framework-internal use. Parent containers use `save_parent` (below). Plugin record writes should always go through `write_record`.
 
 ### Score averaging (not additive)
 
@@ -917,7 +976,9 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 "api://weather/2026-03-25"
 ```
 
-The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode.
+The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` returns `local_payload` if the record has one. For a stored record without it, whose URI can't be fetched (`service://billing`, `mem://note/42`), it returns the stored record, with its segments, as JSON. For a stored `file:` or `http(s):` URI it reads the live source, and returns an error if that is gone.
+
+> **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
 
 ### Chunks are a plugin concept, not a core concept
 
@@ -973,6 +1034,7 @@ sequenceDiagram
         Storage-->>Plugin: segment_id
     end
 
+    Plugin->>Storage: update_metadata(parent_id, ..., content_hash=source_hash)
     Plugin-->>Plugin: Emit IngestionEvent per record_type
 ```
 
@@ -992,12 +1054,11 @@ parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
 errors = validate_record(parent_payload, source_spec.schema)
 if errors:
     raise RecordValidationError("document_source", errors)
-parent_id = storage.save_parent(
+parent_id = bundle.storage.save_parent(
     uri=uri,
     plugin=self.name,
     record_type="document_source",
-    metadata=parent_payload,
-    content_hash=content_hash,
+    metadata=parent_payload,           # no content_hash yet: see the last step
     plugin_version=self.version,
 )
 
@@ -1005,14 +1066,20 @@ parent_id = storage.save_parent(
 # embed_source + hash + reliability + weight row). No raw save_payload.
 for i, chunk in enumerate(chunks):
     write_record(
-        storage, "document_chunk",
+        bundle.storage, "document_chunk",
         {"chunk": chunk},
-        f"{uri}#chunk-{i}", tenant_id,
+        f"{uri}#chunk-{i}", bundle.tenant_id,
         spec=chunk_spec,               # declares embed_source=["chunk"]
         parent_id=parent_id,           # links segment to parent
         reliability_hint=bundle.reliability_hint,
+        plugin_version=self.version,
     )
+
+# DONE — store the hash of the raw source, for change detection.
+bundle.storage.update_metadata(parent_id, parent_payload, content_hash=source_hash)
 ```
+
+> **Store the parent's hash last.** It marks the source as done. If you pass it to `save_parent` and a segment then fails or the process stops, the next ingestion sees an unchanged source and skips it, so the missing content never arrives. Without a hash, the next ingestion starts the source again.
 
 `save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first, so no path stores an unvalidated payload. Every other write goes through `write_record`.
 
@@ -1022,7 +1089,7 @@ When re-ingesting an existing source, delete by the parent's URI — the platfor
 
 ```python
 # Target the parent — cascade delete handles children
-storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
 ```
 
 After deletion, re-ingest as normal: create a new parent, then new segments.
@@ -1033,12 +1100,13 @@ After deletion, re-ingest as normal: create a new parent, then new segments.
 
 ### Segment navigation
 
-Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment and can call `get_document_with_segments(doc_id)` to retrieve the parent's metadata and all sibling segments for broader context.
+Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and all sibling segments for broader context. It is a storage method, not an MCP tool: expose it through a tool of your own if clients should navigate that way.
 
 ```mermaid
 sequenceDiagram
     participant Client as AI Client
     participant Search as semantic_search
+    participant Plugin as Your plugin's tool
     participant Storage as StorageAdapter
 
     Client->>Search: semantic_search(query="hiking trails")
@@ -1046,7 +1114,8 @@ sequenceDiagram
 
     Note over Client: parent_id is non-null — this is a segment
 
-    Client->>Storage: get_document_with_segments(57)
+    Client->>Plugin: your tool, with id 57
+    Plugin->>Storage: get_document_with_segments(57)
     Storage-->>Client: {parent: {id: 42, uri, metadata, aggregate_score}, segments: [{id: 55, ...}, {id: 56, ...}, {id: 57, ...}]}
 
     Note over Client: Full context: parent metadata + all siblings in insertion order
@@ -1056,7 +1125,7 @@ sequenceDiagram
 
 `get_document_with_segments` returns segments in **insertion order** — the order you called `write_record` for each segment is the order they are returned.
 
-**Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `get_document_with_segments` queries with `ORDER BY id`, which maps directly to insertion sequence. Because each `write_record` completes its underlying `save_payload` INSERT before the next begins, ids increase monotonically and preserve call order.
+**Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `get_document_with_segments` queries with `ORDER BY id`, which maps directly to insertion sequence. Because each `write_record` completes its underlying INSERT before the next begins, ids increase monotonically and preserve call order.
 
 **Contrast with retrieval methods:** `retrieve_by_vector_similarity` and `retrieve_by_weight` return segments ranked by relevance or weight score — not by their positional order within the parent. Use `get_document_with_segments` when positional order matters (e.g., reconstructing a document from ordered paragraph chunks).
 

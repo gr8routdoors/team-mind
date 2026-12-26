@@ -7,7 +7,9 @@ inline per the project testing standards. Storage-backed by in-memory SQLite;
 a minimal reference submittable plugin exercises the path end to end.
 """
 
+import asyncio
 import json
+import sqlite3
 
 import pytest
 
@@ -21,6 +23,7 @@ from team_mind_mcp.server import (
 )
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 
 
 # --- Reference submittable plugin (test fixture, not shipped) ----------------
@@ -288,3 +291,166 @@ async def test_ac007_empty_batch_is_rejected(plugin, storage):
 
     # And nothing is written
     assert _count(storage, "documents") == 0
+
+
+@pytest.mark.asyncio
+async def test_ac004_declared_but_not_submittable_type_is_rejected(storage):
+    # Given a registered record type that its plugin keeps internal
+    class _InternalPlugin(_ReferencePlugin):
+        @property
+        def record_types(self) -> list[RecordTypeSpec]:
+            return [
+                RecordTypeSpec(
+                    name="service_profile",
+                    description="Internal only.",
+                    schema=_SERVICE_PROFILE_SCHEMA,
+                    submittable=False,
+                )
+            ]
+
+    registry = PluginRegistry()
+    registry.register(_InternalPlugin())
+    pipeline = IngestionPipeline(registry, storage=storage)
+
+    # When a valid record of that type is pushed
+    results = await pipeline.ingest_structured([_profile("service://x", "X", "x")])
+
+    # Then it is refused and nothing is written
+    assert "not submittable" in results[0]["errors"][0]
+    assert _count(storage, "documents") == 0
+
+
+# --- Best-effort holds for every kind of failure (ADR-011 section 5) ---------
+
+
+@pytest.mark.asyncio
+async def test_storage_failure_on_one_record_does_not_sink_the_batch(
+    registry, storage, monkeypatch
+):
+    # Given a store that fails while writing the second of three valid records
+    observer = _RecordingObserver("audit")
+    registry.register(observer)
+    pipeline = IngestionPipeline(registry, storage=storage)
+    save_payload = storage.save_payload
+
+    def _fail_on_two(uri, *args, **kwargs):
+        if uri == "service://two":
+            raise sqlite3.OperationalError("database is locked")
+        return save_payload(uri, *args, **kwargs)
+
+    monkeypatch.setattr(storage, "save_payload", _fail_on_two)
+
+    # When the batch is submitted
+    results = await pipeline.ingest_structured(
+        [_profile(f"service://{n}", n, n) for n in ("one", "two", "three")]
+    )
+
+    # Then only the second reports an error, and it says why
+    assert [r["status"] for r in results] == ["written", "error", "written"]
+    assert "database is locked" in results[1]["errors"][0]
+    assert _count(storage, "documents") == 2
+
+    # And observers hear about the two that were written
+    assert [e.uris for e in observer.received] == [
+        ["service://one"],
+        ["service://three"],
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        pytest.param("not an object", id="not an object"),
+        pytest.param(
+            {
+                "record_type": "service_profile",
+                "payload": {"name": "X", "summary": "x"},
+            },
+            id="no uri",
+        ),
+        pytest.param(_profile("", "X", "x"), id="empty uri"),
+        pytest.param({"payload": {}, "uri": "service://x"}, id="no record_type"),
+        pytest.param(
+            {"record_type": ["a"], "payload": {}, "uri": "service://x"},
+            id="record_type is a list",
+        ),
+        pytest.param(
+            {"record_type": "service_profile", "uri": "service://x"}, id="no payload"
+        ),
+    ],
+)
+async def test_malformed_record_is_reported_beside_its_valid_sibling(
+    pipeline, storage, malformed
+):
+    # Given a malformed record next to a valid one
+    # When the batch is submitted
+    results = await pipeline.ingest_structured(
+        [malformed, _profile("service://ok", "Ok", "fine")]
+    )
+
+    # Then the malformed record reports an error and the valid one is written
+    assert [r["status"] for r in results] == ["error", "written"]
+    assert results[0]["errors"]
+    assert _count(storage, "documents") == 1
+
+
+@pytest.mark.asyncio
+async def test_failing_observer_does_not_hide_written_records(
+    registry, storage, caplog
+):
+    # Given one observer that raises and one that works
+    class _BrokenObserver(_RecordingObserver):
+        async def on_ingest_complete(self, events: list) -> None:
+            raise RuntimeError("audit log unreachable")
+
+    healthy = _RecordingObserver("healthy")
+    registry.register(_BrokenObserver("broken"))
+    registry.register(healthy)
+    plugin = IngestionPlugin(registry, storage=storage)
+
+    # When a valid record is submitted through the tool
+    response = await plugin.call_tool(
+        "submit_structured", {"records": [_profile("service://a", "A", "a")]}
+    )
+
+    # Then the caller still gets the written record and its doc_id
+    results = json.loads(response[0].text)
+    assert results[0]["status"] == "written"
+    assert isinstance(results[0]["doc_id"], int)
+
+    # And the other observer ran, and the failure was logged with its observer
+    assert len(healthy.received) == 1
+    assert "broken" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_cancelled_observer_still_cancels_the_call(registry, storage):
+    # Given an observer that is cancelled rather than failing
+    class _CancelledObserver(_RecordingObserver):
+        async def on_ingest_complete(self, events: list) -> None:
+            raise asyncio.CancelledError
+
+    registry.register(_CancelledObserver("cancelled"))
+    pipeline = IngestionPipeline(registry, storage=storage)
+
+    # When a record is pushed, then the cancellation is not swallowed
+    with pytest.raises(asyncio.CancelledError):
+        await pipeline.ingest_structured([_profile("service://a", "A", "a")])
+
+
+@pytest.mark.asyncio
+async def test_pushed_record_can_be_read_back(plugin, storage):
+    # Given a pushed record under a uri that cannot be fetched
+    record = _profile("service://a", "A", "team a payments service")
+    await plugin.call_tool("submit_structured", {"records": [record]})
+
+    # When its full document is requested
+    response = await DocumentRetrievalPlugin(storage).call_tool(
+        "get_full_document", {"uri": "service://a"}
+    )
+
+    # Then the stored payload comes back
+    stored = json.loads(response[0].text)
+    assert stored["parent"]["metadata"] == record["payload"]
+    assert stored["segments"] == []

@@ -333,3 +333,63 @@ def test_story005_ac004_missing_schema_rejected_for_non_submittable():
 
     # And the plugin left no partial state behind
     assert registry.get_record_type_catalog() == []
+
+
+# ---------------------------------------------------------------------------
+# The mandatory schema must be a schema that can enforce something
+# (ADR-011: "Every record type must ship a valid, non-empty schema")
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("submittable", [True, False])
+@pytest.mark.parametrize(
+    "schema",
+    [
+        pytest.param({"name": {"type": "string"}}, id="bare property map"),
+        pytest.param({"type": "strng"}, id="unknown type"),
+        pytest.param({"type": "object", "required": "name"}, id="malformed keyword"),
+        pytest.param({"type": "string"}, id="not an object"),
+    ],
+)
+def test_schema_that_cannot_validate_a_payload_is_rejected(schema, submittable):
+    # Given a record type whose schema is non-empty but could not validate a payload
+    registry = PluginRegistry()
+    plugin = _RecordTypePlugin(
+        "bad_schema_plugin",
+        [
+            RecordTypeSpec(
+                name="note",
+                description="Unusable schema",
+                schema=schema,
+                submittable=submittable,
+            )
+        ],
+    )
+
+    # When the plugin is registered
+    # Then registration raises, naming the record type and the plugin
+    with pytest.raises(ValueError, match="note.*bad_schema_plugin"):
+        registry.register(plugin)
+
+    # And the plugin left no partial state behind
+    assert registry.get_record_type_catalog() == []
+
+
+def test_one_plugin_declaring_a_submittable_name_twice_is_rejected():
+    # Given one plugin that declares `note` as submittable twice
+    registry = PluginRegistry()
+    specs = [
+        RecordTypeSpec(
+            name="note",
+            description=description,
+            schema={"type": "object"},
+            submittable=True,
+        )
+        for description in ("first", "second")
+    ]
+
+    # When it is registered
+    # Then registration raises, and neither declaration is kept
+    with pytest.raises(ValueError, match="more than once"):
+        registry.register(_RecordTypePlugin("twice_plugin", specs))
+    assert registry.get_submittable_spec("note") is None

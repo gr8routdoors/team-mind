@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import pathlib
 from dataclasses import dataclass, field
 from typing import List, Any, Dict, TYPE_CHECKING
@@ -8,6 +9,8 @@ from team_mind_mcp.media_types import filter_uris_by_media_type
 
 if TYPE_CHECKING:
     from team_mind_mcp.storage import StorageAdapter
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -55,6 +58,9 @@ class IngestionBundle:
     # used for routing/filtering in place of the extension-based lookup.
     contents: Dict[str, str] = field(default_factory=dict)
     declared_media_types: Dict[str, str] = field(default_factory=dict)
+    # Inline items that no enabled processor accepted. The caller may hold the
+    # only copy of that content, so it has to hear that nothing was stored.
+    unprocessed_inline_uris: list[str] = field(default_factory=list)
 
 
 class ResourceResolver:
@@ -63,6 +69,10 @@ class ResourceResolver:
     @staticmethod
     def resolve(uris: List[str], inline_uris: set[str] | None = None) -> List[str]:
         """Expand by-reference URIs into concrete file/http URIs.
+
+        A URI reached more than once (listed twice, or listed next to its own
+        directory) is returned once, at its first position, so that no processor
+        writes the same document twice in one call.
 
         Args:
             uris: The URIs to resolve, in input order.
@@ -97,7 +107,7 @@ class ResourceResolver:
                 for file_path in path.rglob("*"):
                     if file_path.is_file():
                         resolved.append(file_path.as_uri())
-        return resolved
+        return list(dict.fromkeys(resolved))
 
 
 class IngestionPipeline:
@@ -225,6 +235,7 @@ class IngestionPipeline:
         # When semantic_types specified, route to matching + wildcard processors.
         # Media type filtering always applies: processors only receive supported URIs.
         processor_tasks = []
+        accepted_uris: set[str] = set()
         processors = self.registry.get_processors_for_semantic_types(
             semantic_types or []
         )
@@ -237,6 +248,7 @@ class IngestionPipeline:
             )
             if not filtered_uris:
                 continue
+            accepted_uris.update(filtered_uris)
             record_type_names = [dt.name for dt in processor.record_types]
             contexts = self._build_contexts(
                 filtered_uris,
@@ -264,6 +276,10 @@ class IngestionPipeline:
             )
             processor_tasks.append(processor.process_bundle(proc_bundle))
 
+        bundle.unprocessed_inline_uris = [
+            uri for uri in resolved_uris if uri in contents and uri not in accepted_uris
+        ]
+
         all_events: List[IngestionEvent] = []
         if processor_tasks:
             results = await asyncio.gather(*processor_tasks)
@@ -286,7 +302,12 @@ class IngestionPipeline:
         (structured push) so both drive the same subscription-by-record_type
         (plus plugin / semantic_type) filtering. A ``None`` filter is a fire
         hose; an observer whose filter matches nothing is skipped entirely.
+
+        The records are already stored when this runs, so an observer that
+        raises is logged and never turns the write into a reported failure or
+        keeps the other observers from running.
         """
+        observers = []
         observer_tasks = []
         for observer in self.registry.get_ingest_observers():
             ef = observer.event_filter
@@ -307,10 +328,19 @@ class IngestionPipeline:
                 if not filtered:
                     continue  # Skip observer entirely if nothing matches
 
+            observers.append(observer)
             observer_tasks.append(observer.on_ingest_complete(filtered))
 
-        if observer_tasks:
-            await asyncio.gather(*observer_tasks)
+        outcomes = await asyncio.gather(*observer_tasks, return_exceptions=True)
+        for observer, outcome in zip(observers, outcomes):
+            if isinstance(outcome, Exception):
+                logger.error(
+                    "Observer '%s' failed on completed ingestion",
+                    observer.name,
+                    exc_info=outcome,
+                )
+            elif isinstance(outcome, BaseException):
+                raise outcome
 
     async def ingest_structured(
         self,
@@ -323,20 +353,16 @@ class IngestionPipeline:
         validated against its record type's JSON Schema and written through the
         canonical :func:`toolkit.write_record` — **strict per record**
         (an invalid record writes nothing and returns its errors) and
-        **best-effort across the batch** (a failing record never rolls back a
-        sibling that already landed). After the loop the collected events are
-        broadcast to observers via the existing Phase-2 filtering, so observers
-        subscribed by ``record_type`` fire.
+        **best-effort across the batch** (a failing record, whatever the cause,
+        never rolls back or blocks a sibling). After the loop the collected
+        events are broadcast to observers via the existing Phase-2 filtering, so
+        observers subscribed by ``record_type`` fire.
 
         An empty ``records`` list is an error (parity with ``ingest_documents``).
         Returns a per-record result list: ``{"uri", "record_type", "status":
         "written", "doc_id"}`` on success, or ``{..., "status": "error",
-        "errors": [...]}`` for a not-submittable or schema-invalid record.
+        "errors": [...]}`` for a record that was not written.
         """
-        # Imported lazily to avoid a circular import (toolkit imports this
-        # module for IngestionContext / RecordTypeSpec).
-        from team_mind_mcp.toolkit import RecordValidationError, write_record
-
         if not records:
             raise ValueError("submit_structured requires at least one record.")
 
@@ -349,75 +375,82 @@ class IngestionPipeline:
         events: List[IngestionEvent] = []
 
         for record in records:
-            # Records are external JSON — treat the extracted fields as dynamic.
-            record_type: Any = record.get("record_type")
-            payload: Any = record.get("payload")
-            uri: Any = record.get("uri")
-            reliability_hint: Any = record.get("reliability_hint")
+            event, errors = self._write_structured_record(record, adapter, tenant_id)
+            # Records are external JSON, so even the shape is not guaranteed.
+            fields = record if isinstance(record, dict) else {}
+            result: Dict[str, Any] = {
+                "uri": fields.get("uri"),
+                "record_type": fields.get("record_type"),
+            }
+            if event is None:
+                result.update(status="error", errors=errors)
+            else:
+                result.update(status="written", doc_id=event.doc_ids[0])
+                events.append(event)
+            results.append(result)
 
-            spec = self.registry.get_submittable_spec(record_type)
-            if spec is None:
-                results.append(
-                    {
-                        "uri": uri,
-                        "record_type": record_type,
-                        "status": "error",
-                        "errors": [f"Record type '{record_type}' is not submittable."],
-                    }
-                )
-                continue
+        # Phase 2: same observer broadcast as ingest (record_type filtering).
+        await self._broadcast_events(events)
+        return results
 
+    def _write_structured_record(
+        self, record: Any, adapter: Any, tenant_id: str
+    ) -> tuple[IngestionEvent | None, list[str]]:
+        """Write one pushed record; return its event, or None and its errors.
+
+        Never raises for a problem with one record. Each write is its own
+        transaction, so a failure leaves nothing of this record behind.
+        """
+        # Imported lazily to avoid a circular import (toolkit imports this
+        # module for IngestionContext / RecordTypeSpec).
+        from team_mind_mcp.toolkit import RecordValidationError, write_record
+
+        if not isinstance(record, dict):
+            return None, ["A record must be a JSON object."]
+
+        record_type: Any = record.get("record_type")
+        payload: Any = record.get("payload")
+        uri: Any = record.get("uri")
+        if not isinstance(uri, str) or not uri:
+            return None, ["A record requires a non-empty 'uri'."]
+        if not isinstance(record_type, str) or not record_type:
+            return None, ["A record requires a non-empty 'record_type'."]
+
+        spec = self.registry.get_submittable_spec(record_type)
+        if spec is None:
+            return None, [f"Record type '{record_type}' is not submittable."]
+
+        try:
             # Idempotency context (insert vs. update in place), reusing the
             # existing per-URI context builder against the tenant adapter.
             contexts = self._build_contexts(
                 [uri], spec.plugin, "0.0.0", [record_type], storage=adapter
             )
-            ctx = contexts[uri]
-
-            try:
-                doc_id = write_record(
-                    adapter,
-                    record_type,
-                    payload,
-                    uri,
-                    tenant_id,
-                    spec=spec,
-                    reliability_hint=reliability_hint,
-                    context=ctx,
-                )
-            except RecordValidationError as exc:
-                results.append(
-                    {
-                        "uri": uri,
-                        "record_type": record_type,
-                        "status": "error",
-                        "errors": exc.errors,
-                    }
-                )
-                continue
-
-            results.append(
-                {
-                    "uri": uri,
-                    "record_type": record_type,
-                    "status": "written",
-                    "doc_id": doc_id,
-                }
+            doc_id = write_record(
+                adapter,
+                record_type,
+                payload,
+                uri,
+                tenant_id,
+                spec=spec,
+                reliability_hint=record.get("reliability_hint"),
+                context=contexts[uri],
             )
-            events.append(
-                IngestionEvent(
-                    plugin=spec.plugin,
-                    record_type=record_type,
-                    uris=[uri],
-                    doc_ids=[doc_id],
-                    # A pushed record carries no input semantic_type — routing
-                    # on this path is by record_type (SPEC-012 three-type
-                    # vocabulary). Observers subscribe by record_type.
-                    semantic_types=[],
-                    tenant_id=tenant_id,
-                )
-            )
+        except RecordValidationError as exc:
+            return None, exc.errors
+        except Exception as exc:
+            logger.exception("Structured record '%s' could not be written", uri)
+            return None, [f"Not written: {type(exc).__name__}: {exc}"]
 
-        # Phase 2: same observer broadcast as ingest (record_type filtering).
-        await self._broadcast_events(events)
-        return results
+        event = IngestionEvent(
+            plugin=spec.plugin,
+            record_type=record_type,
+            uris=[uri],
+            doc_ids=[doc_id],
+            # A pushed record carries no input semantic_type — routing on this
+            # path is by record_type (SPEC-012 three-type vocabulary).
+            # Observers subscribe by record_type.
+            semantic_types=[],
+            tenant_id=tenant_id,
+        )
+        return event, []

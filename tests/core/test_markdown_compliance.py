@@ -9,11 +9,14 @@ Note: AC-004 (the mandatory-schema guard applied to ALL record types) lives in
 ``test_submittable_registration.py`` alongside the other registration-guard ACs.
 """
 
+import sqlite3
+
 import pytest
 
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.ingestion import IngestionBundle
+from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.server import PluginRegistry
 from team_mind_mcp.toolkit import write_record, RecordValidationError
 
 
@@ -138,3 +141,76 @@ async def test_ac003_chunk_writes_go_through_validation(storage):
     assert exc.value.record_type == "markdown_chunk"
     assert _rows(storage, "SELECT COUNT(*) FROM documents")[0][0] == 0
     assert _rows(storage, "SELECT COUNT(*) FROM vec_documents")[0][0] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record_type", ["markdown_source", "markdown_chunk"])
+async def test_ac003_plugin_has_no_unvalidated_write_path(
+    storage, tmp_path, monkeypatch, record_type
+):
+    # Given the plugin's real specs, with one schema tightened so that whatever
+    # the plugin writes for that record type is invalid
+    md_file = tmp_path / "doc.md"
+    md_file.write_text("Paragraph.")
+    specs = MarkdownPlugin(storage).record_types
+    tightened = next(spec for spec in specs if spec.name == record_type)
+    tightened.schema["required"] = ["field_the_plugin_never_writes"]
+    monkeypatch.setattr(MarkdownPlugin, "record_types", specs)
+
+    # When the plugin itself processes a file
+    bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
+    with pytest.raises(RecordValidationError) as exc:
+        await MarkdownPlugin(storage).process_bundle(bundle)
+
+    # Then its own write was rejected, and no row of that type exists
+    assert exc.value.record_type == record_type
+    assert (
+        _rows(storage, "SELECT 1 FROM documents WHERE record_type = ?", (record_type,))
+        == []
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [sqlite3.OperationalError, KeyboardInterrupt])
+async def test_interrupted_ingestion_does_not_make_a_retry_skip_the_source(
+    storage, tmp_path, monkeypatch, failure
+):
+    # Given an ingested file whose content then changes
+    md_file = tmp_path / "doc.md"
+    md_file.write_text("Old.")
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+    await pipeline.ingest([md_file.as_uri()])
+    md_file.write_text("One.\n\nTwo.")
+
+    # And an error or an interruption at the second segment of the new content
+    real_save = storage.save_payload
+
+    def failing_save(uri, *args, **kwargs):
+        if uri.endswith("#chunk-1"):
+            raise failure()
+        return real_save(uri, *args, **kwargs)
+
+    monkeypatch.setattr(storage, "save_payload", failing_save)
+
+    # When the ingestion stops part way and is run again
+    bundle = IngestionBundle(
+        uris=[md_file.as_uri()],
+        storage=storage,
+        contexts=pipeline._build_contexts(
+            [md_file.as_uri()], "markdown_plugin", "1.0.0", ["markdown_source"], storage
+        ),
+    )
+    with pytest.raises(failure):
+        await MarkdownPlugin(storage).process_bundle(bundle)
+    monkeypatch.setattr(storage, "save_payload", real_save)
+    await pipeline.ingest([md_file.as_uri()])
+
+    # Then the whole file is stored, once
+    chunks = _rows(
+        storage,
+        "SELECT json_extract(metadata, '$.chunk') FROM documents "
+        "WHERE record_type = 'markdown_chunk' ORDER BY id",
+    )
+    assert chunks == [("One.",), ("Two.",)]

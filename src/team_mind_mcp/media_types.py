@@ -3,6 +3,7 @@
 Public API:
     MEDIA_TYPE_MAP  -- mapping from file extension (with leading dot) to MIME type
     get_media_type  -- resolve a URI to its MIME type string
+    normalize_media_type -- drop case and parameters from a declared MIME type
     filter_uris_by_media_type -- keep only URIs whose media type is in a supported list
 """
 
@@ -40,6 +41,15 @@ def get_media_type(uri: str) -> str:
     parsed = urlparse(uri)
     suffix = Path(parsed.path).suffix.lower()
     return MEDIA_TYPE_MAP.get(suffix, _FALLBACK)
+
+
+def normalize_media_type(media_type: str) -> str:
+    """Return a declared media type in the form processors list them.
+
+    Drops parameters and case, so ``"Text/Markdown; charset=utf-8"`` matches a
+    processor that accepts ``"text/markdown"``.
+    """
+    return media_type.split(";", 1)[0].strip().lower()
 
 
 def filter_uris_by_media_type(

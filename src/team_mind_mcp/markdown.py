@@ -185,15 +185,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     and not ctx.plugin_version_changed
                 ):
                     continue
-
-                # Content changed or version changed → wipe old parent (cascades to children)
-                bundle.storage.delete_by_uri(
-                    uri, plugin=self.name, record_type="markdown_source"
-                )
             else:
                 current_hash = _content_hash(content)
 
-            processed_uris.append(uri)
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
             # resolution for by-reference items.
@@ -213,17 +207,22 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 errors = validate_record(parent_payload, source_spec.schema)
                 if errors:
                     raise RecordValidationError("markdown_source", errors)
+
+            # Content changed or version changed → wipe old parent (cascades to
+            # children), only once the new parent is known to be valid.
+            if ctx and ctx.is_update:
+                bundle.storage.delete_by_uri(
+                    uri, plugin=self.name, record_type="markdown_source"
+                )
             parent_id = bundle.storage.save_parent(
                 uri=uri,
                 plugin=self.name,
                 record_type="markdown_source",
                 metadata=parent_payload,
-                content_hash=current_hash,
                 plugin_version=self.version,
                 semantic_type=semantic_type,
                 media_type=media_type,
             )
-            parent_doc_ids.append(parent_id)
 
             # Create segment per paragraph chunk via the canonical write_record
             # path: validates against markdown_chunk's schema, embeds the chunk
@@ -247,6 +246,16 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     plugin_version=self.version,
                 )
                 doc_ids.append(doc_id)
+
+            # The parent's content hash marks the source as done, so it is only
+            # stored once every segment is. If the work stops before this point,
+            # for whatever reason, the next ingestion starts the source again.
+            bundle.storage.update_metadata(
+                parent_id, parent_payload, content_hash=current_hash
+            )
+
+            processed_uris.append(uri)
+            parent_doc_ids.append(parent_id)
 
         if processed_uris:
             return [

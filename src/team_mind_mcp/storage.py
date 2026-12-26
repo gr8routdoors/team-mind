@@ -322,46 +322,103 @@ class StorageAdapter:
 
             return doc_id
 
+    def _update_document_row(
+        self,
+        doc_id: int,
+        metadata: dict,
+        *,
+        content_hash: str | None,
+        plugin_version: str | None,
+        semantic_type: str | None,
+        media_type: str | None,
+        parent_id: int | None,
+    ) -> None:
+        """Update a document row inside the caller's transaction.
+
+        Metadata is always replaced. An envelope field given as None keeps its
+        stored value.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        if parent_id == doc_id:
+            raise ValueError(f"Document id={doc_id} cannot be its own parent")
+
+        required_ids = [doc_id] if parent_id is None else [doc_id, parent_id]
+        for required_id in required_ids:
+            row = self._conn.execute(
+                "SELECT id FROM documents WHERE id = ?", (required_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"No document with id={required_id}")
+
+        self._conn.execute(
+            "UPDATE documents SET metadata = ?, "
+            "content_hash = COALESCE(?, content_hash), "
+            "plugin_version = COALESCE(?, plugin_version), "
+            "semantic_type = COALESCE(?, semantic_type), "
+            "media_type = COALESCE(?, media_type), "
+            "parent_id = COALESCE(?, parent_id) "
+            "WHERE id = ?",
+            (
+                json.dumps(metadata),
+                content_hash,
+                plugin_version,
+                semantic_type,
+                media_type,
+                parent_id,
+                doc_id,
+            ),
+        )
+
     def update_payload(
         self,
         doc_id: int,
         metadata: dict,
         vector: list[float],
         content_hash: str | None = None,
+        plugin_version: str | None = None,
+        semantic_type: str | None = None,
+        media_type: str | None = None,
+        parent_id: int | None = None,
     ) -> None:
         """Update an existing document's metadata and vector in place.
 
         The plugin/record_type/uri are immutable — only content changes.
         Preserves the existing weight row (usage_score, tombstone, etc.).
-        When ``content_hash`` is provided the row's hash is refreshed too so
-        idempotency comparisons stay accurate; when None the hash is left as-is.
+        ``content_hash`` and the other envelope fields are refreshed when given,
+        so idempotency and version comparisons stay accurate; None leaves the
+        stored value as it is. The vector is created if the row had none.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
         with self._conn:
-            row = self._conn.execute(
-                "SELECT id FROM documents WHERE id = ?", (doc_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"No document with id={doc_id}")
+            self._update_document_row(
+                doc_id,
+                metadata,
+                content_hash=content_hash,
+                plugin_version=plugin_version,
+                semantic_type=semantic_type,
+                media_type=media_type,
+                parent_id=parent_id,
+            )
 
-            if content_hash is not None:
+            # The row may have no vector yet, when its record type only gained
+            # an embed_source after it was written.
+            vec_bytes = struct.pack(f"{len(vector)}f", *vector)
+            has_vector = self._conn.execute(
+                "SELECT 1 FROM vec_documents WHERE id = ?", (doc_id,)
+            ).fetchone()
+            if has_vector:
                 self._conn.execute(
-                    "UPDATE documents SET metadata = ?, content_hash = ? WHERE id = ?",
-                    (json.dumps(metadata), content_hash, doc_id),
+                    "UPDATE vec_documents SET embedding = ? WHERE id = ?",
+                    (vec_bytes, doc_id),
                 )
             else:
                 self._conn.execute(
-                    "UPDATE documents SET metadata = ? WHERE id = ?",
-                    (json.dumps(metadata), doc_id),
+                    "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
+                    (doc_id, vec_bytes),
                 )
-
-            vec_bytes = struct.pack(f"{len(vector)}f", *vector)
-            self._conn.execute(
-                "UPDATE vec_documents SET embedding = ? WHERE id = ?",
-                (vec_bytes, doc_id),
-            )
 
     def save_metadata_record(
         self,
@@ -425,32 +482,35 @@ class StorageAdapter:
         doc_id: int,
         metadata: dict,
         content_hash: str | None = None,
+        plugin_version: str | None = None,
+        semantic_type: str | None = None,
+        media_type: str | None = None,
+        parent_id: int | None = None,
+        drop_vector: bool = False,
     ) -> None:
-        """Update a metadata-only document's metadata in place (no vector).
+        """Update a document's metadata in place, without writing a vector.
 
-        Preserves the weight row. When ``content_hash`` is provided the row's
-        hash is refreshed; when None the hash is left as-is.
+        Preserves the weight row. ``content_hash`` and the other envelope fields
+        are refreshed when given; None leaves the stored value as it is. A
+        stored vector is kept unless ``drop_vector`` is set, which is for a
+        record that no longer declares any text to embed.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
         with self._conn:
-            row = self._conn.execute(
-                "SELECT id FROM documents WHERE id = ?", (doc_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"No document with id={doc_id}")
+            self._update_document_row(
+                doc_id,
+                metadata,
+                content_hash=content_hash,
+                plugin_version=plugin_version,
+                semantic_type=semantic_type,
+                media_type=media_type,
+                parent_id=parent_id,
+            )
 
-            if content_hash is not None:
-                self._conn.execute(
-                    "UPDATE documents SET metadata = ?, content_hash = ? WHERE id = ?",
-                    (json.dumps(metadata), content_hash, doc_id),
-                )
-            else:
-                self._conn.execute(
-                    "UPDATE documents SET metadata = ? WHERE id = ?",
-                    (json.dumps(metadata), doc_id),
-                )
+            if drop_vector:
+                self._conn.execute("DELETE FROM vec_documents WHERE id = ?", (doc_id,))
 
     def delete_by_uri(
         self,

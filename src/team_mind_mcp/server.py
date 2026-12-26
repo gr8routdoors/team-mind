@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 from mcp.server import Server
 from mcp.types import Tool, TextContent
 
@@ -13,10 +15,11 @@ class RecordTypeSpec:
     """Declares a document type that a plugin produces.
 
     The ``schema`` is a JSON Schema describing the ``metadata`` sub-document
-    (the payload) 1:1. For ``submittable`` record types it is mandatory and
-    enforced by :meth:`PluginRegistry.register` (SPEC-012). It must describe the
+    (the payload) 1:1. It is mandatory for every record type: it must be a valid
+    JSON Schema with ``"type": "object"`` at its root, which
+    :meth:`PluginRegistry.register` checks (SPEC-012). It must describe the
     payload only — envelope fields (see :data:`ENVELOPE_FIELDS`) live on the
-    containing record and must not appear as schema properties.
+    containing record, and a ``submittable`` type that declares one is rejected.
     """
 
     name: str
@@ -154,7 +157,11 @@ class PluginRegistry:
         partially registered (SPEC-012 STORY-001).
 
         For **every** record type this enforces:
-          - a non-empty JSON Schema (missing/empty schema is rejected).
+          - a non-empty JSON Schema (missing/empty schema is rejected);
+          - that the schema is valid and describes an object. JSON Schema
+            ignores keywords it does not know, so without this a bare property
+            map (``{"name": {"type": "string"}}``) would register and then
+            accept any payload.
 
         Additionally, for each ``submittable`` record type this enforces:
           - no envelope field declared as a schema property; and
@@ -169,13 +176,28 @@ class PluginRegistry:
         Raises:
             ValueError: if any record type violates a guard.
         """
+        submittable_names: set[str] = set()
         for spec in record_types:
+            label = f"Record type '{spec.name}' of plugin '{plugin_name}'"
+
             # Mandatory schema — ALL record types (submittable or not).
             if not spec.schema:
                 raise ValueError(
-                    f"Record type '{spec.name}' declares no schema: a non-empty "
+                    f"{label} declares no schema: a non-empty "
                     "JSON Schema is required for every record type (enforcement "
                     "is mandatory — every write is validated)."
+                )
+            try:
+                Draft202012Validator.check_schema(spec.schema)
+            except SchemaError as exc:
+                raise ValueError(
+                    f"{label} declares an invalid JSON Schema: {exc.message}"
+                ) from exc
+            if not isinstance(spec.schema, dict) or spec.schema.get("type") != "object":
+                raise ValueError(
+                    f'{label} must declare a schema with "type": "object" at '
+                    'its root and its fields under "properties"; a bare property '
+                    "map validates nothing."
                 )
 
             # The remaining guards are inherent to the external push contract.
@@ -186,7 +208,7 @@ class PluginRegistry:
             envelope_conflicts = sorted(declared & ENVELOPE_FIELDS)
             if envelope_conflicts:
                 raise ValueError(
-                    f"Record type '{spec.name}' schema declares envelope "
+                    f"{label} schema declares envelope "
                     f"field(s) {envelope_conflicts}: envelope fields "
                     f"{sorted(ENVELOPE_FIELDS)} belong on the record, not in "
                     "the payload schema."
@@ -197,8 +219,14 @@ class PluginRegistry:
                 raise ValueError(
                     f"Submittable record type collision: '{spec.name}' is "
                     f"already declared as submittable by plugin "
-                    f"'{existing.plugin}'."
+                    f"'{existing.plugin}' (rejected for plugin '{plugin_name}')."
                 )
+            if spec.name in submittable_names:
+                raise ValueError(
+                    f"Submittable record type collision: plugin '{plugin_name}' "
+                    f"declares '{spec.name}' as submittable more than once."
+                )
+            submittable_names.add(spec.name)
 
     def register(self, plugin: Any, semantic_types: list[str] | None = None) -> None:
         """Register a new plugin (Tools, Processors, Observers, or any combination)."""

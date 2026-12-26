@@ -22,7 +22,9 @@ class _Alpha(ToolProvider):
     def record_types(self) -> list[RecordTypeSpec]:
         return [
             RecordTypeSpec(
-                name="type_a", description="Alpha A", schema={"f": {"type": "string"}}
+                name="type_a",
+                description="Alpha A",
+                schema={"type": "object", "properties": {"f": {"type": "string"}}},
             ),
             RecordTypeSpec(
                 name="type_b", description="Alpha B", schema={"type": "object"}

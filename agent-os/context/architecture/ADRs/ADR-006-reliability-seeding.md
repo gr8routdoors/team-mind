@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-03-27
+**Superseded in part by:** [ADR-011: Structured Ingestion Contracts](ADR-011-structured-ingestion-contracts.md). The ladder is unchanged, but `write_record` now resolves it: plugins pass the hint on instead of resolving it and calling `save_payload` as in the example below.
 **Supersedes:** Original Librarian concept from system-overview.md and roadmap.md
 **See also:** [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md), [Plugin Developer Guide](../plugin-developer-guide.md)
 
