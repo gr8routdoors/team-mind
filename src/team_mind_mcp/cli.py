@@ -7,6 +7,7 @@ import sys
 import anyio
 from pathlib import Path, PurePath
 
+from team_mind_mcp.file_uris import path_from_uri
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.server import MCPGateway, PluginRegistry
@@ -201,29 +202,44 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     # List the files in each folder
     final_uris = []
+    missing: list[str] = []  # The targets that lead to nothing, or can't be read
 
     for t in args.targets:
-        target_path = Path(t).resolve()
-        name = Path(t).name
-        if name != ".." and _is_excluded(Path(name), args.exclude):
-            continue
-        if target_path.is_dir():
-            found = target_path.rglob("*") if args.recursive else target_path.iterdir()
-            final_uris.extend(
-                path.as_uri()
-                for path in found
-                if path.is_file()
-                and not _is_excluded(path.relative_to(target_path), args.exclude)
-            )
-        elif target_path.is_file():
-            path = Path(t).absolute()
-            if path.suffix.lower() not in MEDIA_TYPE_MAP:
-                path = target_path  # A link such as "latest" doesn't tell the type
-            final_uris.append(path.as_uri())
-        elif t.startswith("http://") or t.startswith("https://"):
-            final_uris.append(t)
-        else:
-            print(f"Warning: Could not resolve target: {t}", file=sys.stderr)
+        try:
+            is_file_uri = t.lower().startswith("file:")
+            given_path = path_from_uri(t) if is_file_uri else Path(t)
+            if is_file_uri and not given_path.is_absolute():
+                raise ValueError("a file: address needs the full path")
+            name = given_path.name
+            if name != ".." and _is_excluded(Path(name), args.exclude):
+                continue
+            if t.startswith("http://") or t.startswith("https://"):
+                final_uris.append(t)
+                continue
+            target_path = given_path.resolve()
+            if target_path.is_dir():
+                next(target_path.iterdir(), None)  # rglob hides that it can't be read.
+                found = (
+                    target_path.rglob("*") if args.recursive else target_path.iterdir()
+                )
+                final_uris.extend(
+                    path.as_uri()
+                    for path in found
+                    if not _is_excluded(path.relative_to(target_path), args.exclude)
+                    and _is_file(path, missing)
+                )
+            elif target_path.is_file():
+                path = given_path.absolute()
+                if path.suffix.lower() not in MEDIA_TYPE_MAP:
+                    path = target_path  # A link like "latest" doesn't tell the type
+                final_uris.append(path.as_uri())
+            else:
+                missing.append(t)
+                print(f"There is no such file, folder or address: {t}", file=sys.stderr)
+        except (OSError, RuntimeError, ValueError) as error:
+            # Such as a name that is too long, or links that lead in a circle
+            missing.append(t)
+            print(f"This target can't be read: {t} ({error})", file=sys.stderr)
 
     print(f"Resolved {len(final_uris)} URIs.", file=sys.stderr)
     if not final_uris:
@@ -241,9 +257,19 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
         print(error, file=sys.stderr)
         return 2
     print(describe_ingestion(bundle), file=sys.stderr)
-    if bundle is None or bundle.failures or bundle.plugin_errors:
+    if missing or bundle is None or bundle.failures or bundle.plugin_errors:
         return 1
     return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
+
+
+def _is_file(path: Path, unreadable: list[str]) -> bool:
+    """Whether something in a folder is a file. If that can't be told, name it."""
+    try:
+        return path.is_file()
+    except OSError as error:
+        unreadable.append(str(path))
+        print(f"This file can't be read: {path} ({error})", file=sys.stderr)
+        return False
 
 
 def _is_excluded(path: Path, patterns: list[PurePath]) -> bool:
