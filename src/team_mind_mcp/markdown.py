@@ -172,19 +172,18 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     bundle.failures[uri] = f"it could not be read: {error}"
                     continue
 
-            # Check ingestion context for idempotent processing
-            ctx = bundle.contexts.get(uri)
-            if ctx and ctx.is_update:
-                current_hash = _content_hash(content)
-
-                # Content unchanged and same plugin version → skip
-                if (
-                    ctx.previous_content_hash == current_hash
-                    and not ctx.plugin_version_changed
-                ):
-                    continue
-            else:
-                current_hash = _content_hash(content)
+            # Another ingestion may have stored this source while it was being
+            # read, so the bundle's context can be out of date by now.
+            existing = bundle.storage.lookup_existing_docs(
+                uri, self.name, "markdown_source"
+            )
+            current_hash = _content_hash(content)
+            if any(
+                document["content_hash"] == current_hash
+                and document["plugin_version"] == self.version
+                for document in existing
+            ):
+                continue
 
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
@@ -208,7 +207,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
 
             # Content changed or version changed → wipe old parent (cascades to
             # children), only once the new parent is known to be valid.
-            if ctx and ctx.is_update:
+            if existing:
                 bundle.storage.delete_by_uri(
                     uri, plugin=self.name, record_type="markdown_source"
                 )

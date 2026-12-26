@@ -3,6 +3,7 @@ SPEC-005: Idempotent Ingestion with Content Hashing
 Stories 001-005
 """
 
+import asyncio
 import hashlib
 import sqlite3
 import pytest
@@ -535,3 +536,30 @@ async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path):
     assert row[0] is not None  # content_hash set
     assert row[1] == "1.0.0"  # plugin version set
     storage.close()
+
+
+@pytest.mark.asyncio
+async def test_a_page_asked_for_twice_at_once_is_stored_once(tmp_path, monkeypatch):
+    # Given a page that arrives only once both ingestions wait for it
+    storage = StorageAdapter(str(tmp_path / "test.sqlite"))
+    storage.initialize()
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage)
+    both_wait = asyncio.Barrier(2)
+
+    async def read_together(uri):
+        await both_wait.wait()
+        return "The keys are under the mat."
+
+    monkeypatch.setattr("team_mind_mcp.markdown.read_source", read_together)
+
+    # When it is ingested twice at the same time
+    page = "https://example.com/keys.md"
+    await asyncio.gather(pipeline.ingest([page]), pipeline.ingest([page]))
+
+    # Then it is stored once
+    assert (
+        len(storage.lookup_existing_docs(page, "markdown_plugin", "markdown_source"))
+        == 1
+    )

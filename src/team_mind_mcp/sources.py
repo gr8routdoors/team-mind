@@ -1,12 +1,16 @@
 """Reads the text of a document from the place that its URI names."""
 
 import asyncio
+import time
+from http.client import HTTPResponse
 from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from team_mind_mcp.file_uris import path_from_uri
 
 _SECONDS_TO_WAIT = 30
+_MOST_BYTES = 20_000_000
+_BLOCK = 65_536
 _ALLOWED_IN_ADDRESS = "/:@!$&'()*+,;=~?%"
 
 
@@ -33,13 +37,38 @@ def _read(uri: str) -> str:
 
 
 def _read_web_page(address: str) -> str:
+    # Many sites refuse the name that urllib gives itself.
+    request = Request(_encode(address), headers={"User-Agent": "team-mind-mcp"})
+    with urlopen(request, timeout=_SECONDS_TO_WAIT) as page:
+        if page.headers.get_content_type() == "text/html":
+            # Often a page to sign in on, or one that is built around the document.
+            raise ValueError("the site sent an HTML page in place of the document")
+        return _download(page).decode(page.headers.get_content_charset() or "utf-8")
+
+
+def _encode(address: str) -> str:
+    """Write an address, with any accents and spaces in it, as HTTP needs it."""
     parts = urlsplit(address)
-    # A person may type or paste spaces and accents, which HTTP does not carry.
+    if "@" in parts.netloc:
+        raise ValueError("a web address that holds a user name can't be read")
     encoded = parts._replace(
+        netloc=parts.netloc.encode("idna").decode("ascii"),
         path=quote(parts.path, safe=_ALLOWED_IN_ADDRESS),
         query=quote(parts.query, safe=_ALLOWED_IN_ADDRESS),
     )
-    # Many sites refuse the name that urllib gives itself.
-    request = Request(urlunsplit(encoded), headers={"User-Agent": "team-mind-mcp"})
-    with urlopen(request, timeout=_SECONDS_TO_WAIT) as page:
-        return page.read().decode(page.headers.get_content_charset("utf-8"))
+    return urlunsplit(encoded)
+
+
+def _download(page: HTTPResponse) -> bytes:
+    """Return a page's content, unless it is endless or arrives in part."""
+    deadline = time.monotonic() + _SECONDS_TO_WAIT
+    content = bytearray()
+    while block := page.read1(_BLOCK):
+        content += block
+        if len(content) > _MOST_BYTES:
+            raise ValueError(f"it is larger than {_MOST_BYTES // 1_000_000} MB")
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"it took longer than {_SECONDS_TO_WAIT} seconds")
+    if page.length:
+        raise ConnectionError("the site closed the connection halfway")
+    return bytes(content)
