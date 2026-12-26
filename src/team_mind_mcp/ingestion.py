@@ -109,6 +109,7 @@ class ResourceResolver:
             if path.is_file():
                 resolved.append(canonical_uri(uri))
             elif path.is_dir():
+                next(path.iterdir(), None)  # rglob hides that it can't be listed.
                 for file_path in path.rglob("*"):
                     if file_path.is_file():
                         resolved.append(file_path.as_uri())

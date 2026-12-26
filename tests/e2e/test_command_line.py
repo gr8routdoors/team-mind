@@ -47,6 +47,20 @@ def test_nothing_to_ingest_is_a_failure(team_mind, notes):
 
 
 @pytest.mark.asyncio
+async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
+    # Given a good file and an address that is not well formed
+    (notes / "keys.md").write_text(KEYS)
+
+    # When both are ingested
+    done = team_mind.run("ingest", "http://[bad", str(notes / "keys.md"))
+
+    # Then the file is stored, and the command names the address and fails
+    assert await stored_chunks(team_mind) == {KEYS}
+    assert "http://[bad" in done.stderr
+    assert done.returncode == 1
+
+
+@pytest.mark.asyncio
 async def test_data_stays_in_the_chosen_folder(team_mind, notes, isolated_home):
     # Given a data folder chosen with --db-path
     (notes / "keys.md").write_text(KEYS)

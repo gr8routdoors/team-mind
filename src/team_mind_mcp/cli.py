@@ -165,7 +165,9 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
             f"Successfully broadcasted {len(bundle.uris)} items to plugins.",
             file=sys.stderr,
         )
-        return 0
+        for uri, reason in bundle.failures.items():
+            print(f"Not stored: {uri} ({reason})", file=sys.stderr)
+        return 1 if bundle.failures else 0
     return 1
 
 

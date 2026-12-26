@@ -306,6 +306,15 @@ async def test_inline_content_nobody_accepts_is_reported() -> None:
             },
             id="content and reference",
         ),
+        pytest.param(
+            {
+                "documents": [
+                    {"uri": "mem://a", "content": text, "media_type": "text/markdown"}
+                    for text in ("A", "B", "A")
+                ]
+            },
+            id="the first content once more",
+        ),
     ],
 )
 async def test_one_uri_with_two_sources_is_rejected(arguments) -> None:
@@ -344,8 +353,27 @@ async def test_rejected_items_do_not_stop_the_others(tmp_path) -> None:
     # Then the good item is stored, and each of the others is named
     assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
     assert "Successfully queued 1 items" in reply.text
-    for uri in ("mem://twice", missing, "ftp://host/a.md"):
-        assert uri in reply.text
+    assert "mem://twice (it is listed more than once" in reply.text
+    assert f"{missing} (URI path does not exist" in reply.text
+    assert "ftp://host/a.md (Unsupported URI schema" in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_that_cannot_be_listed_is_named(tmp_path) -> None:
+    # Given a good text, and a folder that the server may not list
+    plugin, storage = _markdown_gateway()
+    good = {"uri": "mem://good", "content": "Good.", "media_type": "text/markdown"}
+
+    # When they are ingested together
+    with patch("pathlib.Path.iterdir", side_effect=PermissionError("No access")):
+        [reply] = await plugin.call_tool(
+            "ingest_documents", {"uris": [tmp_path.as_uri()], "documents": [good]}
+        )
+
+    # Then the good text is stored, and the folder is named with the reason
+    assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert f"{tmp_path.as_uri()} (No access)" in reply.text
     storage.close()
 
 
