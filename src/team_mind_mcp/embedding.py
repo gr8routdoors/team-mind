@@ -11,6 +11,7 @@ import hashlib
 import os
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -39,6 +40,9 @@ _BATCH_SIZE = 16
 
 # Work in the background can only be cancelled between two shares of this size.
 _TEXTS_IN_A_SHARE = 4 * _BATCH_SIZE
+
+# How long a failed download counts, so that not every file tries it again.
+_SECONDS_UNTIL_NEXT_DOWNLOAD = 60
 
 
 class ModelNotAvailableError(RuntimeError):
@@ -113,11 +117,30 @@ class _Model:
 
 _loading = threading.Lock()
 
+# When the last download failed, and the message about it.
+_failed_download: tuple[float, str] | None = None
+
 
 def _load_model() -> _Model:
-    """Load the model once, however many threads ask for it at the same time."""
+    """Load the model once, however many threads ask for it at the same time.
+
+    After a failed download, everyone gets the same error for a while, and only then
+    is the next one tried.
+    """
+    global _failed_download
     with _loading:
-        return _load_model_from(os.environ.get(MODEL_FOLDER_VARIABLE))
+        folder = os.environ.get(MODEL_FOLDER_VARIABLE)
+        if folder:
+            return _load_model_from(folder)
+        if _failed_download is not None:
+            failed_at, message = _failed_download
+            if time.monotonic() - failed_at < _SECONDS_UNTIL_NEXT_DOWNLOAD:
+                raise ModelNotAvailableError(message)
+        try:
+            return _load_model_from(None)
+        except ModelNotAvailableError as error:
+            _failed_download = time.monotonic(), str(error)
+            raise
 
 
 @functools.lru_cache(maxsize=1)
@@ -127,8 +150,9 @@ def _load_model_from(folder: str | None) -> _Model:
     except Exception as error:
         raise ModelNotAvailableError(
             f"The search model {MODEL} could not be loaded: {error}. It is downloaded "
-            f"from huggingface.co once. Where that isn't possible, copy it to a "
-            f"folder and name the folder in {MODEL_FOLDER_VARIABLE}."
+            f"from huggingface.co once. After a failed download, the next one is tried "
+            f"after a minute at the earliest. Where that isn't possible, copy the "
+            f"model to a folder and name the folder in {MODEL_FOLDER_VARIABLE}."
         ) from error
 
 

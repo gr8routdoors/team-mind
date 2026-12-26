@@ -4,6 +4,7 @@ import asyncio
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
@@ -57,6 +58,43 @@ def test_a_missing_model_says_how_to_get_it(monkeypatch, tmp_path):
         embed_text("anything")
     assert embedding.MODEL in str(failed.value)
     assert embedding.MODEL_FOLDER_VARIABLE in str(failed.value)
+
+
+def test_a_failed_download_is_not_tried_again_at_once(monkeypatch, small_model):
+    # Given a computer without the model, and without a connection
+    downloads = []
+    connected = False
+
+    def download(repository, file, **options):
+        downloads.append(file)
+        if not connected:
+            raise ConnectionError("no network")
+        return str(small_model / file)
+
+    now = 1000.0
+    monkeypatch.setattr(embedding, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(embedding, "hf_hub_download", download)
+    monkeypatch.setattr(embedding, "_failed_download", None)
+    monkeypatch.delenv(embedding.MODEL_FOLDER_VARIABLE)
+    embedding._load_model_from.cache_clear()
+
+    # When several texts are embedded one after the other
+    for text in ["one", "two", "three"]:
+        with pytest.raises(ModelNotAvailableError, match="no network"):
+            embed_text(text)
+
+    # Then one download was tried for all of them
+    assert len(downloads) == 1
+
+    # And that still counts just before a minute has passed
+    connected = True
+    now += 59
+    with pytest.raises(ModelNotAvailableError, match="no network"):
+        embed_text("four")
+
+    # And after the minute, the next download is tried, and works
+    now += 1
+    assert len(embed_text("four")) == 768
 
 
 def test_only_the_start_of_a_long_text_counts():
