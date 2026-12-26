@@ -5,6 +5,7 @@ lifecycle management.
 """
 
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -222,7 +223,6 @@ async def test_web_page_is_stored(team_mind, website):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@known_gap("the command line does not load plugins added through the server")
 @pytest.mark.asyncio
 async def test_plugins_added_through_the_server_take_part(team_mind, notes, tmp_path):
     # Given an observer that was added through the server
@@ -238,3 +238,22 @@ async def test_plugins_added_through_the_server_take_part(team_mind, notes, tmp_
     # Then the observer hears about it
     events = [json.loads(line) for line in log.read_text().splitlines()]
     assert "markdown_chunk" in [event["record_type"] for event in events]
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_that_is_gone_does_not_stop_the_command(
+    team_mind, notes, tmp_path
+):
+    # Given an added plugin whose code can't be found any more
+    async with team_mind.server() as client:
+        await client.add_plugin("EventLog", config={"path": str(tmp_path / "log")})
+    source, _ = team_mind.env["PYTHONPATH"].split(os.pathsep)
+    gone = replace(team_mind, env={**team_mind.env, "PYTHONPATH": source})
+
+    # When the command line ingests a file
+    (notes / "keys.md").write_text(KEYS)
+    done = gone.run("ingest", str(notes))
+
+    # Then it names the plugin and stores the file
+    assert "Failed to load plugin 'event_log'" in done.stderr
+    assert await stored_chunks(gone) == {KEYS}

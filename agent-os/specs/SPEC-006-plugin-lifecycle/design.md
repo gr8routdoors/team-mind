@@ -97,6 +97,8 @@ Phase 2 (updated):
    d. On failure: log warning, skip (don't block startup)
 ```
 
+The `ingest` command does the same, so these plugins take part in what the command line ingests too.
+
 ## API Contracts
 
 ### MCP Tools (LifecyclePlugin)

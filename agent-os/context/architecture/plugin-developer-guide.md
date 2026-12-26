@@ -655,7 +655,7 @@ register_plugin(
 `supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. `"text/*"` stands for every text type. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
 
 Dynamically registered plugins:
-- Are persisted to the `registered_plugins` table — they survive restarts
+- Are persisted to the `registered_plugins` table — they survive restarts, and take part when you run `team-mind-mcp ingest`
 - Can be unregistered via `unregister_plugin(plugin_name)`
 - Can be listed via `list_plugins()`
 
