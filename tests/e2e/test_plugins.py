@@ -30,6 +30,18 @@ def logged(log: Path) -> list[str]:
     return [json.loads(line)["record_type"] for line in log.read_text().splitlines()]
 
 
+async def test_the_list_of_plugins_says_which_are_enabled(team_mind):
+    # Given a server with a plugin that was given no semantic types
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames")
+
+        # When the plugins are listed
+        plugins = (await client.call("list_plugins")).data
+
+        # Then only that one isn't enabled
+        assert [p["name"] for p in plugins if not p["enabled"]] == ["file_names"]
+
+
 async def test_every_record_type_can_be_discovered(team_mind):
     # Given a server with an added plugin
     async with team_mind.server() as client:
