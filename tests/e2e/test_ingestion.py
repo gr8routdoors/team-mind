@@ -232,6 +232,22 @@ async def test_a_part_of_a_document_is_ingested_as_the_document(
         assert entry["signal"] == 3
 
 
+async def test_a_text_sent_for_a_part_is_found_before_the_whole(team_mind, notes):
+    # Given a stored file, and a text that was sent in for a part of it
+    file = notes / "tea.md"
+    file.write_text("Green tea.")
+    part = f"{file.as_uri()}#summary"
+    note = {"uri": part, "content": "All tea.", "media_type": "text/markdown"}
+    async with team_mind.server() as client:
+        await client.call("ingest_documents", uris=[file.as_uri()], documents=[note])
+
+        # When the address of a paragraph that the text no longer has is read
+        whole = await client.call("get_full_document", uri=f"{part}#chunk-7")
+
+        # Then the text for the part comes back, and not the file
+        assert whole.text == "All tea."
+
+
 async def test_a_file_replaces_text_sent_under_another_spelling(team_mind, notes):
     # Given a text sent in under the unescaped address of a file
     page = notes / "my notes.md"

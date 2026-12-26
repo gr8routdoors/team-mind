@@ -60,3 +60,20 @@ def source_uri(uri: str) -> str:
     if address.lower().startswith(("http:", "https:")):
         return address.partition("#")[0]
     return address
+
+
+def enclosing_uris(uri: str) -> list[str]:
+    """Return a URI, and then the addresses of what it can be a part of.
+
+    The nearest comes first, and the whole file or page last. A segment of a text
+    that was sent in for a part, such as ``file:///a.md#part#chunk-1``, belongs to
+    ``file:///a.md#part``, and that to ``file:///a.md``. Any other address, which only
+    names a text that was sent in, is part of nothing.
+    """
+    address = canonical_uri(uri)
+    whole = source_uri(uri)
+    addresses = [address]
+    while whole != address and "#" in address:
+        address = address.rpartition("#")[0]
+        addresses.append(address)
+    return list(dict.fromkeys([*addresses, whole]))

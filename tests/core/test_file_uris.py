@@ -4,7 +4,12 @@ import pathlib
 
 import pytest
 
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri, source_uri
+from team_mind_mcp.file_uris import (
+    canonical_uri,
+    enclosing_uris,
+    path_from_uri,
+    source_uri,
+)
 from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import PluginRegistry
@@ -105,6 +110,20 @@ async def _ingest_with_declared_type(tmp_path, tenants):
 )
 def test_a_part_leads_to_the_whole_source(uri, whole):
     assert source_uri(uri) == whole
+
+
+@pytest.mark.parametrize(
+    ("uri", "enclosing"),
+    [
+        ("file:///a b.md#x#chunk-2", ["file:///a%20b.md#x", "file:///a%20b.md"]),
+        ("https://a.org/#a#b", ["https://a.org/#a", "https://a.org/"]),
+        ("file:///a.md?raw", ["file:///a.md"]),
+        ("file:///a.md", []),
+        ("note://1#x#chunk-2", []),
+    ],
+)
+def test_a_part_is_in_everything_down_to_the_whole_source(uri, enclosing):
+    assert enclosing_uris(uri) == [canonical_uri(uri), *enclosing]
 
 
 @pytest.mark.asyncio

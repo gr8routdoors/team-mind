@@ -5,7 +5,7 @@ from typing import Any
 
 from mcp.types import Tool, TextContent
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.file_uris import canonical_uri, source_uri
+from team_mind_mcp.file_uris import canonical_uri, enclosing_uris
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
@@ -220,20 +220,25 @@ class DocumentRetrievalPlugin(ToolProvider):
             raise ValueError(f"Unsupported tool: {name}")
 
         uri = arguments.get("uri")
-        documents = self._find_stored(uri, arguments.get("tenant_id", "default"))
+        address, documents = self._find_stored(
+            uri, arguments.get("tenant_id", "default")
+        )
         if name == "get_document_segments":
             document = _pick_segments(documents)
             return [TextContent(type="text", text=json.dumps(document))]
-        texts = await self._read(uri, documents)
+        texts = await self._read(address, documents)
         return [TextContent(type="text", text=text) for text in texts]
 
-    def _find_stored(self, uri: str | None, tenant_id: str) -> list[dict]:
+    def _find_stored(
+        self, uri: str | None, tenant_id: str
+    ) -> tuple[str, list[dict]]:
         """Return the documents that a tenant has stored under a URI, oldest first.
 
         A segment's URI finds the document that the segment belongs to. A file URI
         also finds what is stored under its canonical spelling, and that comes first.
-        If nothing is stored under the URI of a part, the whole source is looked up.
-        Each has the shape of ``StorageAdapter.get_document_with_segments``.
+        If nothing is stored under the URI of a part, what it is a part of is looked
+        up. The address where the documents were found comes with them. Each has the
+        shape of ``StorageAdapter.get_document_with_segments``.
 
         Raises:
             ValueError: The URI is missing, nothing is stored under it, or there is
@@ -243,16 +248,18 @@ class DocumentRetrievalPlugin(ToolProvider):
             raise ValueError("The uri argument is required")
         storage = self.tenant_manager.get_adapter(tenant_id)
         find = storage.find_root_documents
-        found = [*find(canonical_uri(uri)), *find(uri)] or find(source_uri(uri))
-        documents = [
-            storage.get_document_with_segments(doc_id)
-            for doc_id in dict.fromkeys(found)
-        ]
-        if not documents:
-            raise ValueError(
-                f"Nothing has been ingested under {uri} in the tenant {tenant_id!r}"
-            )
-        return documents
+        canonical, *enclosing = enclosing_uris(uri)
+        found = {uri: [*find(canonical), *find(uri)]}
+        found.update((address, find(address)) for address in enclosing)
+        for address, doc_ids in found.items():
+            if doc_ids:
+                return address, [
+                    storage.get_document_with_segments(doc_id)
+                    for doc_id in dict.fromkeys(doc_ids)
+                ]
+        raise ValueError(
+            f"Nothing has been ingested under {uri} in the tenant {tenant_id!r}"
+        )
 
     async def _read(self, uri: str, documents: list[dict]) -> list[str]:
         """Return the full text of everything stored under a URI.

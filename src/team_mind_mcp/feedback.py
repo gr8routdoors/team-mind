@@ -1,6 +1,6 @@
 import json
 from mcp.types import Tool, TextContent
-from team_mind_mcp.file_uris import canonical_uri, source_uri
+from team_mind_mcp.file_uris import enclosing_uris
 from team_mind_mcp.server import ToolProvider
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -129,9 +129,11 @@ class FeedbackPlugin(ToolProvider):
         storage = self.tenant_manager.get_adapter(arguments["tenant_id"])
         uri = arguments["uri"]
         limit = arguments.get("limit", _DEFAULT_LIMIT)
-        spellings = [canonical_uri(uri), uri]
-        entries = storage.read_feedback_log(spellings, limit)
-        if not entries and not any(map(storage.find_root_documents, spellings)):
-            # The address of a part that is stored as the whole source
-            entries = storage.read_feedback_log([source_uri(uri)], limit)
+        canonical, *enclosing = enclosing_uris(uri)
+        entries: list[dict] = []
+        # What the address is a part of is only asked if nothing is stored there.
+        for spellings in [canonical, uri], *([address] for address in enclosing):
+            entries = storage.read_feedback_log(spellings, limit)
+            if entries or any(map(storage.find_root_documents, spellings)):
+                break
         return [TextContent(type="text", text=json.dumps(entries, indent=2))]
