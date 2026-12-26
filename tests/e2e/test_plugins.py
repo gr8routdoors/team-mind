@@ -178,8 +178,10 @@ async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, no
         reply = await client.ingest(notes)
         assert len(await client.search("Alpha")) == 1
 
-        # Then the reply does not say that nothing was stored
+        # Then the reply does not say that nothing was stored, and names the
+        # plugin that failed
         assert "Failed to queue any items" not in reply.text
+        assert "always_fails" in reply.text
 
 
 @known_gap("a clash of tool names leaves the plugin half added")
@@ -191,8 +193,9 @@ async def test_a_refused_plugin_leaves_nothing_behind(team_mind):
             "register_plugin", module_path="sample_plugins.SearchImpostor"
         )
 
-        # Then it is refused and none of its tools are offered
+        # Then it is refused for that, and none of its tools are offered
         assert reply.is_error
+        assert "semantic_search" in reply.text
         assert "impostor_action" not in await client.tools()
 
 

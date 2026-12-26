@@ -104,15 +104,19 @@ async def test_excluded_files_are_left_out(team_mind, notes):
 
 
 @known_gap("--recursive is always on")
-def test_recursion_can_be_turned_off(team_mind, notes):
-    # Given a folder with a subfolder
+@pytest.mark.asyncio
+async def test_recursion_can_be_turned_off(team_mind, notes):
+    # Given a folder with a file, and a subfolder with another
     (notes / "keys.md").write_text(KEYS)
+    (notes / "sea").mkdir()
+    (notes / "sea" / "whales.md").write_text(WHALES)
 
     # When it is ingested with recursion off
     done = team_mind.run("ingest", str(notes), "--no-recursive")
 
-    # Then the option is understood
-    assert "unrecognized arguments" not in done.stderr
+    # Then only the folder's own file is stored
+    assert done.returncode == 0, done.stderr
+    assert await stored_chunks(team_mind) == {KEYS}
 
 
 @known_gap("a web address is reported as ingested and never stored")

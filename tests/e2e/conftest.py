@@ -1,8 +1,8 @@
 """Drives Team Mind the way a person does: the real command line and server.
 
 The command line runs as a separate process, and the server is reached over MCP
-by the official client. Tests here use only what a person or an MCP client can
-see, never Team Mind's own classes.
+by the official client. Tests here use what a person or an MCP client can see,
+never Team Mind's own classes. The one exception is making a record look older.
 """
 
 import functools
@@ -15,6 +15,7 @@ import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
+from datetime import timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from mcp.client.stdio import stdio_client
 
 SOURCE = Path(__file__).resolve().parents[2] / "src"
 SAMPLE_PLUGINS = Path(__file__).parent / "plugins"
+PATIENCE = timedelta(seconds=60)
 CLI = [sys.executable, "-m", "team_mind_mcp.cli"]
 
 
@@ -122,7 +124,7 @@ class TeamMind:
         failure: Exception | None = None
         async with (
             stdio_client(params) as (read, write),
-            ClientSession(read, write) as session,
+            ClientSession(read, write, read_timeout_seconds=PATIENCE) as session,
         ):
             await session.initialize()
             try:
