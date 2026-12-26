@@ -737,6 +737,77 @@ class StorageAdapter:
                 "last_accessed": updated[3],
             }
 
+    def read_segment_feedback(
+        self, uri: str, plugin: str, record_type: str
+    ) -> list[dict]:
+        """List a source's segments with their feedback, hidden ones included.
+
+        For a plugin that is about to replace them; see :meth:`restore_feedback`.
+
+        Args:
+            uri: The URI of the parent document.
+            plugin: The plugin that stored it.
+            record_type: The record type of the parent document.
+
+        Returns:
+            Each segment's ``metadata`` and ``feedback``, in order. The feedback of
+            a segment that was never rated or hidden is None.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        rows = self._conn.execute(
+            """
+            SELECT s.metadata, w.usage_score, w.signal_count, w.tombstoned,
+                   w.last_accessed
+            FROM documents s
+            JOIN documents p ON s.parent_id = p.id
+            JOIN doc_weights w ON w.doc_id = s.id
+            WHERE p.uri = ? AND p.plugin = ? AND p.record_type = ?
+            ORDER BY s.id
+            """,
+            (uri, plugin, record_type),
+        )
+        return [
+            {
+                "metadata": json.loads(metadata) if metadata else {},
+                "feedback": {
+                    "usage_score": score,
+                    "signal_count": signals,
+                    "tombstoned": bool(hidden),
+                    "last_accessed": last_accessed,
+                }
+                # Older versions stored ratings without counting them.
+                if last_accessed
+                else None,
+            }
+            for metadata, score, signals, hidden, last_accessed in rows
+        ]
+
+    def restore_feedback(self, doc_id: int, feedback: dict) -> None:
+        """Give a record the feedback that :meth:`read_segment_feedback` returned.
+
+        It replaces the record's starting score, which is already part of it.
+
+        Raises:
+            ValueError: No record with that id has a weight.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        with self.transaction():
+            updated = self._conn.execute(
+                """
+                UPDATE doc_weights
+                SET usage_score = :usage_score, signal_count = :signal_count,
+                    tombstoned = :tombstoned, last_accessed = :last_accessed
+                WHERE doc_id = :doc_id
+                """,
+                {**feedback, "doc_id": doc_id},
+            )
+            if not updated.rowcount:
+                raise ValueError(f"No weight entry for doc_id={doc_id}")
+
     def retrieve_by_vector_similarity(
         self,
         target_vector: list[float],

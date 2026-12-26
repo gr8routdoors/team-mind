@@ -244,7 +244,7 @@ Updated behavior:
 4. Delete weights, vectors, and document rows for both the parent and all children.
 5. Return total count of deleted documents (parent + children).
 
-This ensures wipe-and-replace ingestion patterns (like MarkdownPlugin's) cleanly remove the entire parent-child tree before re-ingestion.
+This ensures wipe-and-replace ingestion patterns (like MarkdownPlugin's) cleanly remove the entire parent-child tree before re-ingestion. The feedback on the segments goes with them, so MarkdownPlugin reads it first (`read_segment_feedback`) and gives it to the new segments (`restore_feedback`).
 
 ### StorageAdapter.delete_by_id — surgical single-document delete
 

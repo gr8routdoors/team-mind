@@ -5,7 +5,6 @@ seeding, document lifecycle.
 """
 
 import pytest
-from known_gaps import known_gap
 
 pytestmark = pytest.mark.asyncio
 
@@ -206,7 +205,6 @@ async def test_an_old_record_fades_when_its_plugin_declares_decay(team_mind):
         assert [r["id"] for r in await client.by_score()] == [second["id"], first["id"]]
 
 
-@known_gap("editing a file resets its feedback")
 async def test_feedback_survives_an_edit(team_mind, notes):
     # Given a rated note
     page = notes / "keys.md"
@@ -225,7 +223,6 @@ async def test_feedback_survives_an_edit(team_mind, notes):
         assert edited["usage_score"] == 4
 
 
-@known_gap("editing a file brings hidden text back")
 async def test_hidden_text_stays_hidden_after_an_edit(team_mind, notes):
     # Given a hidden note
     page = notes / "keys.md"
@@ -241,6 +238,29 @@ async def test_hidden_text_stays_hidden_after_an_edit(team_mind, notes):
 
         # Then it stays hidden
         assert await client.search("keys") == []
+
+
+async def test_feedback_stays_with_its_paragraph(team_mind, notes):
+    # Given a page with a rated and a hidden paragraph
+    page = notes / "page.md"
+    rotate = "Rotate the signing keys every quarter."
+    lunch = "The office lunch is on Friday."
+    page.write_text(f"{rotate}\n\n{lunch}")
+    async with team_mind.server() as client:
+        await client.ingest(page)
+        ids = {r["metadata"]["chunk"]: r for r in await client.search("page")}
+        await client.rate(ids[rotate], 4)
+        await client.rate(ids[lunch], 0, tombstone=True)
+
+        # When a paragraph is added on top and the other two trade places
+        page.write_text(f"Welcome to the handbook.\n\n{lunch}\n\n{rotate}")
+        await client.ingest(page)
+
+        # Then the rating and the hiding went along, and the new one has neither
+        found = {
+            r["metadata"]["chunk"]: r["usage_score"] for r in await client.by_score()
+        }
+        assert found == {rotate: 4, "Welcome to the handbook.": 0}
 
 
 async def test_only_searchable_pieces_are_ranked_by_score(team_mind, notes):

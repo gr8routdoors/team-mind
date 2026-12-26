@@ -85,6 +85,8 @@ The platform provides the signals. Plugins make the call:
 - A non-deterministic analyzer (e.g., sentiment analysis via LLM) may want to re-process the same content to get updated results.
 - A plugin upgrading from v1 to v2 may need to re-process everything, or only docs from specific old versions.
 
+A plugin that wipes and replaces also decides whether the ratings and hidden flags of the old records go along to the new ones. MarkdownPlugin keeps them, paragraph by paragraph; the developer guide says how.
+
 The platform cannot make these decisions generically. It provides the information; plugins apply their domain knowledge.
 
 ### 5. Composite Index for Efficient Lookups

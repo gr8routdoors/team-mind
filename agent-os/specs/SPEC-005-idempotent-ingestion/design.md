@@ -78,6 +78,8 @@ class IngestProcessor(ABC):
 | true | false | true | Re-process (plugin logic changed) |
 | true | true | true | Wipe and replace (both changed) |
 
+MarkdownPlugin carries feedback over when it wipes and replaces: a paragraph that is still there, moved or edited, keeps its score and stays hidden if it was. See "Keeping feedback when segments are replaced" in the plugin developer guide.
+
 ## API Changes
 
 ### StorageAdapter

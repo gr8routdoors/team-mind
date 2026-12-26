@@ -173,7 +173,7 @@ for interest in user_interests:
 - When deleting a specific segment, only that segment is removed — the parent and siblings are unaffected.
 - The idempotency key remains `(uri, plugin, record_type)` — tenant scoping is structural (per-tenant database file, per ADR-010).
 
-For MarkdownPlugin's wipe-and-replace pattern: deleting by the source file's URI removes the parent and all paragraph segments, then re-ingestion creates a new parent with new segments.
+For MarkdownPlugin's wipe-and-replace pattern: deleting by the source file's URI removes the parent and all paragraph segments, then re-ingestion creates a new parent with new segments. A paragraph's ratings and hidden flag go along to the segment that it became.
 
 ### 9. What Segments Do and Don't Solve
 
