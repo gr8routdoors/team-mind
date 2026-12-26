@@ -24,19 +24,35 @@ The universal entry point for the system is a **Model Context Protocol (MCP) Ser
 
 ### 2. The Ingestion Pipeline (Semantic Routing & Validation)
 Ingestion is treated as a systemic, multi-stage event rather than a simple database write.
-- **Resource Bundles & URIs:** The system abstracts incoming data as "Resources" identified by URIs (e.g., `file://`, `https://`, `confluence://`), not just local files. A "Bundle" contains one or more of these Resources.
+
+There are **two entry points**, and both converge on one validated write path:
+
+1. **Raw extract (`ingest_documents`)** — the caller hands the pipeline data to be refined. Data may be supplied **by reference** (a URI that the plugin fetches; the platform expands local paths and directories and passes on `file://`, `http://` and `https://` URIs) or, as of SPEC-012, **by value** (text supplied inline via a `documents` item carrying `{uri, content, media_type}` — no fetch). A routed `IngestProcessor` parses, chunks, embeds, and writes it.
+2. **Validated structured push (`submit_structured`, SPEC-012)** — the caller (an AI agent in its own harness, or a deterministic tool) has *already refined* a record and pushes the finished instance of a declared `record_type` directly. There is nothing to parse; the framework validates the payload against the record type's JSON Schema at the boundary, writes it, and emits an event so observers react.
+
+Both paths — and any plugin refining its own output — write through a **single canonical, self-validating method, `write_record`** (see [The Validated Write Path](#the-validated-write-path-spec-012) below, including its one exception). This is the platform's first schema enforcement: `RecordTypeSpec.schema` went from an advisory dict to a **mandatory JSON Schema enforced on every write**.
+
+- **Resource Bundles & URIs:** The system abstracts incoming data as "Resources" identified by URIs (e.g., `file://`, `https://`), not just local files. By reference, only `file://`, `http://` and `https://` are accepted today; content supplied by value may use any scheme. A "Bundle" contains one or more of these Resources. A URI is always the **identity key** (idempotency / updates) even when the content is supplied by value with no fetchable location.
 - **Dual-Mode Storage (Pointers + Embedded Content):** Each document row supports two retrieval modes. **Pointer mode:** the row stores a URI reference; when an AI requests the full document, a Resolver fetches it live from the source (`file://`, `https://`, etc.). This prevents data duplication at enterprise scale. **Embedded mode:** the full content is stored directly in the row's `metadata` JSON under `local_payload`; retrieval is instantaneous with no external dependency. Plugins choose per-document which mode to use at ingestion time — both are first-class, and a single knowledge base freely mixes them. Embedded mode is essential for ephemeral content (uploaded text, chat transcripts, API responses) that has no stable external URI.
-- **Semantic Type Routing (SPEC-008):** Processors are no longer broadcast to unconditionally. The ingestion caller specifies `semantic_types` (e.g., `["architecture_docs"]`), and the pipeline routes the bundle only to `IngestProcessor` plugins registered for those types. Within a routed bundle, plugins additionally filter by their declared media type capabilities — a MarkdownPlugin only receives `.md` files even when routing is via `["*"]`. See the [Three-Type Model](#three-type-model) section below.
+- **Semantic Type Routing (SPEC-008):** Processors are no longer broadcast to unconditionally. The ingestion caller specifies `semantic_types` (e.g., `["architecture_docs"]`), and the pipeline routes the bundle only to `IngestProcessor` plugins registered for those types. Within a routed bundle, plugins additionally filter by their declared media type capabilities — a MarkdownPlugin only receives markdown and plain text (`.md`, `.txt`, or inline content declared as such) even when routing is via `["*"]`. See the [Three-Type Model](#three-type-model) section below.
 - **Phase 1 — Processing:** When a Bundle is ingested, the pipeline routes it to matching `IngestProcessor` plugins in parallel. Each processor parses the bundle, extracts domain-specific value (e.g., parsing code ASTs, vectorizing text, extracting facts), writes to storage, and returns structured `IngestionEvent` objects describing what was written.
 - **Phase 2 — Observation:** After all processors complete, the collected `IngestionEvent` objects are broadcast to all registered `IngestObserver` plugins. Observers react to completed ingestion — auditing, notifications, cross-plugin triggers — without processing raw URIs. Observers are guaranteed to see the final committed state. EventFilter now supports `semantic_types` filtering.
-- **Reliability Seeding (SPEC-007 — implemented):** The original inline Librarian concept has been retired (ADR-006). Reliability is addressed via three-layer score seeding at ingestion time: (1) caller-supplied `reliability_hint` passed through `ingest_documents` or `--reliability` CLI flag; (2) plugin-declared `RecordTypeSpec.default_reliability`; (3) platform default of `0.0`. Plugins resolve these layers in `process_bundle` and pass the result as `initial_score` to `save_payload`, which seeds `usage_score` in `doc_weights`.
+- **Reliability Seeding (SPEC-007 — implemented):** The original inline Librarian concept has been retired (ADR-006). Reliability is addressed via three-layer score seeding at ingestion time: (1) caller-supplied `reliability_hint` (passed through `ingest_documents`, `submit_structured`, or the `--reliability` CLI flag); (2) plugin-declared `RecordTypeSpec.default_reliability`; (3) platform default of `0.0`. The canonical `write_record` resolves this ladder and seeds `usage_score` in `doc_weights` — the same passthrough for both the raw and structured-push paths.
 - **Future: Background Conflict Detection:** An asynchronous background reaper will scan for near-duplicate content across different URIs and cross-document contradictions (semantic deduplication + contradiction detection). *(Future — see ADR-006)*
+
+#### The Validated Write Path (SPEC-012)
+
+Every record — pushed externally via `submit_structured`, extracted by a processor on the raw path, or produced by a future meta-plugin — is written through **one** toolkit method, `write_record`. Making it the single choke point means schema validation is universal and free: no path can write a payload that violates its record type's contract, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent: it has no vector and no weight row, so the plugin checks its payload with `validate_record` and then stores it with `save_parent`.
+
+`write_record` owns, in order: **validate** the payload against the record type's JSON Schema (reject and write nothing on failure) → **embed** the text at the declared `embed_source` (or store no vector) → **content_hash** → **reliability ladder** (SPEC-007) → **idempotency** (insert vs. update-in-place, SPEC-005) → **store the payload 1:1 as `metadata`**.
+
+Enforcement is **mandatory — no opt-out**: every `record_type` must declare a valid, non-empty JSON Schema for an object (registration rejects anything else), and the schema describes the `metadata` sub-document only (envelope fields such as `uri`, `plugin`, `content_hash` are rejected from a submittable schema). `submittable` is a separate axis controlling only external-push exposure, never whether validation runs. The `metadata` is stored **1:1 with the validated payload** and stays nested (never flattened), which keeps a record type's JSON Schema translatable to MongoDB's `$jsonSchema` at scale (see ADR-011 §1 for what has to be translated). `submit_structured` is a batch endpoint — strict per record, best-effort across the batch, empty batch rejected — and reuses the existing Phase-2 observer broadcast, so observers subscribed by `record_type` fire on pushed records (which carry `semantic_types=[]`). See [ADR-011](ADRs/ADR-011-structured-ingestion-contracts.md).
 
 ### 3. The Plugin Architecture (Renderers/Processors)
 Plugins are specialized engines that handle both the ingestion parsing of resources and the registration of retrieval tools to the MCP Server.
 - **Example Plugins:**
-  - *Markdown/Text Plugin:* Handles semantic vectorization and keyword search. (Registers tool: `search_knowledge_base`)
-  - *Document Retrieval Plugin:* Dedicated plugin for fetching raw content. Can retrieve from local DB storage or live URIs. (Registers tool: `get_full_document`)
+  - *Markdown/Text Plugin:* Handles chunking and vector search. (Registers tool: `semantic_search`)
+  - *Document Retrieval Plugin:* Dedicated plugin for fetching raw content. Can retrieve from local DB storage or live URIs. (Registers tools: `get_full_document`, `retrieve_documents`)
   - *AST/Code Plugin:* Parses code into structural relationships. (Registers tools: `get_class_signature`, `get_method`)
   - *Metrics Plugin:* Analyzes code churn or complexity during ingestion. (Registers tool: `get_file_metrics`)
 
@@ -59,7 +75,7 @@ Registered plugins exist in one of two operational states:
 - **Available:** Plugin is registered, its tools are active and discoverable — but it has no semantic type associations, so it receives no ingestion traffic.
 - **Enabled:** Plugin has one or more semantic types configured (`["architecture_docs"]` or `["*"]` for wildcard). It processes ingestion bundles for those types, subject to its media type capabilities.
 
-This model ensures that newly installed plugins don't silently process all content. Activation requires an explicit admin action — associating semantic types with the plugin at registration time or via `update_plugin_semantic_types`.
+This model ensures that newly installed plugins don't silently process all content. Activation requires an explicit admin action — associating semantic types with the plugin at registration time.
 
 ## Multi-Tenancy & Metadata Search (SPEC-010)
 
@@ -100,7 +116,7 @@ graph LR
 
     Pipeline -->|tenant_id| GET
     MCPTools -->|tenant_id| GET
-    MCPTools -->|tenant_ids| QAT
+    MCPTools -.->|"tenant_ids (not wired up yet)"| QAT
     GET --> SYS[(system.sqlite)]
     GET --> SA[StorageAdapter<br/>per-tenant data.sqlite]
     QAT --> SA
@@ -120,7 +136,7 @@ graph LR
 
 ```mermaid
 sequenceDiagram
-    participant Tool as semantic_search MCP Tool
+    participant Tool as Caller
     participant TSM as TenantStorageManager
     participant SA1 as StorageAdapter<br/>(user-123)
     participant SA2 as StorageAdapter<br/>(user-456)
@@ -137,11 +153,13 @@ sequenceDiagram
 
 **Sort direction:** `sort_descending=False` for vector queries (lower `final_rank` = better distance), `sort_descending=True` for weight-only queries (higher `weight_rank` = better score).
 
-When `tenant_ids` is omitted, the tool queries all registered tenants (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
+When `tenant_ids` is omitted, all registered tenants are queried (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
+
+**No bundled MCP tool calls this yet.** `semantic_search`, `retrieve_documents` and `get_full_document` read the default tenant only, so records written to another tenant can't be read back through them.
 
 ### Metadata Search
 
-The `metadata` JSON column is now queryable at search time through optional filter parameters on `retrieve_by_vector_similarity` and `semantic_search`:
+The `metadata` JSON column is now queryable at search time through optional filter parameters on the storage methods `retrieve_by_vector_similarity` and `retrieve_by_weight`, and on the `retrieve_documents` tool:
 
 ```python
 metadata_filters = {"interest_category": "sports", "league": "nfl"}
@@ -151,7 +169,7 @@ metadata_filters = {"interest_category": "sports", "league": "nfl"}
 
 Metadata filter keys are validated against `^[A-Za-z0-9_]+$` before SQL interpolation to prevent injection. Filters compose with existing `plugin` and `record_type` filters.
 
-**Vector query is optional.** When `query` is omitted from `semantic_search`, results are ranked by composite weight score (`usage_score * decay`) descending — enabling pure metadata queries without semantic similarity.
+**Vector query is optional.** `retrieve_by_weight`, or `retrieve_documents` with `query_mode: "weight"`, takes no query. Results are ranked by composite weight score (`usage_score * decay`) descending — enabling pure metadata queries without semantic similarity.
 
 ### Structural Fields vs. Metadata Fields
 
@@ -203,3 +221,4 @@ CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 3. **Embedded Relational/Document Storage (MVP):** Phase 1 skips flat files and avoids massive MongoDB deployments by utilizing an embedded database (e.g., SQLite with JSON/Vector extensions, or DuckDB). Modern SQLite provides native JSON document views (`JSONB`), allowing us to store and query arbitrary plugin metadata/documents just like MongoDB, alongside vector embeddings, entirely in process.
 4. **Tenant Sharding at File Level (SPEC-010):** Each tenant gets its own SQLite file. KNN vector search operates on exactly the right dataset by construction — no post-filter selectivity problem. `TenantStorageManager` owns all cross-tenant lifecycle. Plugins operate on a single `StorageAdapter` and are completely unaware of tenancy. See [ADR-010](ADRs/ADR-010-tenant-sharding.md).
 5. **Document Segments (SPEC-011):** The micro-document pattern (one row per ratable knowledge atom) is formalized with an explicit `parent_id` column. Parents provide grouping context and aggregate scoring; segments are the searchable, independently-weighted units. Backward compatible — existing plugins are unaffected. See [ADR-009](ADRs/ADR-009-document-segments.md).
+6. **Structured Ingestion Contracts (SPEC-012):** A validated external push endpoint (`submit_structured`) plus the platform's first schema enforcement. JSON Schema is the IDL (chosen over Protobuf/Pydantic for MongoDB `$jsonSchema` portability), all writes funnel through one canonical, self-validating `write_record`, and every record type must declare a mandatory schema describing its `metadata` payload 1:1. Raw content may also be supplied by value; a framework-owned decoder was rejected (no universal IR). See [ADR-011](ADRs/ADR-011-structured-ingestion-contracts.md).

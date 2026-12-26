@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-03-29
+**Superseded in part by:** [ADR-011: Structured Ingestion Contracts](ADR-011-structured-ingestion-contracts.md). Segments are now written with `write_record`, not `save_payload`, and a parent's payload is checked with `validate_record` before `save_parent`.
 **Spec:** SPEC-011 (Document Segments)
 **See also:** [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md), [ADR-008: Multi-Tenancy & Metadata Search](ADR-008-multi-tenancy-metadata-search.md), [Plugin Developer Guide](../plugin-developer-guide.md)
 

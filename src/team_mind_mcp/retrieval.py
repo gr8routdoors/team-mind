@@ -1,23 +1,11 @@
-import hashlib
 import json
 import urllib.request
 import urllib.parse
 from pathlib import Path
 from mcp.types import Tool, TextContent
+from team_mind_mcp.embedding import mock_embed
 from team_mind_mcp.server import ToolProvider
 from team_mind_mcp.storage import StorageAdapter
-
-
-def _embed(text: str) -> list[float]:
-    """Generate a deterministic 768-d vector from text.
-
-    Must match _mock_embed in markdown.py — same vector space used for ingest and query.
-    """
-    vector = [0.0] * 768
-    h = hashlib.md5(text.encode("utf-8")).digest()
-    for i in range(min(16, len(h))):
-        vector[i] = h[i] / 255.0
-    return vector
 
 
 class DocumentRetrievalPlugin(ToolProvider):
@@ -96,7 +84,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             # vector mode (default)
             if not query_text:
                 raise ValueError("query_text is required for vector mode")
-            vector = _embed(query_text)
+            vector = mock_embed(query_text)
             results = self.storage.retrieve_by_vector_similarity(
                 vector,
                 limit=limit,
@@ -119,13 +107,20 @@ class DocumentRetrievalPlugin(ToolProvider):
         if self.storage._conn:
             with self.storage._conn:
                 cursor = self.storage._conn.execute(
-                    "SELECT metadata FROM documents WHERE uri = ?", (uri,)
+                    "SELECT metadata, id FROM documents WHERE uri = ?", (uri,)
                 )
                 row = cursor.fetchone()
                 if row:
                     meta = json.loads(row[0]) if row[0] else {}
                     if "local_payload" in meta:
                         return [TextContent(type="text", text=meta["local_payload"])]
+                    # A pushed record or inline document may live under a URI
+                    # that is only an identity key (``mem://``, ``service://``).
+                    # There is nothing to fetch, so return what is stored.
+                    scheme = urllib.parse.urlparse(uri).scheme
+                    if scheme not in ("file", "http", "https"):
+                        stored = self.storage.get_document_with_segments(row[1])
+                        return [TextContent(type="text", text=json.dumps(stored))]
 
         # 2. Fallback to live URI retrieval
         try:

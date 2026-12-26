@@ -78,11 +78,11 @@ uv run team-mind-mcp --db-path ./my-project-brain.sqlite start
 
 ### Offline Bulk Ingestion
 
-You can seamlessly pre-load the database with context from local files, entire directories, or remote URIs using the `ingest` subcommand without starting the server:
+You can seamlessly pre-load the database with context from local files and directories using the `ingest` subcommand without starting the server:
 
 ```bash
 # Ingest diverse targets simultaneously
-uv run team-mind-mcp ingest ./docs/ https://example.com/api.md ./notes.txt
+uv run team-mind-mcp ingest ./docs/ ./notes.md
 
 # Ingest into a specific tenant shard
 uv run team-mind-mcp ingest --tenant-id user-123 ./user-docs/
@@ -90,7 +90,10 @@ uv run team-mind-mcp ingest --tenant-id user-123 ./user-docs/
 
 ### Live Agent Ingestion
 
-When the server is running, connected AI agents have access to the `ingest_documents` tool. This allows them to dynamically pull in web links or local file paths during a conversation, expanding their context dynamically!
+When the server is running, connected AI agents have two ways to add knowledge during a conversation:
+
+- **`ingest_documents`** takes `file://` URIs of local files or directories, or text supplied inline, and lets the enabled plugins process it. (Remote `http(s)` URIs are passed to plugins too, but the bundled Markdown plugin only reads local files.)
+- **`submit_structured`** takes finished records and stores them if they match the JSON Schema of their record type. `list_record_types` shows which types accept them.
 
 ## Building Plugins
 
@@ -112,6 +115,7 @@ Want to extend Team Mind with a new plugin? See the **[Plugin Developer Guide](a
 - **Phase 3: Reliability & Extensibility** - **IN PROGRESS**
   - SPEC-010: Multi-tenancy & metadata search — per-tenant SQLite sharding, `TenantStorageManager`, scatter-gather cross-tenant queries, metadata filters via `json_extract`, optional vector query — **COMPLETE**
   - SPEC-011: Document segments — explicit parent-child hierarchy via `parent_id`, `save_parent` API, cascade deletes, aggregate scoring from children — **COMPLETE**
+  - SPEC-012: Structured ingestion contracts — `submit_structured`, mandatory JSON Schemas enforced by `write_record`, inline content for `ingest_documents` — **COMPLETE**
 
 ---
 

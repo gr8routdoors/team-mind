@@ -2,6 +2,7 @@
 
 **Status:** Accepted (terminology updated: `doctype` → `record_type` per SPEC-009)
 **Date:** 2026-03-25
+**Superseded in part by:** [ADR-011: Structured Ingestion Contracts](ADR-011-structured-ingestion-contracts.md). Schemas are now mandatory and enforced on every write, so Decision 6 (advisory schemas), rejected Alternative 3, and "Advisory schemas may mislead" no longer hold. A `submittable` record type name must also be unique across plugins.
 **Spec:** SPEC-002 (Plugin Data Schema & Record Type System)
 **See also:** [Plugin Developer Guide](../plugin-developer-guide.md) — practical guide for building plugins
 
