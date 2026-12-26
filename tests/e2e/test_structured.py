@@ -4,7 +4,6 @@ Roadmap item: structured ingestion contracts.
 """
 
 import pytest
-from known_gaps import known_gap
 
 pytestmark = pytest.mark.asyncio
 
@@ -98,7 +97,6 @@ async def test_a_record_is_read_from_the_stored_copy(team_mind, notes, website):
             assert whole["parent"]["metadata"] == {"text": "Today"}
 
 
-@known_gap("only one of the records that share an address comes back")
 async def test_records_that_share_an_address_all_read_back(team_mind):
     # Given two plugins that each saved something under one address
     async with team_mind.server() as client:

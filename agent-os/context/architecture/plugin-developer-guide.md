@@ -998,10 +998,12 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 "api://weather/2026-03-25"
 ```
 
-The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other. For a stored document it does the first of these that applies:
+The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other.
+
+Several things can be stored under one URI. What registered `IngestProcessor`s stored from it (any record type that isn't `submittable`) counts as one document, and comes first in the reply. Each other record follows as a content block of its own, oldest first. For each of them, `get_full_document` does the first of these that applies:
 
 1. Returns the text that was last sent in with `ingest_documents`, or else a `local_payload` that a plugin stored under the URI. The text is whole, so it includes passages that have been tombstoned since, as a live source does.
-2. Reads the live source of a `file:` or `http(s):` URI, if the document belongs to a registered `IngestProcessor` and its record type is not `submittable`. If the source is gone, it returns an error. A `file:` URI with a `#fragment` names a part of a file, so it isn't read. If your processor writes a `submittable` type, give its records a `local_payload`.
+2. Reads the live source of a `file:` or `http(s):` URI, for the document that processors ingested. If the source is gone, it returns an error, or says so beside the records that are left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read. If your processor writes a `submittable` type, give its records a `local_payload`.
 3. Returns the stored record, with its segments, as JSON. This covers a URI that can't be fetched (`service://billing`, `mem://note/42`) and every other record, whatever its URI looks like.
 
 A segment's URI gives the segment's own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers.

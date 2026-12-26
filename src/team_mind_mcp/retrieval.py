@@ -76,8 +76,8 @@ class DocumentRetrievalPlugin(ToolProvider):
             Tool(
                 name="get_full_document",
                 description=(
-                    "Retrieve the complete text content of an ingested document "
-                    "by its URI."
+                    "Retrieve the complete content of everything stored under a "
+                    "URI: the document's text, and each record saved there."
                 ),
                 inputSchema={
                     "type": "object",
@@ -147,7 +147,8 @@ class DocumentRetrievalPlugin(ToolProvider):
 
         uri = arguments.get("uri")
         documents = self._find_stored(uri)
-        return [TextContent(type="text", text=await self._read(uri, documents))]
+        texts = await self._read(uri, documents)
+        return [TextContent(type="text", text=text) for text in texts]
 
     def _get_segments(self, uri: str | None) -> dict:
         """Return the document stored under a URI, with its segments.
@@ -185,48 +186,86 @@ class DocumentRetrievalPlugin(ToolProvider):
             )
         return documents
 
-    async def _read(self, uri: str, documents: list[dict]) -> str:
-        """Return the full text of what is stored under a URI.
+    async def _read(self, uri: str, documents: list[dict]) -> list[str]:
+        """Return the full text of everything stored under a URI.
 
-        A stored copy comes first, then the live source. A record that has
-        neither is returned whole, as JSON. A segment without a text of its own
-        is answered by the document that it belongs to.
+        What plugins ingested from the URI is one document, however many of them
+        stored it, and it comes first. Each other record is answered by itself.
         """
-        parents = [document["parent"] for document in documents]
-        segments = [
-            segment
-            for document in documents
-            for segment in document["segments"]
-            if segment["uri"] in (uri, canonical_uri(uri))
-        ]
-        texts = _full_texts(segments) + _full_texts(parents)
-        if texts:
-            return texts[0]
-        for parent in parents:
-            if self._has_live_source(parent):
-                return await _read_live(parent["uri"])
-        return json.dumps(documents[0])
-
-    def _has_live_source(self, parent: dict) -> bool:
-        """Whether the document's URI says where its plugin read it from.
-
-        Only an ``IngestProcessor`` reads from URIs. A record type that callers
-        can submit never counts, because its URI is whatever the caller chose.
-        """
+        ingested = [d for d in documents if self._was_ingested(d["parent"])]
+        others = [d for d in documents if d not in ingested]
         try:
-            address = urllib.parse.urlparse(parent["uri"])
-        except ValueError:
-            return False  # An identity key that isn't a well-formed address.
-        if address.scheme not in _LIVE_SCHEMES:
-            return False
-        if address.scheme == "file" and address.fragment:
-            return False  # A part of a file, not a file that was ingested.
+            text = await _read_text(uri, ingested)
+        except ValueError as gone:
+            if not others:
+                raise
+            text = str(gone)
+        if text is None:
+            return [_read_record(uri, document) for document in documents]
+        return [text, *(_read_record(uri, other) for other in others)]
+
+    def _was_ingested(self, parent: dict) -> bool:
+        """Whether a plugin stored the document from what its URI stands for.
+
+        Only an ``IngestProcessor`` does. A record type that callers can submit
+        never counts, because its URI is whatever the caller chose.
+        """
         return any(
             record_type.name == parent["record_type"] and not record_type.submittable
             for processor in self.registry.get_ingest_processors()
             if processor.name == parent["plugin"]
             for record_type in processor.record_types
         )
+
+
+def _is_live(uri: str) -> bool:
+    """Whether a URI leads to a whole document that can be read again."""
+    try:
+        address = urllib.parse.urlparse(uri)
+    except ValueError:
+        return False  # An identity key that isn't a well-formed address.
+    if address.scheme == "file" and address.fragment:
+        return False  # A part of a file, not a file that was ingested.
+    return address.scheme in _LIVE_SCHEMES
+
+
+async def _read_text(uri: str, documents: list[dict]) -> str | None:
+    """Return the full text that documents were ingested from, or None.
+
+    A stored copy comes first, then the live source.
+
+    Raises:
+        ValueError: The source can no longer be read.
+    """
+    text = _stored_text(uri, documents)
+    if text is not None:
+        return text
+    for document in documents:
+        address = document["parent"]["uri"]
+        if _is_live(address):
+            return await _read_live(address)
+    return None
+
+
+def _read_record(uri: str, record: dict) -> str:
+    """Return the full text that a record keeps, or else all of it, as JSON."""
+    text = _stored_text(uri, [record])
+    return json.dumps(record) if text is None else text
+
+
+def _stored_text(uri: str, documents: list[dict]) -> str | None:
+    """Return the whole text that documents keep, or None.
+
+    A segment stored under the URI is asked first, then the documents.
+    """
+    segments = [
+        segment
+        for document in documents
+        for segment in document["segments"]
+        if segment["uri"] in (uri, canonical_uri(uri))
+    ]
+    parents = [document["parent"] for document in documents]
+    return next(iter(_full_texts(segments) + _full_texts(parents)), None)
 
 
 def _full_texts(records: list[dict]) -> list[str]:

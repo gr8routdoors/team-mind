@@ -11,23 +11,36 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.storage import StorageAdapter
 
 
-class _Reader(IngestProcessor):
+class _FileReader(IngestProcessor):
     """A plugin that stores where it read each document from."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
 
     @property
     def name(self) -> str:
-        return "retrieval_test"
+        return self._name
 
     @property
     def record_types(self) -> list[RecordTypeSpec]:
         schema = {"type": "object"}
-        return [
-            RecordTypeSpec("live_doc", "Read from its source.", schema),
-            RecordTypeSpec("note", "Sent in or read.", schema, submittable=True),
-        ]
+        return [RecordTypeSpec("live_doc", "Read from its source.", schema)]
 
     async def process_bundle(self, bundle):
         return []
+
+
+class _Reader(_FileReader):
+    """One that callers can submit records to as well."""
+
+    def __init__(self) -> None:
+        super().__init__("retrieval_test")
+
+    @property
+    def record_types(self) -> list[RecordTypeSpec]:
+        schema = {"type": "object"}
+        note = RecordTypeSpec("note", "Sent in or read.", schema, submittable=True)
+        return [*super().record_types, note]
 
 
 def _registry_with_reader() -> PluginRegistry:
@@ -313,11 +326,13 @@ async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(storage):
     # Given an address under which one plugin keeps a version of its own, another
     # keeps something that isn't text, and a text has been sent to a third
     kept = [{"local_payload": "Older"}, {"local_payload": {"pages": 2}}, {}]
+    registry = PluginRegistry()
     for plugin, metadata in zip("abc", kept):
-        storage.save_payload("note://1", metadata, [0.0] * 768, plugin, "doc")
+        registry.register(_FileReader(plugin))
+        storage.save_payload("note://1", metadata, [0.0] * 768, plugin, "live_doc")
 
     # When the text is sent to the second and the third
-    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    retrieval = DocumentRetrievalPlugin(storage, registry)
     for plugin in "bc":
         storage.keep_sent_text("note://1", plugin, "Sent")
 
@@ -374,3 +389,38 @@ async def test_the_escaped_spelling_goes_first(storage):
 
     # Then the newer one answers
     assert reply.text == "New"
+
+
+@pytest.mark.asyncio
+async def test_everything_stored_under_an_address_is_read(storage, tmp_path):
+    # Given a file that two plugins ingested, and two records that were saved
+    # under its address, one by a plugin that has been removed since
+    page = tmp_path / "page.md"
+    page.write_text("The page")
+    uri = page.as_uri()
+    registry = _registry_with_reader()
+    registry.register(_FileReader("other_reader"))
+    for plugin, record_type, metadata in (
+        ("retrieval_test", "note", {"n": 1}),
+        ("removed_plugin", "note", {"n": 2}),
+        ("retrieval_test", "live_doc", {}),
+        ("other_reader", "live_doc", {}),
+    ):
+        storage.save_payload(uri, metadata, [0.0] * 768, plugin, record_type)
+    retrieval = DocumentRetrievalPlugin(storage, registry)
+
+    # When the address is read
+    [text, *records] = await retrieval.call_tool("get_full_document", {"uri": uri})
+
+    # Then the file comes first, once, and then each record
+    assert text.text == "The page"
+    stored = [json.loads(record.text)["parent"]["metadata"] for record in records]
+    assert stored == [{"n": 1}, {"n": 2}]
+
+    # When the file is gone
+    page.unlink()
+    [text, *still] = await retrieval.call_tool("get_full_document", {"uri": uri})
+
+    # Then the reply says so, and the records still come back
+    assert "no longer available" in text.text
+    assert still == records
