@@ -105,7 +105,8 @@ This keeps the framework able to write directly (no plugin logic needed). Pushâ†
             "uri":             { "type": "string", "description": "Identity key for idempotency / updates." },
             "reliability_hint":{ "type": "number", "description": "Optional confidence seed (0.0â€“1.0); top rung of SPEC-007 reliability seeding." }
           },
-          "required": ["record_type", "payload", "uri"]
+          "required": ["record_type", "payload", "uri"],
+          "additionalProperties": false
         }
       },
       "tenant_id": { "type": "string", "description": "Tenant for the batch (default: 'default')." }
@@ -115,7 +116,7 @@ This keeps the framework able to write directly (no plugin logic needed). Pushâ†
 }
 ```
 
-The schema above tells callers what to send. The gateway enforces it on the call as a whole, but leaves the items of `records` (and of `uris` and `documents` in `ingest_documents`) to be judged one by one, so a malformed item does not refuse its siblings.
+The schema above tells callers what to send. The gateway enforces it on the call as a whole, but leaves the items of `records` (and of `uris` and `documents` in `ingest_documents`) to be judged one by one, so a malformed item does not refuse its siblings. An option that the schema doesn't name, such as a misspelled one, is refused at both levels.
 
 **Batch, matching `ingest_documents`.** Each record is validated and written independently; the response is a **per-record result** list (written `doc_id`, or the errors for a record that was not written). A single record is a one-element list.
 

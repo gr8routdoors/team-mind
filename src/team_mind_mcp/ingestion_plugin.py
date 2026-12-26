@@ -26,6 +26,7 @@ _DOCUMENT_SCHEMA = {
         },
     },
     "required": ["uri"],
+    "additionalProperties": False,
 }
 
 

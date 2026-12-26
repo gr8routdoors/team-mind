@@ -310,11 +310,12 @@ class PluginRegistry:
         return removed_tools
 
     def get_all_tools(self) -> List[Tool]:
-        """Aggregate all tools from all registered providers."""
-        tools = []
-        for provider in self._tool_providers.values():
-            tools.extend(provider.get_tools())
-        return tools
+        """All tools of the registered providers, as they are offered to callers."""
+        return [
+            tool.model_copy(update={"inputSchema": _closed(tool.inputSchema)})
+            for provider in self._tool_providers.values()
+            for tool in provider.get_tools()
+        ]
 
     def get_plugin_for_tool(self, tool_name: str) -> ToolProvider | None:
         """Find the provider responsible for a specific tool."""
@@ -376,6 +377,18 @@ class PluginRegistry:
         return self._submittable_specs.get(record_type)
 
 
+def _closed(schema: dict) -> dict:
+    """The schema, but refusing options that it doesn't name.
+
+    A misspelled option would otherwise be ignored, and the caller would take the
+    answer for what it asked for. A tool that does take any option says so itself,
+    with ``additionalProperties``.
+    """
+    if "properties" not in schema:
+        return schema
+    return {"additionalProperties": False, **schema}
+
+
 def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> None:
     """Check a call against the tool's schema, but for items the plugin judges.
 
@@ -383,7 +396,7 @@ def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> N
         ValueError: The arguments don't fit.
     """
     schemas = {tool.name: tool.inputSchema for tool in plugin.get_tools()}
-    schema = schemas.get(tool_name, {})
+    schema = _closed(schemas.get(tool_name, {}))
     judged_by_item = plugin.lists_judged_by_item.get(tool_name, set())
     validator = validator_for(schema)
     validator.check_schema(schema)

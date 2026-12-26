@@ -36,6 +36,7 @@ RECORD_SCHEMA = {
         },
     },
     "required": ["record_type", "payload", "uri"],
+    "additionalProperties": False,
 }
 
 

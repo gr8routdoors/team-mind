@@ -380,6 +380,10 @@ async def test_storage_failure_on_one_record_does_not_sink_the_batch(
             id="payload is text",
         ),
         pytest.param(
+            _profile("service://x", "X", "x") | {"tenant_id": "acme"},
+            id="an option that a record does not have",
+        ),
+        pytest.param(
             _profile("service://x", "X", "x") | {"reliability_hint": "high"},
             id="reliability_hint is text",
         ),

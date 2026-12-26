@@ -129,7 +129,9 @@ class MyPlugin(ToolProvider):
         raise ValueError(f"Unknown tool: {name}")
 ```
 
-The gateway checks each call against your tool's `inputSchema`, and refuses one that doesn't fit before `call_tool` runs. That covers the items of a list too, so one bad item refuses the whole call. If your tool takes a batch and should answer for each item by itself, name that argument beside the tool's name, and check its items in `call_tool`:
+The gateway checks each call against your tool's `inputSchema`, and refuses one that doesn't fit before `call_tool` runs. An option that the schema doesn't name is refused too, so that a caller hears about a typo. If your tool takes options that it can't name, set `"additionalProperties": True` in the schema.
+
+The check covers the items of a list too, so one bad item refuses the whole call. If your tool takes a batch and should answer for each item by itself, name that argument beside the tool's name, and check its items in `call_tool`:
 
 ```python
 class MyPlugin(ToolProvider):

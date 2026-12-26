@@ -370,6 +370,7 @@ async def test_rejected_items_do_not_stop_the_others(tmp_path, tenants) -> None:
         ({"documents": [{"uri": 7}]}, "uri: 7 is not of type 'string'"),
         ({"documents": [{"uri": ""}]}, "item 1 of documents (it has an empty uri"),
         ({"documents": [{"uri": "mem://a", "content": 7}]}, "content: 7 is not"),
+        ({"documents": [{"uri": "mem://a", "contnt": "A"}]}, "'contnt' was unexpected"),
         ({"uris": [7], "documents": []}, "item 1 of uris (it has to be a string"),
         ({"uris": [""], "documents": []}, "item 1 of uris (it has to be a string"),
     ],
