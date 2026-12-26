@@ -2,9 +2,9 @@ import json
 import logging
 import os
 import sqlite3
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_ids import (
@@ -25,6 +25,7 @@ class TenantStorageManager:
     def __init__(self, base_path: str):
         self.base_path = base_path
         self._adapters: OrderedDict[str, StorageAdapter] = OrderedDict()
+        self._in_use: Counter[str] = Counter()
         self._system_conn: sqlite3.Connection | None = None
 
     # ------------------------------------------------------------------
@@ -153,8 +154,8 @@ class TenantStorageManager:
         """Get or lazily create a StorageAdapter for a tenant.
 
         Raises ValueError if the tenant is not registered in system.sqlite, or
-        if its id doesn't name a folder of its own. Applies LRU eviction when more
-        than 64 adapters are open.
+        if its id doesn't name a folder of its own. When 64 adapters are open, the
+        least recently used one is closed, but never one that ``keep_open`` lent.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
@@ -169,13 +170,17 @@ class TenantStorageManager:
 
         adapter = self._open(tenant_id)
 
-        # Evict least-recently-used adapter if at capacity
-        if len(self._adapters) >= _MAX_OPEN_ADAPTERS:
-            _, evicted = self._adapters.popitem(last=False)
-            evicted.close()
-
+        self._make_room()
         self._adapters[tenant_id] = adapter
         return adapter
+
+    def _make_room(self) -> None:
+        """Close the least recently used adapters that nobody is using."""
+        for tenant_id in list(self._adapters):
+            if len(self._adapters) < _MAX_OPEN_ADAPTERS:
+                break
+            if not self._in_use[tenant_id]:
+                self._adapters.pop(tenant_id).close()
 
     def _open(self, tenant_id: str) -> StorageAdapter:
         """Open a tenant's database, and create it if it doesn't exist yet."""
@@ -190,18 +195,17 @@ class TenantStorageManager:
         return adapter
 
     @contextmanager
-    def _borrow_adapter(self, tenant_id: str) -> Iterator[StorageAdapter]:
-        """Lend a tenant's adapter without closing one that others may be using.
+    def keep_open(self, tenant_id: str) -> Iterator[StorageAdapter]:
+        """Lend a tenant's adapter, and don't evict it until the caller is done.
 
-        ``get_adapter`` closes the oldest adapter when too many are open. A query
-        that visits every tenant would close one that an ingestion still writes to.
+        Work that waits in between, such as an ingestion, needs this: other work
+        can open enough tenants in the meantime to close an adapter in use.
         """
-        is_full = len(self._adapters) >= _MAX_OPEN_ADAPTERS
-        if tenant_id in self._adapters or not is_full:
+        self._in_use[tenant_id] += 1
+        try:
             yield self.get_adapter(tenant_id)
-        else:
-            with closing(self._open(tenant_id)) as adapter:
-                yield adapter
+        finally:
+            self._in_use[tenant_id] -= 1
 
     # ------------------------------------------------------------------
     # Plugin registry (delegates to system.sqlite)
@@ -307,8 +311,9 @@ class TenantStorageManager:
 
         Raises:
             ValueError: The query itself is wrong.
-            Exception: Whatever went wrong, if no tenant could be queried. A tenant
-                that fails is left out, with a warning, if another one answers.
+            Exception: Whatever went wrong with a tenant, if nothing was found. A
+                tenant that fails is left out, with a warning, if another one has
+                results.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
@@ -319,21 +324,18 @@ class TenantStorageManager:
 
         merged: list[dict] = []
         failures: list[Exception] = []
-        any_answered = False
         for tenant_id in dict.fromkeys(tenant_ids):
             if not self._is_registered(tenant_id):
                 logger.warning("There is no tenant %r to query", tenant_id)
                 continue
             try:
-                with self._borrow_adapter(tenant_id) as adapter:
-                    rows = query_fn(adapter)
+                rows = query_fn(self.get_adapter(tenant_id))
             except Exception as error:
                 logger.warning("Tenant %r could not be queried: %s", tenant_id, error)
                 failures.append(error)
                 continue
-            any_answered = True
             merged.extend({**row, "tenant_id": tenant_id} for row in rows)
-        if failures and not any_answered:
+        if failures and not merged:
             raise failures[0]
 
         worst = float("-inf") if sort_descending else float("inf")

@@ -40,7 +40,6 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "tenant_id": {
                             "type": "string",
-                            "default": "default",
                             "description": (
                                 "Tenant that owns the document: the tenant_id of "
                                 "the search result."

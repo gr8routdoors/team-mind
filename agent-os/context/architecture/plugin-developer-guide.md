@@ -1035,7 +1035,7 @@ results = self._tenants.query_across_tenants(
 )
 ```
 
-A tenant whose data can't be read is left out with a warning in the log, unless no other tenant answers.
+A tenant whose data can't be read is left out with a warning in the log, if another tenant has results. If nothing was found and a tenant couldn't be read, the call is an error.
 
 ### Chunks are a plugin concept, not a core concept
 

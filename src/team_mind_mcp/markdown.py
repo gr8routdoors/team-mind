@@ -126,7 +126,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         if not query:
             raise ValueError("Query is required for semantic_search")
 
-        limit = arguments.get("limit", 5)
+        limit = int(arguments.get("limit", 5))
         vector = _mock_embed(query)
         results = self.tenant_manager.query_across_tenants(
             lambda storage: storage.retrieve_by_vector_similarity(

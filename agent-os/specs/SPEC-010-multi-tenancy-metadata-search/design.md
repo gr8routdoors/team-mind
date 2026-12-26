@@ -28,7 +28,7 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
 | IngestionBundle | Data Model | **Extended** — `tenant_id: str` field (default `"default"`) for routing. `storage: StorageAdapter` field injected by pipeline. |
 | IngestionEvent | Data Model | **Extended** — `tenant_id: str` field for observer awareness. |
 | IngestionPipeline.ingest | Event Loop | **Extended** — `tenant_id: str = "default"` parameter, routes to shard. |
-| MarkdownPlugin | Plugin | **Unchanged** — Uses `bundle.storage` instead of `self.storage`. No constructor changes. |
+| MarkdownPlugin | Plugin | **Updated** — Ingestion uses `bundle.storage` instead of `self.storage`. The constructor takes `TenantStorageManager`, because `semantic_search` reads every tenant. |
 | IngestionPlugin | Plugin | **Updated** — `tenant_id` parameter on `ingest_documents` tool. |
 | semantic_search tool | Plugin (Markdown) | **Extended** — `tenant_ids` and `metadata_filters` parameters, optional `query`. |
 | FeedbackPlugin | Plugin | **Updated** — Constructor takes `TenantStorageManager` instead of `StorageAdapter`. `call_tool` resolves adapter from `tenant_id` in tool arguments via `self.tenant_manager.get_adapter(arguments["tenant_id"])`. `provide_feedback` tool schema gains required `tenant_id`. |
@@ -189,7 +189,8 @@ class TenantStorageManager:
 
 **Connection management:**
 - Tenant databases are opened lazily on first `get_adapter` call.
-- LRU eviction policy closes idle connections (configurable max, default 64).
+- LRU eviction policy closes idle connections (max 64).
+- `keep_open(tenant_id)` is a context manager that lends an adapter and keeps it from being evicted. The pipeline holds the tenant's adapter with it for a whole ingestion, because a search across many tenants can run in between.
 - Default tenant auto-created on `initialize()`.
 
 ### How processors get the tenant-specific adapter
@@ -349,7 +350,7 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
 
 `semantic_search` **always** routes through `TenantStorageManager.query_across_tenants` — even for a single tenant. This ensures consistent result format: every result dict includes `tenant_id`, regardless of how many tenants were queried. When `tenant_ids` is omitted, queries all registered tenants.
 
-A tenant that exists but can't be read is left out with a warning in the log, so one damaged file doesn't stop every search. If no tenant could be read, the call is an error.
+A tenant that exists but can't be read is left out with a warning in the log, so one damaged file doesn't stop every search. If nothing was found and a tenant couldn't be read, the call is an error.
 
 > **As built:** `query` is still required, and `metadata_filters` is offered by `retrieve_documents` instead.
 

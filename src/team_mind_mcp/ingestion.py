@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
@@ -230,16 +232,22 @@ class IngestionPipeline:
 
         return contexts
 
-    def _get_adapter_for_tenant(self, tenant_id: str) -> Any:
-        """Get the StorageAdapter for the given tenant, auto-creating if needed."""
+    @contextmanager
+    def _tenant_storage(self, tenant_id: str) -> Iterator[Any]:
+        """Lend the tenant's storage for as long as the work on it takes.
+
+        Creates the tenant if it doesn't exist.
+        """
         if self.tenant_manager is None:
-            return self.storage
+            yield self.storage
+            return
 
         try:
-            return self.tenant_manager.get_adapter(tenant_id)
+            self.tenant_manager.get_adapter(tenant_id)
         except ValueError:
             self.tenant_manager.create_tenant(tenant_id)
-            return self.tenant_manager.get_adapter(tenant_id)
+        with self.tenant_manager.keep_open(tenant_id) as adapter:
+            yield adapter
 
     async def ingest(
         self,
@@ -281,77 +289,75 @@ class IngestionPipeline:
         if not resolved_uris:
             return IngestionBundle(uris=[], failures=failures) if failures else None
 
-        # Resolve the tenant-specific adapter (auto-creating the tenant if needed)
-        adapter = self._get_adapter_for_tenant(tenant_id)
-
-        bundle = IngestionBundle(
-            uris=resolved_uris,
-            semantic_types=semantic_types or [],
-            reliability_hint=reliability_hint,
-            tenant_id=tenant_id,
-            storage=adapter,
-            contents=contents,
-            declared_media_types=declared_media_types,
-            failures=failures,
-        )
-
-        # Phase 1: Route to matching processors with per-processor bundle isolation.
-        # When semantic_types=None (unspecified), treat as [] — only wildcard processors.
-        # When semantic_types=[], only wildcard ["*"] processors receive the bundle.
-        # When semantic_types specified, route to matching + wildcard processors.
-        # Media type filtering always applies: processors only receive supported URIs.
-        deliveries: list[tuple[Any, IngestionBundle]] = []
-        processors = self.registry.get_processors_for_semantic_types(
-            semantic_types or []
-        )
-
-        for processor in processors:
-            filtered_uris = filter_uris_by_media_type(
-                resolved_uris,
-                processor.supported_media_types,
-                declared=declared_media_types,
-            )
-            if not filtered_uris:
-                continue
-            record_type_names = [dt.name for dt in processor.record_types]
-            contexts = self._build_contexts(
-                filtered_uris,
-                processor.name,
-                processor.version,
-                record_type_names,
-                storage=adapter,
-            )
-            # Create a per-processor bundle with filtered URIs — no shared state.
-            # Inline content / declared media types are narrowed to this
-            # processor's filtered URIs so it only sees what it received.
-            proc_bundle = IngestionBundle(
-                uris=filtered_uris,
-                contexts=contexts,
-                semantic_types=bundle.semantic_types,
-                reliability_hint=bundle.reliability_hint,
+        with self._tenant_storage(tenant_id) as adapter:
+            bundle = IngestionBundle(
+                uris=resolved_uris,
+                semantic_types=semantic_types or [],
+                reliability_hint=reliability_hint,
                 tenant_id=tenant_id,
                 storage=adapter,
-                contents={u: contents[u] for u in filtered_uris if u in contents},
-                declared_media_types={
-                    u: declared_media_types[u]
-                    for u in filtered_uris
-                    if u in declared_media_types
-                },
+                contents=contents,
+                declared_media_types=declared_media_types,
+                failures=failures,
             )
-            deliveries.append((processor, proc_bundle))
 
-        accepted_uris = {uri for _, sent in deliveries for uri in sent.uris}
-        bundle.unaccepted = {
-            uri: declared_media_types.get(uri) or get_media_type(uri)
-            for uri in resolved_uris
-            if uri not in accepted_uris
-        }
-        await self._run_processors(deliveries, bundle)
+            # Phase 1: Route to matching processors with per-processor bundle isolation.
+            # When semantic_types=None (unspecified), treat as [] — only wildcard processors.
+            # When semantic_types=[], only wildcard ["*"] processors receive the bundle.
+            # When semantic_types specified, route to matching + wildcard processors.
+            # Media type filtering always applies: processors only receive supported URIs.
+            deliveries: list[tuple[Any, IngestionBundle]] = []
+            processors = self.registry.get_processors_for_semantic_types(
+                semantic_types or []
+            )
 
-        # Phase 2: Broadcast collected events to observers (with filtering)
-        await self._broadcast_events(bundle.events)
+            for processor in processors:
+                filtered_uris = filter_uris_by_media_type(
+                    resolved_uris,
+                    processor.supported_media_types,
+                    declared=declared_media_types,
+                )
+                if not filtered_uris:
+                    continue
+                record_type_names = [dt.name for dt in processor.record_types]
+                contexts = self._build_contexts(
+                    filtered_uris,
+                    processor.name,
+                    processor.version,
+                    record_type_names,
+                    storage=adapter,
+                )
+                # Create a per-processor bundle with filtered URIs — no shared state.
+                # Inline content / declared media types are narrowed to this
+                # processor's filtered URIs so it only sees what it received.
+                proc_bundle = IngestionBundle(
+                    uris=filtered_uris,
+                    contexts=contexts,
+                    semantic_types=bundle.semantic_types,
+                    reliability_hint=bundle.reliability_hint,
+                    tenant_id=tenant_id,
+                    storage=adapter,
+                    contents={u: contents[u] for u in filtered_uris if u in contents},
+                    declared_media_types={
+                        u: declared_media_types[u]
+                        for u in filtered_uris
+                        if u in declared_media_types
+                    },
+                )
+                deliveries.append((processor, proc_bundle))
 
-        return bundle
+            accepted_uris = {uri for _, sent in deliveries for uri in sent.uris}
+            bundle.unaccepted = {
+                uri: declared_media_types.get(uri) or get_media_type(uri)
+                for uri in resolved_uris
+                if uri not in accepted_uris
+            }
+            await self._run_processors(deliveries, bundle)
+
+            # Phase 2: Broadcast collected events to observers (with filtering)
+            await self._broadcast_events(bundle.events)
+
+            return bundle
 
     async def _run_processor(
         self, processor: Any, bundle: IngestionBundle
@@ -501,25 +507,26 @@ class IngestionPipeline:
         # The adapter is already tenant-scoped; write_record's tenant_id is the
         # same value, passed through for signature completeness (storage
         # tenancy is carried by the adapter, not re-resolved in write_record).
-        adapter = self._get_adapter_for_tenant(tenant_id)
-
         results: List[Dict[str, Any]] = []
         events: List[IngestionEvent] = []
 
-        for record in records:
-            event, errors = self._write_structured_record(record, adapter, tenant_id)
-            # Records are external JSON, so even the shape is not guaranteed.
-            fields = record if isinstance(record, dict) else {}
-            result: Dict[str, Any] = {
-                "uri": fields.get("uri"),
-                "record_type": fields.get("record_type"),
-            }
-            if event is None:
-                result.update(status="error", errors=errors)
-            else:
-                result.update(status="written", doc_id=event.doc_ids[0])
-                events.append(event)
-            results.append(result)
+        with self._tenant_storage(tenant_id) as adapter:
+            for record in records:
+                event, errors = self._write_structured_record(
+                    record, adapter, tenant_id
+                )
+                # Records are external JSON, so even the shape is not guaranteed.
+                fields = record if isinstance(record, dict) else {}
+                result: Dict[str, Any] = {
+                    "uri": fields.get("uri"),
+                    "record_type": fields.get("record_type"),
+                }
+                if event is None:
+                    result.update(status="error", errors=errors)
+                else:
+                    result.update(status="written", doc_id=event.doc_ids[0])
+                    events.append(event)
+                results.append(result)
 
         # Phase 2: same observer broadcast as ingest (record_type filtering).
         await self._broadcast_events(events)

@@ -4,15 +4,23 @@ SPEC-010 / STORY-006: Cross-Tenant Scatter-Gather
 Tests for TenantStorageManager.query_across_tenants.
 """
 
+import json
 import logging
 import sqlite3
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from unittest.mock import MagicMock, patch
 
+from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.markdown import MarkdownPlugin
+from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.retrieval import DocumentRetrievalPlugin
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.toolkit import mock_embed
 
 
 # ---------------------------------------------------------------------------
@@ -442,15 +450,130 @@ def test_a_damaged_tenant_does_not_stop_the_others(two_tenants, caplog):
         _best(two_tenants, tenant_ids=["damaged"])
 
 
-def test_a_query_closes_no_adapter_that_may_be_in_use(two_tenants, monkeypatch):
-    # Given as many open tenants as are kept open
-    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 2)
-    in_use = two_tenants.get_adapter("acme")
-    assert two_tenants.get_adapter("default")
+def test_a_damaged_tenant_is_an_error_when_nothing_was_found(two_tenants):
+    # Given a tenant that can't be read, next to one that holds nothing
+    damaged = Path(two_tenants.base_path, "tenants", "damaged")
+    damaged.mkdir()
+    (damaged / "data.sqlite").write_text("This is not a database. " * 100)
+    two_tenants.create_tenant("damaged")
 
-    # When all tenants are queried
-    found = _best(two_tenants)
+    # When both are queried, then "nothing found" would be misleading
+    with pytest.raises(sqlite3.DatabaseError):
+        _best(two_tenants, tenant_ids=["default", "damaged"])
 
-    # Then the ones that were open still are
-    assert found == ["globex", "acme"]
-    assert in_use.retrieve_by_weight(limit=1)
+
+def test_an_adapter_in_use_is_not_closed(two_tenants, monkeypatch):
+    # Given room for only one open adapter, and work that uses one
+    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 1)
+    with two_tenants.keep_open("acme") as in_use:
+        # When all tenants are queried, and then one of them is opened
+        found = _best(two_tenants)
+        two_tenants.get_adapter("globex")
+
+        # Then the adapter in use still works
+        assert found == ["globex", "acme"]
+        assert in_use.retrieve_by_weight(limit=1)
+
+    # And once the work is done, opening another tenant closes it
+    two_tenants.get_adapter("default")
+    with pytest.raises(RuntimeError, match="not initialized"):
+        in_use.retrieve_by_weight(limit=1)
+
+
+class _SearchesInBetween(IngestProcessor):
+    """Stores a note, but only after a search has visited every tenant."""
+
+    name = "slow"
+    record_types: ClassVar = [
+        RecordTypeSpec(name="slow_note", description="", schema={"type": "object"})
+    ]
+
+    def __init__(self, manager):
+        self._manager = manager
+
+    async def process_bundle(self, bundle):
+        _best(self._manager)
+        self._manager.get_adapter("globex")
+        bundle.storage.save_payload(
+            uri=bundle.uris[0],
+            metadata={},
+            vector=[0.0] * 768,
+            plugin=self.name,
+            record_type="slow_note",
+        )
+        return []
+
+
+@pytest.mark.asyncio
+async def test_a_search_during_an_ingestion_does_not_break_it(two_tenants, monkeypatch):
+    # Given room for only one open adapter, and an ingestion that takes a while
+    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 1)
+    registry = PluginRegistry()
+    registry.register(_SearchesInBetween(two_tenants), semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, tenant_manager=two_tenants)
+
+    # When a search visits the other tenants in the meantime
+    bundle = await pipeline.ingest(
+        ["note://slow"], tenant_id="acme", contents={"note://slow": "text"}
+    )
+
+    # Then the ingestion still stores its note
+    assert bundle.plugin_errors == {}
+    stored = two_tenants.get_adapter("acme").lookup_existing_docs(
+        "note://slow", "slow", "slow_note"
+    )
+    assert len(stored) == 1
+
+
+@pytest.fixture
+def ranked_notes(tenants):
+    """Four notes, "1" being the best, with their ranks alternating by tenant."""
+    query_vector = mock_embed("question")
+    tenants.create_tenant("acme")
+    for rank in [3, 1, 4, 2]:
+        tenants.get_adapter("acme" if rank % 2 else "default").save_payload(
+            uri=f"note://{rank}",
+            metadata={},
+            vector=[value + 0.01 * rank for value in query_vector],
+            plugin="notes",
+            record_type="early" if rank <= 2 else "late",
+            initial_score=10.0 - rank,
+        )
+    return tenants
+
+
+async def _search(manager, tool, **arguments):
+    """The numbers of the notes that a search tool finds, best first."""
+    plugin = (
+        MarkdownPlugin(manager)
+        if tool == "semantic_search"
+        else DocumentRetrievalPlugin(manager, PluginRegistry())
+    )
+    [answer] = await plugin.call_tool(tool, arguments)
+    return [int(found["uri"][-1]) for found in json.loads(answer.text)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "how"),
+    [
+        ("semantic_search", {"query": "question"}),
+        ("retrieve_documents", {"query_mode": "vector", "query_text": "question"}),
+        ("retrieve_documents", {"query_mode": "weight"}),
+    ],
+)
+async def test_the_search_tools_rank_across_tenants(ranked_notes, tool, how):
+    # When a tool searches every tenant, then the ranks count, not the tenants
+    assert await _search(ranked_notes, tool, **how) == [1, 2, 3, 4]
+
+    # And the limit counts what is found in all of them
+    assert await _search(ranked_notes, tool, **how, limit=3) == [1, 2, 3]
+
+    # And a tenant can be singled out
+    assert await _search(ranked_notes, tool, **how, tenant_ids=["acme"]) == [1, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_search_across_tenants_can_be_kept_to_a_record_type(ranked_notes):
+    options = {"query": "question", "record_types": ["late"], "limit": 2.0}
+    assert await _search(ranked_notes, "semantic_search", **options) == [3, 4]
