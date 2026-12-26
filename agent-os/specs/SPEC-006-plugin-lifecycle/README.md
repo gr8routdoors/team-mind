@@ -19,7 +19,7 @@ Transforms Team Mind's plugin system from a compile-time module registry to a ru
 - File system plugin discovery (scanning a `plugins/` directory) — deferred to future spec.
 - Plugin sandboxing or dependency isolation.
 - Plugin marketplace or distribution mechanism.
-- Hot-reloading (updating a plugin's code without unregister/re-register).
+- Hot-reloading (a change to a plugin's code takes effect after a restart).
 
 ## Context
 
@@ -43,9 +43,9 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | EventFilter Data Model | pending |
-| STORY-002 | Filtered Observer Broadcast | pending |
-| STORY-003 | Plugin State Persistence Table | pending |
-| STORY-004 | Dynamic Registration MCP Tools | pending |
-| STORY-005 | Plugin Loader & Startup Recovery | pending |
-| STORY-006 | Update Documentation | pending |
+| STORY-001 | EventFilter Data Model | passing |
+| STORY-002 | Filtered Observer Broadcast | passing |
+| STORY-003 | Plugin State Persistence Table | passing |
+| STORY-004 | Dynamic Registration MCP Tools | passing |
+| STORY-005 | Plugin Loader & Startup Recovery | passing |
+| STORY-006 | Update Documentation | passing |

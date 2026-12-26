@@ -10,7 +10,6 @@ Phase A of ADR-007. Adds semantic type and media type as first-class concepts. I
 |-----------|----------|---------|
 | Semantic type cardinality | `semantic_type: str \| None` (singular) | `semantic_types: list[str]` (plural) |
 | No-semantic-type behavior | Broadcast to all | Wildcard-only (`["*"]` processors) |
-| Semantic type at entry points | Optional | Required (with config default fallback) |
 | Media type filtering scope | When semantic type specified | Always |
 | CLI config | Not specced | `~/.team-mind.toml` (TOML); default: MarkdownPlugin = `["*"]` |
 
@@ -36,8 +35,8 @@ Phase A of ADR-007. Adds semantic type and media type as first-class concepts. I
 ### Schema additions
 
 ```sql
-ALTER TABLE documents ADD COLUMN semantic_type TEXT DEFAULT '';
-ALTER TABLE documents ADD COLUMN media_type TEXT DEFAULT '';
+ALTER TABLE documents ADD COLUMN semantic_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN media_type TEXT NOT NULL DEFAULT '';
 CREATE INDEX idx_documents_semantic_type ON documents(semantic_type);
 
 ALTER TABLE registered_plugins ADD COLUMN semantic_types JSON;
@@ -45,7 +44,7 @@ ALTER TABLE registered_plugins ADD COLUMN supported_media_types JSON;
 ```
 
 Note: `documents.semantic_type` stores a comma-joined string when multiple types are present
-(e.g., `"architecture_docs,booking_service"`). Default `''` for legacy rows.
+(e.g., `"architecture_docs,booking_service"`). It is `''` for a record without any, such as one from `submit_structured`.
 
 ### IngestProcessor extension
 
@@ -53,7 +52,7 @@ Note: `documents.semantic_type` stores a comma-joined string when multiple types
 class IngestProcessor(ABC):
     @property
     def supported_media_types(self) -> list[str] | None:
-        """Media types this plugin can parse. None = accept all (backward compat)."""
+        """Media types this plugin can parse, such as "text/*". None = accept all."""
         return None
 ```
 
@@ -66,6 +65,7 @@ class IngestionBundle:
     events: List[IngestionEvent] = field(default_factory=list)
     contexts: Dict[str, IngestionContext] = field(default_factory=dict)
     semantic_types: list[str] = field(default_factory=list)        # NEW — plural
+    # More fields: see IngestionBundle in ingestion.py
 ```
 
 ### IngestionEvent extension
@@ -74,10 +74,11 @@ class IngestionBundle:
 @dataclass
 class IngestionEvent:
     plugin: str
-    doctype: str
+    record_type: str
     uris: list[str] = field(default_factory=list)
     doc_ids: list[int] = field(default_factory=list)
-    semantic_types: list[str] = field(default_factory=list)        # NEW — plural, at end
+    semantic_types: list[str] = field(default_factory=list)        # NEW — plural
+    tenant_id: str = "default"
 ```
 
 ### EventFilter extension
@@ -185,7 +186,7 @@ This ensures backward-compatible out-of-the-box markdown ingestion without manua
 ### Task 3: Registration
 - Semantic types and media types stored in registered_plugins.
 - PluginRegistry.register() accepts semantic_types.
-- LifecyclePlugin accepts these on registration.
+- LifecyclePlugin accepts these on registration. To change them, register the plugin again with other ones.
 - load_persisted_plugins reloads semantic_types from DB.
 - *Stories:* STORY-003
 

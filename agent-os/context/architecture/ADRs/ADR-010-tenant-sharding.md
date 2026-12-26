@@ -136,8 +136,8 @@ class TenantStorageManager:
 
     def __init__(self, base_path: str):
         self.base_path = base_path           # e.g., ~/.team-mind/
-        self._adapters: dict[str, StorageAdapter] = {}
-        self._system_db: sqlite3.Connection   # system.sqlite
+        self._adapters: OrderedDict[str, StorageAdapter] = OrderedDict()
+        self._system_conn: sqlite3.Connection | None = None   # system.sqlite
 
     def get_adapter(self, tenant_id: str) -> StorageAdapter:
         """Get or lazily create a StorageAdapter for a tenant."""
@@ -218,7 +218,7 @@ The composite identity key stays at `(uri, plugin, record_type)`. Tenant isolati
 ### 9. Impact on MCP Tools
 
 - `ingest_documents` retains `tenant_id` parameter (default `"default"`). Routes to the correct shard.
-- `semantic_search` retains `tenant_ids` parameter. When provided, triggers scatter-gather. When omitted, searches all tenants.
+- `semantic_search` retains `tenant_ids` parameter. It limits the scatter-gather to those tenants. When omitted, all tenants are searched.
 - `provide_feedback(doc_id, signal)` needs `tenant_id` to know which shard contains the document. Added as parameter.
 
 ### 10. `registered_plugins` Migration

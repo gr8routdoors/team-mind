@@ -27,7 +27,7 @@ Every document row stores a SHA-256 hash of its content at ingestion time:
 ALTER TABLE documents ADD COLUMN content_hash TEXT;
 ```
 
-The hash is computed by the plugin from whatever it considers the "content" (e.g., the raw chunk text for MarkdownPlugin). The platform stores it and uses it for comparison on re-ingestion.
+The hash is computed by the plugin from whatever it considers the "content" (MarkdownPlugin stores the hash of the whole source on the parent document; `write_record` hashes the payload). The platform stores it and hands it back on re-ingestion, and the plugin compares.
 
 **Why SHA-256:** Standard, collision-resistant, fast enough for our scale. Not used for security — purely content identity.
 
@@ -52,25 +52,25 @@ Default is `"0.0.0"` for backward compatibility. The version is a free-form stri
 
 ### 3. IngestionContext — Platform-Provided, Plugin-Consumed
 
-Before broadcasting a bundle to processors, the pipeline queries the database for each URI and builds an `IngestionContext`:
+Before handing a bundle to a processor, the pipeline queries the database for each URI and builds an `IngestionContext`:
 
 ```python
 @dataclass
 class IngestionContext:
     uri: str
-    is_update: bool                     # URI+plugin+doctype already exists
-    content_changed: bool | None        # True/False/None (None = no prior hash)
-    plugin_version_changed: bool        # Current version != stored version
-    previous_doc_ids: list[int]         # IDs of existing rows
-    previous_content_hash: str | None   # Hash from prior ingestion
-    previous_plugin_version: str | None # Version from prior ingestion
+    is_update: bool = False                    # URI+plugin+record_type already exists
+    content_changed: bool | None = None        # Always None from the platform; the plugin compares hashes
+    plugin_version_changed: bool = False       # Current version != stored version
+    previous_doc_ids: list[int] = field(default_factory=list)  # IDs of existing rows
+    previous_content_hash: str | None = None   # Hash from prior ingestion
+    previous_plugin_version: str | None = None # Version from prior ingestion
 ```
 
-Contexts are attached to the `IngestionBundle` and keyed by URI. Each processor gets context specific to its own plugin + doctype — not other processors' history.
+Contexts are attached to the `IngestionBundle` and keyed by URI. Each processor gets one context per URI, over all the record types that it declares — not other processors' history.
 
 ### 4. Plugin Decision Matrix
 
-The platform provides the signals. Plugins make the call:
+The platform provides the signals. `content_changed` is what the plugin finds when it compares its new hash with `previous_content_hash`. Plugins make the call:
 
 | is_update | content_changed | version_changed | Typical action |
 |-----------|----------------|-----------------|----------------|
@@ -92,10 +92,10 @@ The platform cannot make these decisions generically. It provides the informatio
 ### 5. Composite Index for Efficient Lookups
 
 ```sql
-CREATE INDEX idx_documents_uri_plugin_doctype ON documents(uri, plugin, doctype);
+CREATE INDEX idx_documents_uri_plugin_record_type ON documents(uri, plugin, record_type);
 ```
 
-The URI lookup happens once per URI before the processor broadcast. With the composite index, this is a fast indexed query even at scale.
+The lookup happens once per URI, processor and record type, before the processors run. With the composite index, this is a fast indexed query even at scale.
 
 ## Alternatives Considered
 
@@ -141,13 +141,13 @@ Use an integer version instead of a string.
 - **Idempotent ingestion by default.** Plugins like MarkdownPlugin can skip unchanged content with zero wasted compute.
 - **Version-aware re-processing.** Plugin upgrades can trigger targeted re-ingestion without re-ingesting everything.
 - **Clean separation.** Platform provides context, plugins decide. No forced behavior.
-- **Efficient.** One indexed query per URI per ingest. Content hash comparison is a string equality check.
+- **Efficient.** One indexed query per URI, processor and record type. Content hash comparison is a string equality check.
 - **Backward compatible.** `version` defaults to `"0.0.0"`, `content_hash` is nullable, existing plugins work unchanged.
 
 ### Negative
 
 - **Hash computation cost.** Plugins must hash their content before saving. SHA-256 is fast but it's additional work per chunk. Negligible at current scale.
-- **Context lookup adds latency.** One query per URI before broadcasting. Amortized by the compute saved from skipping unchanged content.
+- **Context lookup adds latency.** One query per URI, processor and record type before processing. Amortized by the compute saved from skipping unchanged content.
 - **Plugin version is honor-system.** If a plugin doesn't update its version string when logic changes, old docs won't be flagged for re-processing. Mitigated by documentation and developer guide.
 
 ### Neutral

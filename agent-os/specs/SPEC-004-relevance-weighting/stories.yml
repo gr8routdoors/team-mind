@@ -11,7 +11,8 @@ stories:
       Python, (3) hybrid with SQL pre-filter and Python re-rank. Determine
       performance characteristics and recommend the approach for production.
     status: passing
-    verified_by: tests/spikes/test_weighted_scoring.py
+    verified_by:
+      - tests/spikes/test_weighted_scoring.py
 
   STORY-002:
     name: Doc Weights Table & Ingestion Hook
@@ -19,7 +20,11 @@ stories:
       Create the doc_weights table. Auto-populate a weight row when documents
       are saved, copying decay_half_life_days from the doctype's DoctypeSpec.
     status: passing
-    verified_by: tests/core/test_doc_weights.py
+    verified_by:
+      - tests/core/test_doc_weights.py
+      - tests/core/test_write_record.py
+      - tests/e2e/test_ranking.py
+      - "AC-003 and AC-005 are outdated: the decay is passed in by the writer, and weight rows are not added later"
 
   STORY-003:
     name: Provide Feedback MCP Tool
@@ -27,8 +32,11 @@ stories:
       Build a FeedbackPlugin (ToolProvider) that exposes provide_feedback(doc_id,
       signal, reason?) as an MCP tool. Signals range from -5 to +5. The tool
       updates usage_score and last_accessed in doc_weights.
-    status: passing
-    verified_by: tests/core/test_feedback_tool.py
+    status: failing
+    verified_by:
+      - tests/e2e/test_ranking.py
+      - tests/core/test_feedback_tool.py
+      - "AC-006 is not met: the reason is returned, but not kept"
 
   STORY-004:
     name: Decay Policy on DoctypeSpec
@@ -36,7 +44,9 @@ stories:
       Add optional decay_half_life_days field to DoctypeSpec. Plugins declare
       how fast their data ages. The field is nullable (None = no decay).
     status: passing
-    verified_by: tests/core/test_doc_weights.py
+    verified_by:
+      - tests/core/test_doc_weights.py
+      - tests/e2e/test_ranking.py
 
   STORY-005:
     name: Composite Scoring in Retrieval
@@ -45,7 +55,9 @@ stories:
       distance with usage_score and age decay into a final_rank. Approach
       determined by spike results (STORY-001).
     status: passing
-    verified_by: tests/core/test_composite_scoring.py
+    verified_by:
+      - tests/e2e/test_ranking.py
+      - tests/core/test_composite_scoring.py
 
   STORY-006:
     name: Tombstone Support
@@ -54,7 +66,9 @@ stories:
       all search results. Tombstoning is done via provide_feedback with a special
       flag. Tombstoning is reversible.
     status: passing
-    verified_by: tests/core/test_composite_scoring.py
+    verified_by:
+      - tests/e2e/test_ranking.py
+      - tests/core/test_composite_scoring.py
 
   STORY-007:
     name: Cumulative Moving Average Scoring
@@ -64,7 +78,9 @@ stories:
       into usage_score, naturally bounding it to [-5, +5]. (Since SPEC-007 the first signal is
       added to the starting score, and that sum is held within the range.)
     status: passing
-    verified_by: tests/core/test_doc_updates.py
+    verified_by:
+      - tests/e2e/test_ranking.py
+      - tests/core/test_doc_updates.py
 
   STORY-008:
     name: Document Update and Deletion
@@ -75,7 +91,10 @@ stories:
       A plugin that wants to keep the feedback reads it before it deletes
       (read_segment_feedback) and gives it to the new records (restore_feedback).
     status: passing
-    verified_by: tests/core/test_doc_updates.py
+    verified_by:
+      - tests/core/test_doc_updates.py
+      - tests/e2e/test_ranking.py
+      - tests/core/test_delete_operations.py
 
 verification:
   criteria:

@@ -165,7 +165,10 @@ class LifecyclePlugin(ToolProvider):
             ),
             Tool(
                 name="unregister_plugin",
-                description="Unregister a dynamically loaded plugin by name.",
+                description=(
+                    "Unregister a plugin by name. Its data stays. A core plugin is "
+                    "back after a restart."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {

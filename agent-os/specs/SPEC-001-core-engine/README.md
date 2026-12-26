@@ -2,20 +2,20 @@
 
 ## Overview
 
-The Core Information Architecture establishes the foundational "Team Mind" knowledge base. It builds an extensible MCP Server gateway, an event-driven resource bundle ingestion pipeline, an embedded SQLite storage abstraction for vectors and documents, and a foundational Markdown plugin that powers semantic search and full-document context retrieval for AI tooling.
+The Core Information Architecture establishes the foundational "Team Mind" knowledge base. It builds an extensible MCP Server gateway, a resource bundle ingestion pipeline, an embedded SQLite storage abstraction for vectors and documents, and a foundational Markdown plugin that powers semantic search and full-document context retrieval for AI tooling.
 
 ## Scope
 
 **In scope:**
 - Base Python MCP Server allowing client connections.
 - Plugin registration and tool-routing system.
-- Bundle-based broadcast ingestion loop.
+- Bundle-based ingestion pipeline that hands the URIs to the enabled processors.
 - Abstract storage layer backed natively by SQLite (with `sqlite-vec` + JSON).
 - A basic Markdown semantic plugin that provides fast vector search.
-- A dedicated Document Retrieval plugin that resolves and fetches live file content from Pointers (URIs).
+- A dedicated Document Retrieval plugin that fetches the content behind Pointers (URIs), live or from the stored copy.
 
 **Out of scope:**
-- The Librarian validation pipeline (reserved for SPEC-002).
+- The Librarian validation pipeline (retired in ADR-006; SPEC-007 seeds reliability scores instead).
 - Native MS Teams / Chat integrations (reserved for future specs).
 - Complex domain plugins like AST parsers or Metric aggregators.
 - Enterprise MongoDB migration.
@@ -23,7 +23,7 @@ The Core Information Architecture establishes the foundational "Team Mind" knowl
 ## Context
 
 **References:**
-- `agent-os/context/architecture/system-overview.md` — Explains the broadcast pipeline and pluggable model.
+- `agent-os/context/architecture/system-overview.md` — Explains the ingestion pipeline and pluggable model.
 - `agent-os/product/mission.md` — The guiding philosophy of token-optimized, precision retrieval.
 
 **Standards:**
@@ -46,9 +46,13 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-000 | Executable Packaging & Delivery | in_requirements |
-| STORY-001 | MCP Gateway & Plugin Registry | in_requirements |
-| STORY-002 | SQLite Embedded Storage Engine | in_requirements |
-| STORY-003 | URI-based Bundle Ingestion Loop | in_requirements |
-| STORY-004 | Markdown Vector Plugin | in_requirements |
-| STORY-005 | Document Retrieval Plugin | in_requirements |
+| STORY-000 | Executable Packaging & Delivery | passing |
+| STORY-001 | MCP Gateway & Plugin Registry | passing |
+| STORY-002 | SQLite Embedded Storage Engine | passing |
+| STORY-003 | URI-based Bundle Ingestion Loop | passing |
+| STORY-004 | Markdown Vector Plugin | passing |
+| STORY-005 | Document Retrieval Plugin | passing |
+| STORY-006 | CLI Configuration & Environment Variables | passing |
+| STORY-007 | Bulk CLI Ingestion Subcommand | passing |
+| STORY-008 | Live MCP Ingestion Tool | passing |
+| STORY-009 | Decouple Plugin Interfaces | passing |

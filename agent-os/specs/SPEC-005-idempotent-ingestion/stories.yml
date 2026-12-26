@@ -10,7 +10,8 @@ stories:
       Add lookup_existing_docs method to query existing rows by URI+plugin+doctype.
       Handle migration for existing databases.
     status: passing
-    verified_by: tests/core/test_idempotent_ingestion.py
+    verified_by:
+      - tests/core/test_idempotent_ingestion.py
 
   STORY-002:
     name: Plugin Version Property
@@ -19,7 +20,8 @@ stories:
       Update MarkdownPlugin to declare a version. Version is stored with each
       document on ingestion.
     status: passing
-    verified_by: tests/core/test_idempotent_ingestion.py
+    verified_by:
+      - tests/core/test_idempotent_ingestion.py
 
   STORY-003:
     name: IngestionContext Data Model
@@ -28,8 +30,10 @@ stories:
       plugin_version_changed, previous_doc_ids, previous_content_hash, and
       previous_plugin_version. Build context generation logic that performs
       URI lookup and hash comparison.
-    status: passing
-    verified_by: tests/core/test_idempotent_ingestion.py
+    status: failing
+    verified_by:
+      - tests/core/test_idempotent_ingestion.py
+      - "AC-003 and AC-004 are not met: content_changed is always None"
 
   STORY-004:
     name: Two-Phase Pipeline Provides Context
@@ -38,7 +42,8 @@ stories:
       Attach contexts to the IngestionBundle so processors can access them.
       Context generation happens between URI resolution and processor broadcast.
     status: passing
-    verified_by: tests/core/test_idempotent_ingestion.py
+    verified_by:
+      - tests/core/test_idempotent_ingestion.py
 
   STORY-005:
     name: MarkdownPlugin Idempotent Optimization
@@ -48,7 +53,10 @@ stories:
       Use delete_by_uri + re-insert when content has changed. Pass content_hash
       and plugin version on save_payload.
     status: passing
-    verified_by: tests/core/test_idempotent_ingestion.py
+    verified_by:
+      - tests/e2e/test_ingestion.py
+      - tests/core/test_idempotent_ingestion.py
+      - tests/core/test_markdown_compliance.py
 
   STORY-006:
     name: Update Documentation
@@ -56,7 +64,7 @@ stories:
       Update plugin developer guide with IngestionContext, decision matrix,
       version property, and content hash. Update ADR-002 if needed.
     status: passing
-    verified_by: null
+    verified_by: read against the code on 2026-12-26
 
 verification:
   criteria:

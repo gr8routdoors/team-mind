@@ -13,6 +13,6 @@
 
 ## Summary
 
-- Total stories: 6
-- Total ACs: 30
-- Coverage gaps: None
+- Total stories: 8
+- Total ACs: 28
+- Coverage gaps: STORY-007 and STORY-008 have no written ACs; their tests are named in `stories.yml`

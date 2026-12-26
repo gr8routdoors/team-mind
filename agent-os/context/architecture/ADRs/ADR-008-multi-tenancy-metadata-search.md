@@ -82,7 +82,7 @@ metadata_filters = {
 **Integration with existing search:**
 - `semantic_search` gains an optional `metadata_filters: dict` parameter.
 - Metadata filters are applied as additional WHERE clauses alongside existing `plugin` and `record_type` filters.
-- When metadata filters are present, the KNN over-fetch multiplier increases to compensate for additional post-filtering.
+- All filters pick the candidates before KNN, so the search needs no larger over-fetch when metadata filters are present.
 - Vector query (`query` parameter) becomes optional — when omitted, results are ranked by weight/decay score alone (pure metadata query). This enables structured retrieval without requiring semantic similarity.
 
 **Why extend `semantic_search` rather than a new tool:**
@@ -118,10 +118,10 @@ With metadata becoming searchable, it's important to clarify what belongs as a f
 | | First-class columns | Metadata fields |
 |---|---|---|
 | **Purpose** | Framework routing, identity, and system behavior | Domain-specific attributes for query-time filtering |
-| **When used** | Ingestion-time routing + query-time filtering | Query-time filtering only |
+| **When used** | Ingestion-time routing + query-time filtering (`plugin` and `record_type`; tenants choose the database) | Query-time filtering only |
 | **Who controls** | Framework / pipeline | Plugins / domain logic |
-| **Examples** | `tenant_id`, `plugin`, `record_type`, `semantic_type`, `media_type` | `interest_category`, `league`, `destination`, `price_range` |
-| **Indexed** | Dedicated B-tree indexes | `json_extract` (potentially generated column indexes for hot paths) |
+| **Examples** | `plugin`, `record_type`, `semantic_type`, `media_type` | `interest_category`, `league`, `destination`, `price_range` |
+| **Indexed** | Dedicated B-tree indexes (none on `media_type`) | `json_extract` (potentially generated column indexes for hot paths) |
 
 **The rule:** If the framework/pipeline needs it to make routing or identity decisions, it's a column. If only consumers need it at query time, it's metadata.
 

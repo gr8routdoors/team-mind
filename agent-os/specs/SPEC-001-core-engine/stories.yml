@@ -6,61 +6,88 @@ stories:
     name: Executable Packaging & Delivery
     description: Establish the project structure, pyproject.toml, and CLI entry point so the application can be cleanly installed and run (e.g., via `uvx team-mind-mcp`).
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/core/test_packaging.py
+      - tests/e2e/test_ingestion.py
 
   STORY-001:
     name: MCP Gateway & Plugin Registry
     description: Establish the base Python MCP server and the generic interface for plugins to register tools.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_ingestion.py
+      - tests/core/test_mcp_gateway.py
+      - "AC-001 is outdated: the server speaks stdio only, not SSE"
 
   STORY-002:
     name: SQLite Embedded Storage Engine
     description: Implement the database abstraction layer natively using SQLite with JSON1 and sqlite-vec support.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/core/test_sqlite_engine.py
+      - tests/e2e/test_ingestion.py
+      - "AC-002 is outdated: a tenant's database opens on first use, so the error comes then"
 
   STORY-003:
     name: URI-based Bundle Ingestion Loop
     description: Build the event-driven ingestion pipeline that abstracts inputs as URIs, packages them into Bundles, and broadcasts them to active plugins.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/core/test_ingestion_loop.py
+      - tests/e2e/test_ingestion.py
+      - "AC-001 is outdated: a bundle goes to the processors enabled for its types, not to all"
 
   STORY-004:
     name: Markdown Vector Plugin
     description: Implement the trivial Markdown plugin that vectorizes semantic data and stores Source Pointers (URIs) for semantic search.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_ingestion.py
+      - tests/core/test_markdown_plugin.py
+      - tests/core/test_pipeline_routing.py
 
   STORY-005:
     name: Document Retrieval Plugin
     description: Implement a dedicated plugin and ResourceResolver that fetches full document payloads given a URI, seamlessly handling whether it is stored locally in the embedded DB or pulled live from a remote pointer.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_ingestion.py
+      - tests/core/test_retrieval_plugin.py
+      - "AC-001 is outdated: there is no store_local flag, and text that was sent in is read from the database"
 
   STORY-006:
     name: CLI Configuration & Environment Variables
     description: Parse global CLI options (like '--db-path') and environment variables ('TEAM_MIND_DB_PATH') to configure where the database is and start the MCP server. (Since SPEC-010 a database is a folder; its design says which one a path stands for.)
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_command_line.py
+      - tests/core/test_cli.py
 
   STORY-007:
     name: Bulk CLI Ingestion Subcommand
     description: Provide a 'team-mind-mcp ingest' subcommand to process files and URIs without starting the full MCP server, allowing for offline bulk loading. A folder is walked with its subfolders unless --no-recursive is given, and --exclude leaves out what matches a pattern.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_command_line.py
+      - tests/core/test_cli.py
 
   STORY-008:
     name: Live MCP Ingestion Tool
     description: Build an IngestionPlugin that registers an 'ingest_documents' tool, allowing connected AI agents to dynamically push URIs to the storage backend at runtime.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_ingestion.py
+      - tests/core/test_ingestion_plugin.py
 
   STORY-009:
     name: Decouple Plugin Interfaces
     description: Split the unified Plugin interface into ToolProvider and IngestListener to cleanly separate MCP tool capabilities from event-driven ingestion handling.
     status: passing
-    verified_by: null
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/core/test_ingest_processor.py
+      - tests/core/test_mcp_gateway.py
+      - "The criteria still use the old name IngestListener"
 
 verification:
   criteria:

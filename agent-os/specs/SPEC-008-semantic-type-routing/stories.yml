@@ -8,7 +8,8 @@ stories:
       Add semantic_type and media_type columns to documents table. Add index
       on semantic_type. Handle migration for existing databases.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/core/test_semantic_type_schema.py
 
   STORY-002:
     name: Supported Media Types on IngestProcessor
@@ -17,7 +18,9 @@ stories:
       Default None = accept all URIs (backward compatible). When set, only
       URIs matching the declared media types are passed to the processor.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/core/test_supported_media_types.py
 
   STORY-003:
     name: Semantic Types on Plugin Registration
@@ -26,7 +29,10 @@ stories:
       table. LifecyclePlugin accepts these on register_plugin. Semantic types
       can be updated without reinstalling the plugin.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/core/test_semantic_type_registration.py
+      - tests/core/test_plugin_lifecycle.py
 
   STORY-004:
     name: Semantic Type on IngestionBundle and IngestionEvent
@@ -34,7 +40,10 @@ stories:
       Add semantic_type field to IngestionBundle (from caller) and IngestionEvent
       (from processor). Events carry the semantic type so observers can filter on it.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/e2e/test_guide_examples.py
+      - tests/core/test_ingestion_bundle_event.py
+      - tests/core/test_markdown_semantic.py
 
   STORY-005:
     name: Pipeline Semantic Type Routing
@@ -44,7 +53,9 @@ stories:
       each processor's supported_media_types. When no semantic_type, fall
       back to broadcast-to-all (backward compatible).
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/e2e/test_plugins.py
+      - tests/core/test_pipeline_routing.py
 
   STORY-006:
     name: EventFilter Semantic Type Support
@@ -53,7 +64,9 @@ stories:
       semantic type alongside plugins and doctypes. Pipeline Phase 2
       applies semantic type filtering.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/e2e/test_guide_examples.py
+      - tests/core/test_event_filter_semantic.py
 
   STORY-007:
     name: MCP Tool and CLI Semantic Type Parameter
@@ -61,7 +74,9 @@ stories:
       Update ingest_documents MCP tool to accept optional semantic_type
       parameter. Update CLI ingest subcommand to accept --semantic-type flag.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/e2e/test_command_line.py
+      - tests/core/test_mcp_cli_semantic.py
 
   STORY-008:
     name: MarkdownPlugin Media Type and Semantic Type Awareness
@@ -70,7 +85,8 @@ stories:
       "text/plain"]. Store semantic_type and media_type on save_payload.
       Remove hardcoded .md extension check in favor of media type filtering.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by:
+      - tests/core/test_markdown_semantic.py
 
   STORY-009:
     name: Update Documentation
@@ -82,7 +98,7 @@ stories:
       roadmap (SPEC-008 status), README (development status). Ensure no
       stale references to broadcast-and-self-filter as current behavior.
     status: passing
-    verified_by: [spec-reviewer, code-quality-reviewer]
+    verified_by: read against the code on 2026-12-26
 
 verification:
   criteria:

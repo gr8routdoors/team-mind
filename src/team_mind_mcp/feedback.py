@@ -30,13 +30,16 @@ class FeedbackPlugin(ToolProvider):
                             "type": "integer",
                             "description": (
                                 "Feedback signal from -5 (strongly demote) to +5 "
-                                "(strongly promote). Use 0 to only change the "
-                                "tombstone."
+                                "(strongly promote). With tombstone, 0 leaves the "
+                                "score as it is. On its own, 0 is a neutral rating."
                             ),
                         },
                         "reason": {
                             "type": "string",
-                            "description": "Optional reason for the feedback (for audit trail).",
+                            "description": (
+                                "Optional reason for the feedback. It is repeated in "
+                                "the reply and not kept."
+                            ),
                         },
                         "tombstone": {
                             "type": "boolean",

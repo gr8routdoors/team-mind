@@ -98,7 +98,7 @@ GROUP BY p.id
 
 ### 5. Search Results Include Parent Context
 
-Search results (from `retrieve_by_vector_similarity`) gain a `parent_id` field:
+Search results (from `retrieve_by_vector_similarity` and `retrieve_by_weight`) gain a `parent_id` field:
 
 ```json
 {
@@ -123,15 +123,16 @@ A new storage method enables navigation from a segment to its full context:
 def get_document_with_segments(self, doc_id: int) -> dict:
     """Return a document with its child segments and aggregate score.
 
-    If doc_id is a parent: returns parent metadata + all child segments.
-    If doc_id is a segment: returns parent metadata + all sibling segments.
+    If doc_id is a parent: returns parent metadata + its child segments.
+    If doc_id is a segment: returns the same for its parent.
     If doc_id is standalone (no parent, no children): returns just the document.
+    Tombstoned segments are left out.
     """
 ```
 
 This is the discoverability path: "I found this segment in search — what else is in its parent?" A single call returns the full context without the client needing to know the plugin's grouping conventions.
 
-Segments are returned in **insertion order** — the order `save_payload` was called during ingestion. This is guaranteed by `ORDER BY id` on the `INTEGER PRIMARY KEY AUTOINCREMENT` column, combined with the synchronous nature of `save_payload` (each call completes before the next, producing monotonically increasing ids).
+Segments are returned in **insertion order** — the order `write_record` was called during ingestion. This is guaranteed by `ORDER BY id` on the `INTEGER PRIMARY KEY AUTOINCREMENT` column, combined with the synchronous nature of `write_record` (each call completes before the next, producing monotonically increasing ids).
 
 ### 7. Ingestion: Creating Parents and Segments
 
@@ -161,7 +162,7 @@ for interest in user_interests:
     )
 ```
 
-**`save_parent`** is a new lightweight storage method that creates a document row without a vector or weight. It validates that the referenced tenant exists and returns the `doc_id` for child segments to reference.
+**`save_parent`** is a new lightweight storage method that creates a document row without a vector or weight. It checks nothing and returns the `doc_id` for child segments to reference.
 
 **Backward compatibility:** `parent_id` defaults to `NULL`. Existing plugins that don't use segments continue to work identically — their rows are standalone documents with no parent. No code changes required for existing plugins.
 
@@ -256,7 +257,7 @@ Let plugins continue using shared URIs, metadata fields, or naming conventions t
 - **Parent rows have no vector.** Parents are invisible to KNN search by design. If a use case needs parent-level search, a composite vector feature would need to be added later.
 - **Cascade deletes add complexity.** `delete_by_uri` on a parent must also delete children. The storage layer needs to handle this correctly.
 - **One more row per logical document.** Parents are additional rows that don't participate in search. Marginal storage cost, but non-zero.
-- **Plugin contract expansion.** Plugins that want to use segments need to learn `save_parent` + `parent_id` on `save_payload`. Not required — purely opt-in.
+- **Plugin contract expansion.** Plugins that want to use segments need to learn `save_parent` + `parent_id` on `write_record`. Not required — purely opt-in.
 
 ### Neutral
 

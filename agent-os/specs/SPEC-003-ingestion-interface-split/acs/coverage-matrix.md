@@ -13,5 +13,5 @@
 ## Summary
 
 - Total stories: 5
-- Total ACs: 22
+- Total ACs: 23
 - Coverage gaps: None

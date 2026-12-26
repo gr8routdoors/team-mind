@@ -14,6 +14,6 @@
 ## Summary
 
 - Total stories: 6
-- Total ACs: 41
+- Total ACs: 38
 - Coverage gaps: None
 - STORY-006 covers 6 documents: plugin developer guide, system overview, ADR-002, SPEC-003 design, roadmap, README

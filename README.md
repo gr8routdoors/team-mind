@@ -56,8 +56,8 @@ graph TD
 ### Core Components
 
 - **MCP Gateway**: Handles the standard MCP protocol lifecycle and routing between the connected AI client (e.g., Claude) and the internal registry.
-- **Plugin Registry**: Manages registered tools (`ToolProvider`), ingestion processors (`IngestProcessor`), and ingestion observers (`IngestObserver`).
-- **Ingestion Pipeline**: A two-phase event-driven loop that resolves URIs, broadcasts bundles to processors (Phase 1), then notifies observers with structured events (Phase 2).
+- **Plugin Registry**: Manages registered tools (`ToolProvider`), ingestion processors (`IngestProcessor`), and ingestion observers (`IngestObserver`). Plugins can be added and removed while the server runs, with the tools `register_plugin` and `unregister_plugin`.
+- **Ingestion Pipeline**: A two-phase event-driven loop that resolves URIs, routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2).
 - **Storage Adapter**: An embedded SQLite database utilizing the `sqlite-vec` extension for high-performance semantic vector search and `json1` for metadata.
 
 ## Usage
@@ -116,7 +116,7 @@ Want to extend Team Mind with a new plugin? See the **[Plugin Developer Guide](a
 - **Phase 2: Intelligence & Weighting** - **COMPLETE**
   - SPEC-004: Usage-based ranking (cumulative average), information decay, tombstoning, doc updates
   - SPEC-005: Idempotent ingestion (content hashing, plugin versioning, IngestionContext)
-  - SPEC-006: Plugin lifecycle management (dynamic registration, filtered subscriptions, persistence)
+  - SPEC-006: Plugin lifecycle management (adding plugins while the server runs, filtered subscriptions, persistence)
   - SPEC-007: Reliability seeding — three-layer initial score model (ingest hint > plugin default > 0.0)
   - SPEC-008: Semantic type routing — three-type model (semantic/media/record type), registration-time routing, available vs enabled activation model
   - SPEC-009: Record type rename (`doctype` → `record_type`) throughout codebase

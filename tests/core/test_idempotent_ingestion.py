@@ -381,7 +381,7 @@ async def test_version_changed_context(tmp_path, version, changed):
 
 @pytest.mark.asyncio
 async def test_each_processor_gets_its_own_history(tmp_path):
-    """AC-003: Context Scoped Per Plugin"""
+    """AC-003: Multiple Processors Get Independent Contexts"""
     # Given a page that only one of two plugins has stored
     knows = _ContextTrackingProcessor(name="knows")
     new = _ContextTrackingProcessor(name="new")

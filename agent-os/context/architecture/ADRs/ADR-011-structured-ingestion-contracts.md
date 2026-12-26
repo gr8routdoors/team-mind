@@ -57,7 +57,7 @@ Record writes go through **one** method — `team_mind_mcp.toolkit.write_record`
 
 **One exception: SPEC-011 parents.** A parent has no vector and no weight row, and `write_record` always creates a weight row. A plugin therefore checks the parent's payload with `validate_record` and stores it with `save_parent`. Here the validation is the plugin's duty, not the storage layer's.
 
-Because `write_record` is the write path for everything else, **validation is universal and free**: every record — pushed externally *or* written by a plugin refining raw input — is validated against its record type's published schema, so no path can write garbage and the external endpoint carries no validation logic of its own. Validation lives *inside* the write method, not as a separate pipeline step and not as a multi-dialect validator registry — a single function against a single IDL.
+Because `write_record` is the write path for everything else, **validation is universal and free**: every record — pushed externally *or* written by a plugin refining raw input — is validated against its record type's published schema, and the external endpoint carries no validation logic of its own. The storage methods below it validate nothing, so a plugin that calls `save_payload` itself bypasses the check. Validation lives *inside* the write method, not as a separate pipeline step and not as a multi-dialect validator registry — a single function against a single IDL.
 
 ### 3. Mandatory schema for every record type; `submittable` is exposure only
 
@@ -72,7 +72,7 @@ Every `record_type` **must** declare a non-empty JSON Schema. A registration gua
 There are two namespaces, and the contract owns only one of them:
 
 - **Envelope** (framework-owned) — `uri`, `id`, `record_type`, `plugin`, `content_hash`, `plugin_version`, `semantic_type`, `media_type`, `parent_id` (plus vector, weights, and the tenant, which is the database file itself). These live on the *containing record* (columns today, Mongo top-level fields later) and are **not** part of the contract.
-- **Payload** (contract-owned) — the JSON Schema's properties *are* the `metadata` keys, 1:1, `snake_case`. A schema property is the stored key; there is no aliasing layer.
+- **Payload** (contract-owned) — the JSON Schema's properties *are* the `metadata` keys, 1:1, `snake_case`. A schema property is the stored key; there is no aliasing layer. One key is not from the payload: when a document's text is sent by value, the pipeline keeps that text in `metadata` under `_sent_text`.
 
 Three rules follow: (1) `snake_case` payload keys; (2) 1:1, no aliasing; (3) **never flatten** — the payload stays nested under `metadata`. Rule 3 is load-bearing for **MongoDB portability**: nesting prevents envelope/`_id` collisions (`metadata.uri` is distinct from the envelope `uri`) and makes the SQLite→Mongo transition a pure query remap (`json_extract(metadata,'$.k')` → `{"metadata.k": ...}`). The registration guard enforces the envelope/payload split for submittable types by rejecting a schema that declares any of `id`, `uri`, `plugin`, `content_hash`, `vector` or `tenant`.
 
