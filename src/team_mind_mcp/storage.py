@@ -686,6 +686,9 @@ class StorageAdapter:
         after n signals, their average plus 1/n of the starting score. The first
         sum is held within the signal range as well, which can cut the starting
         score off.
+
+        A signal of 0 given together with ``tombstone`` is no rating: the record is
+        hidden or shown again, and its score stays as it is.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -701,7 +704,9 @@ class StorageAdapter:
             old_score = row[1]
             old_count = row[2]
             new_count = old_count + 1
-            if old_count == 0:
+            if signal == 0 and tombstone is not None:
+                new_score, new_count = old_score, old_count
+            elif old_count == 0:
                 new_score = old_score + signal
             else:
                 new_score = old_score + (signal - old_score) / new_count

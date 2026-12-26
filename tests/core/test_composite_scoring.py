@@ -316,6 +316,31 @@ async def test_un_tombstone_restores_document(tmp_path):
     mgr.close()
 
 
+def test_hiding_a_record_is_no_rating(weighted_storage):
+    """
+    ADR-003: A signal of 0 given with a tombstone leaves the score alone
+    """
+    # Given a record that was rated twice
+    adapter, _ = weighted_storage
+    record = adapter.save_payload("uri", {}, [0.1] * 768, plugin="p", record_type="t")
+    adapter.update_weight(record, signal=5)
+    adapter.update_weight(record, signal=4)
+
+    # When it is hidden and shown again
+    hidden = adapter.update_weight(record, signal=0, tombstone=True)
+    shown = adapter.update_weight(record, signal=0, tombstone=False)
+
+    # Then its score and its number of ratings are the same
+    for result in (hidden, shown):
+        assert (result["usage_score"], result["signal_count"]) == (4.5, 2)
+
+    # And a rating counts, also when it is given together with a tombstone
+    rated = adapter.update_weight(record, signal=-3, tombstone=False)
+    assert (rated["usage_score"], rated["signal_count"]) == (2.0, 3)
+    neutral = adapter.update_weight(record, signal=0)
+    assert (neutral["usage_score"], neutral["signal_count"]) == (1.5, 4)
+
+
 def test_tombstoned_row_still_in_database(weighted_storage):
     """
     STORY-006 / AC-004: Tombstoned Row Still in Database

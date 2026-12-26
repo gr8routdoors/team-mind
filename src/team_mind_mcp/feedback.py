@@ -28,7 +28,11 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "signal": {
                             "type": "integer",
-                            "description": "Feedback signal from -5 (strongly demote) to +5 (strongly promote).",
+                            "description": (
+                                "Feedback signal from -5 (strongly demote) to +5 "
+                                "(strongly promote). Use 0 to only change the "
+                                "tombstone."
+                            ),
                         },
                         "reason": {
                             "type": "string",
