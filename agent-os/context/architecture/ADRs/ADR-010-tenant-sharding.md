@@ -33,7 +33,7 @@ A pre-filter-then-rerank approach (Option C) works for small candidate sets but 
 
 If each tenant's data lives in its own SQLite file, KNN operates on **exactly the right dataset** by construction. There's nothing to filter out — every vector in the index belongs to the target tenant. The correctness problem vanishes.
 
-Within a tenant's shard, metadata filters (`json_extract`) are the only post-filter. Since per-tenant data is orders of magnitude smaller than the global dataset, the existing 4x over-fetch constant handles metadata filtering adequately. The extreme selectivity scenarios that break global KNN simply don't exist at per-tenant scale.
+Within a tenant's shard, the remaining filters (hidden records, plugin, record type, metadata) run before KNN: they pick the candidates in a subquery, `v.id IN (SELECT ...)`. That is affordable because per-tenant data is orders of magnitude smaller than the global dataset. This ADR first kept them as a post-filter with a 4x over-fetch, which still missed matching records at per-tenant scale.
 
 ## Decision
 
@@ -178,7 +178,7 @@ results = adapter.retrieve_by_vector_similarity(
 )
 ```
 
-KNN searches only the target tenant's `vec_documents`. No over-fetch gymnastics. Metadata filters are the only post-filter, operating on a dataset that's orders of magnitude smaller than the global total.
+KNN searches only the target tenant's `vec_documents`. Metadata filters pick the candidates before KNN, from a dataset that's orders of magnitude smaller than the global total.
 
 ### 6. Cross-Tenant Query (Scatter-Gather)
 
@@ -281,7 +281,7 @@ Create `vec_tenant_<id>` virtual tables dynamically.
 - **Natural isolation.** Tenants literally cannot see each other's data without explicit scatter-gather. No accidental data leakage through query bugs.
 - **Independent scaling.** Hot tenants get their own I/O. A large tenant's database doesn't slow down queries for small tenants.
 - **Simpler `StorageAdapter`.** No `tenant_id` parameter on any method. The adapter operates on one database — clean and focused.
-- **Metadata filtering works at shard scale.** The existing 4x over-fetch constant handles metadata filters on per-tenant data sizes (100s to 10Ks of rows).
+- **Metadata filtering works at shard scale.** Applying the filters before KNN is cheap on per-tenant data sizes (100s to 10Ks of rows).
 - **Future-ready.** Per-tenant files can be moved to different storage backends, archived, or backed up independently.
 
 ### Negative

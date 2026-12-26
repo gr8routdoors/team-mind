@@ -309,14 +309,14 @@ ORDER BY weight_rank DESC
 LIMIT ?
 ```
 
-**KNN over-fetch:** The existing `KNN_OVERFETCH_MULTIPLIER = 4` constant handles metadata filtering at per-tenant data scale. No dynamic adjustment needed — within a shard, metadata selectivity is manageable.
+**Filters come before KNN:** The filters pick the candidates, and KNN runs on those alone (`v.id IN (SELECT ...)`), so a filtered search reaches every record that matches. `KNN_OVERFETCH_MULTIPLIER = 4` only sets how many of the nearest records are ranked for each one returned, so that a score can lift a record over nearer ones. One search finds at most 4096 records, and a larger `limit` is refused.
 
 ### Query composition matrix
 
 | Vector | Metadata | Behavior |
 |--------|----------|----------|
 | yes | omitted | Current behavior — KNN within shard. |
-| yes | set | KNN within shard + metadata post-filter. |
+| yes | set | KNN over the records in the shard that match the metadata. |
 | no | set | Pure metadata query within shard, ranked by weight. |
 | no | omitted | All non-tombstoned documents in shard, ranked by weight. |
 
@@ -465,7 +465,7 @@ The pipeline uses `tenant_id` to get the correct `StorageAdapter` from `TenantSt
          limit=5,
          metadata_filters={"activity_type": "outdoor"}
      )
-4. Each shard returns top-5 results (KNN + metadata post-filter)
+4. Each shard returns top-5 results (KNN over the matching records)
 5. query_across_tenants injects tenant_id into each result dict
 6. Results merged, re-sorted by final_rank (ascending), trimmed to limit=5
 7. Return top-5 global results
@@ -507,7 +507,7 @@ Note on sort direction:
 ### Task 4: Metadata Search Filters
 - Add `metadata_filters` parameter to `retrieve_by_vector_similarity`.
 - Generate `json_extract(d.metadata, '$.key') = ?` clauses for each filter.
-- Over-fetch multiplier unchanged (4x constant adequate at shard scale).
+- Apply the filters before KNN, so that no matching record is out of reach.
 - *Stories:* STORY-004
 
 ### Task 5: Optional Vector Query (Weight-Ranked Retrieval)

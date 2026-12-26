@@ -56,7 +56,7 @@ CREATE INDEX idx_documents_plugin_doctype ON documents(plugin, doctype);
 ### Cross-plugin query
 1. A ToolProvider plugin (e.g., TripPlanner) wants user interests.
 2. It calls `storage.retrieve_by_vector_similarity(vector, doctypes=["user_interest"], plugins=["travel_preferences"])`.
-3. StorageAdapter applies `WHERE plugin IN (...) AND doctype IN (...)` filters alongside KNN search.
+3. StorageAdapter applies `WHERE plugin IN (...) AND doctype IN (...)` filters before the KNN search, so only matching records are candidates.
 4. Results come back scoped to the requested data.
 
 ### Discovery
