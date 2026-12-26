@@ -259,6 +259,19 @@ def test_filter_uris_keeps_matching_types() -> None:
     assert result == ["file:///doc.md", "file:///notes.txt"]
 
 
+@pytest.mark.parametrize(
+    ("supported", "kept"),
+    [
+        (["text/*"], ["file:///doc.md", "file:///app.py"]),
+        (["*/*"], ["file:///doc.md", "file:///data.json", "file:///app.py"]),
+        (["*"], ["file:///doc.md", "file:///data.json", "file:///app.py"]),
+    ],
+)
+def test_filter_uris_accepts_a_whole_family_of_types(supported, kept) -> None:
+    uris = ["file:///doc.md", "file:///data.json", "file:///app.py"]
+    assert filter_uris_by_media_type(uris, supported) == kept
+
+
 def test_filter_uris_empty_supported_returns_none() -> None:
     """filter_uris_by_media_type returns empty list when supported is empty."""
     # Given a list of URIs and an empty supported list

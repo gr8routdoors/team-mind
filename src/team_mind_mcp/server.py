@@ -97,7 +97,8 @@ class IngestProcessor(ABC):
         """Media types this processor accepts. Override to restrict.
 
         Returns:
-            A list of MIME type strings (e.g. ``["text/markdown", "text/plain"]``),
+            A list of MIME type strings (e.g. ``["text/markdown", "text/plain"]``
+            or ``["text/*"]``),
             or ``None`` to accept all URIs (default, backward-compatible).
         """
         return None

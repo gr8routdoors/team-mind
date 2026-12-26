@@ -642,7 +642,7 @@ register_plugin(module_path="my_plugins.travel.TravelPlugin")
 register_plugin(
     module_path="my_plugins.travel.TravelPlugin",
     semantic_types=["*"],
-    supported_media_types=["application/pdf"]
+    supported_media_types=["text/csv"]
 )
 
 # Register an observer for some events only:
@@ -652,7 +652,7 @@ register_plugin(
 )
 ```
 
-`supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
+`supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. `"text/*"` stands for every text type. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
 
 Dynamically registered plugins:
 - Are persisted to the `registered_plugins` table — they survive restarts

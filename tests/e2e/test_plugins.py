@@ -207,6 +207,7 @@ async def test_a_plugin_gets_only_the_file_types_it_was_added_for(team_mind, not
     [
         ("FileNames", {"event_filter": {"plugins": ["markdown_plugin"]}}),
         ("EventLog", {"supported_media_types": ["text/x-python"]}),
+        ("EventLog", {"semantic_types": ["recipes"]}),
     ],
 )
 async def test_an_option_that_a_plugin_has_no_use_for_is_refused(

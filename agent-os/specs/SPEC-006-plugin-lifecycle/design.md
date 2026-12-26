@@ -64,11 +64,11 @@ class IngestObserver(ABC):
 ```
 Phase 2 (updated):
   for each observer:
-    filter = observer.event_filter
+    filter = the event_filter given at registration, or else observer.event_filter
     if filter is None:
       → pass ALL events to observer (fire hose)
     else:
-      → filter events by plugin/doctype match
+      → filter events by plugin/record type/semantic type match
       → if any events match, call observer.on_ingest_complete(filtered_events)
       → if no events match, skip this observer entirely
 ```
@@ -107,8 +107,11 @@ register_plugin(
     config?: dict,             # Plugin-specific config passed to constructor
     event_filter?: {           # Optional subscription filter
         plugins?: list[str],
-        doctypes?: list[str]
-    }
+        record_types?: list[str],
+        semantic_types?: list[str]
+    },
+    semantic_types?: list[str],        # SPEC-008
+    supported_media_types?: list[str]  # SPEC-008
 ) -> {status, plugin_name, tools_registered}
 
 unregister_plugin(

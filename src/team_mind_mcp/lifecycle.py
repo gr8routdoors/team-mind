@@ -74,15 +74,29 @@ class PluginLoader:
         return ",".join(types) if types else "unknown"
 
 
-def _event_filter(stored: dict | None) -> EventFilter | None:
-    """The filter that a caller gave as JSON, or None if there is none."""
+def _stored_event_filter(plugin_name: str, stored: dict | None) -> EventFilter | None:
+    """The filter that was given when a plugin was added, or None if there is none.
+
+    A filter stored by an earlier version may hold anything. One that can't be
+    understood counts as none, because it could otherwise let every event through.
+    """
     if stored is None:
         return None
-    return EventFilter(
-        plugins=stored.get("plugins"),
-        record_types=stored.get("record_types"),
-        semantic_types=stored.get("semantic_types"),
-    )
+    # SPEC-009 renamed doctypes to record types.
+    renamed = {
+        "record_types" if name == "doctypes" else name: value
+        for name, value in stored.items()
+    }
+    try:
+        return EventFilter(**renamed)
+    except TypeError:
+        logger.warning(
+            "The stored event filter of plugin '%s' is not used, because it has "
+            "unknown fields: %s",
+            plugin_name,
+            stored,
+        )
+        return None
 
 
 class LifecyclePlugin(ToolProvider):
@@ -135,9 +149,11 @@ class LifecyclePlugin(ToolProvider):
                         "supported_media_types": {
                             "type": "array",
                             "items": {"type": "string"},
+                            "minItems": 1,
                             "description": (
                                 "For a processor: receive only files of these media "
-                                "types, in place of those the plugin declares."
+                                "types, in place of those the plugin declares. "
+                                "'text/*' stands for every text type."
                             ),
                         },
                     },
@@ -200,20 +216,21 @@ class LifecyclePlugin(ToolProvider):
                 f"Plugin '{plugin.name}' is not an observer, so it takes no "
                 "event_filter."
             )
-        if supported_media_types is not None and not isinstance(
-            plugin, IngestProcessor
-        ):
-            raise ValueError(
-                f"Plugin '{plugin.name}' processes no files, so it takes no "
-                "supported_media_types."
-            )
+        for option in ("semantic_types", "supported_media_types"):
+            if option in arguments and not isinstance(plugin, IngestProcessor):
+                raise ValueError(
+                    f"Plugin '{plugin.name}' processes no files, so it takes no "
+                    f"{option}."
+                )
 
         # Register
         self.registry.register(
             plugin,
             semantic_types=semantic_types,
             supported_media_types=supported_media_types,
-            event_filter=_event_filter(event_filter),
+            event_filter=(
+                EventFilter(**event_filter) if event_filter is not None else None
+            ),
         )
 
         # Persist
@@ -330,8 +347,11 @@ def load_persisted_plugins(
             registry.register(
                 plugin,
                 semantic_types=record.get("semantic_types"),
-                supported_media_types=record.get("supported_media_types"),
-                event_filter=_event_filter(record.get("event_filter")),
+                # An empty list was accepted before it had an effect.
+                supported_media_types=record.get("supported_media_types") or None,
+                event_filter=_stored_event_filter(
+                    record["plugin_name"], record.get("event_filter")
+                ),
             )
             loaded += 1
             logger.info(f"Loaded persisted plugin: {record['plugin_name']}")
