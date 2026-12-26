@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
+from team_mind_mcp.sent_texts import note_stored
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
@@ -315,7 +316,9 @@ class StorageAdapter:
                     media_type,
                 ),
             )
-            return cursor.fetchone()[0]
+            doc_id = cursor.fetchone()[0]
+            note_stored(self, uri, plugin, doc_id)
+            return doc_id
 
     def save_payload(
         self,
@@ -372,6 +375,8 @@ class StorageAdapter:
                 "INSERT INTO doc_weights (doc_id, usage_score, decay_half_life_days) VALUES (?, ?, ?)",
                 (doc_id, initial_score, decay_half_life_days),
             )
+            if parent_id is None:
+                note_stored(self, uri, plugin, doc_id)
 
             return doc_id
 
@@ -388,8 +393,9 @@ class StorageAdapter:
     ) -> None:
         """Update a document row inside the caller's transaction.
 
-        Metadata is always replaced. An envelope field given as None keeps its
-        stored value.
+        Metadata is always replaced, except for a text that was sent in: the row may
+        hold the only copy, so it stays unless the new metadata has a text as its
+        ``local_payload``. An envelope field given as None keeps its stored value.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -403,6 +409,15 @@ class StorageAdapter:
             ).fetchone()
             if row is None:
                 raise ValueError(f"No document with id={required_id}")
+
+        uri, plugin, old_parent_id, sent_text = self._conn.execute(
+            "SELECT uri, plugin, parent_id, json_extract(metadata, ?) "
+            "FROM documents WHERE id = ?",
+            (f"$.{SENT_TEXT}", doc_id),
+        ).fetchone()
+        keeps_its_own = isinstance(metadata.get("local_payload"), str)
+        if sent_text is not None and not keeps_its_own:
+            metadata = {**metadata, SENT_TEXT: sent_text}
 
         self._conn.execute(
             "UPDATE documents SET metadata = ?, "
@@ -422,6 +437,8 @@ class StorageAdapter:
                 doc_id,
             ),
         )
+        if parent_id is None and old_parent_id is None:
+            note_stored(self, uri, plugin, doc_id)
 
     def update_payload(
         self,
@@ -599,6 +616,8 @@ class StorageAdapter:
                 "INSERT INTO doc_weights (doc_id, usage_score, decay_half_life_days) VALUES (?, ?, ?)",
                 (doc_id, initial_score, decay_half_life_days),
             )
+            if parent_id is None:
+                note_stored(self, uri, plugin, doc_id)
 
             return doc_id
 
@@ -1283,6 +1302,13 @@ class StorageAdapter:
             (f"$.{SENT_TEXT}", uri),
         ).fetchone()
         return row and row[0]
+
+    def has_document(self, doc_id: int) -> bool:
+        """Whether a document is stored under an id."""
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        row = self._conn.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,))
+        return row.fetchone() is not None
 
     def find_root_documents(self, uri: str) -> list[int]:
         """Return the ids of the documents stored under a URI, oldest first.

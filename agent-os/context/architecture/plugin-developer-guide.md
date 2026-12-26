@@ -416,6 +416,8 @@ As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two ru
 1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
 2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The lower-level storage methods, such as `save_payload`, validate nothing.
 
+Create a `RecordTypeSpec` for each plugin. Registration writes the plugin's name into it, so it refuses an object that another registered plugin has declared. Plugins can share the schema.
+
 The schema describes the **`metadata` sub-document (the payload) 1:1** — nothing else. Envelope fields live on the containing record and **must not** appear as schema properties:
 
 ```python
@@ -602,7 +604,7 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 - Each item is judged by itself. One that is malformed, rejected or cannot be read, such as a missing file, is named in the reply with the reason, and the rest of the batch goes ahead. The call itself doesn't count as an error, even when no item could be used, so read the reply.
 - Omit `content` and the item is fetched by reference as before.
 - Inline content is threaded to your processor via `bundle.contents[uri]` (and the declared media type via `bundle.declared_media_types[uri]`). **Decoding stays in your plugin** — there is no framework decoder or intermediate representation; use standard Python libraries.
-- The caller may hold the only other copy, so the pipeline keeps inline text for you. After your processor runs, it adds the text to the record you stored under the item's URI, or to the oldest if there are several, under the reserved metadata key `_sent_text`. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, so leave out of your events any URI that you skipped or couldn't read. If you give the record a `local_payload`, that is kept instead.
+- The caller may hold the only other copy, so the pipeline keeps inline text for you. After your processor runs, it adds the text to the record you stored under the item's URI, or to the oldest if there are several, under the reserved metadata key `_sent_text`. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, so leave out of your events any URI that you skipped or couldn't read. Updating the record in place leaves it there. If you give the record a `local_payload`, that is kept instead.
 
 ```python
 async def process_bundle(self, bundle):

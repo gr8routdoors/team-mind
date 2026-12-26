@@ -1,0 +1,171 @@
+"""A text that was sent in is kept with the record that was made from it."""
+
+import asyncio
+
+import pytest
+
+from team_mind_mcp.ingestion import IngestionEvent, IngestionPipeline
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
+from team_mind_mcp.storage import StorageAdapter
+
+NOTE = "note://1"
+
+
+class _Plugin(IngestProcessor):
+    """Works on a source for a while and then stores what it made of it."""
+
+    name = "notes"
+
+    def __init__(self) -> None:
+        self.seconds_to_work = {}
+        self.adds_before_it_removes = False
+        self.problem = None
+
+    async def process_bundle(self, bundle) -> list[IngestionEvent]:
+        for uri in bundle.uris:
+            text = bundle.contents.get(uri, "the file")
+            await asyncio.sleep(self.seconds_to_work.get(text, 0))
+            self._store(bundle.storage, uri, {"made_from": text})
+            if self.problem == "raises":
+                raise RuntimeError("broken")
+            if self.problem:
+                bundle.failures[uri] = self.problem
+        return [IngestionEvent(self.name, "note", bundle.uris, [])]
+
+    def _store(self, storage, uri, metadata) -> None:
+        stored = storage.lookup_existing_docs(uri, self.name, "note")
+        if stored and not self.adds_before_it_removes:
+            storage.update_metadata(stored[0]["id"], metadata)
+            return
+        storage.save_payload(uri, metadata, [0.0] * 768, self.name, "note")
+        for old in stored:
+            storage.delete_by_id(old["id"])
+
+
+@pytest.fixture
+def storage(tmp_path):
+    adapter = StorageAdapter(str(tmp_path / "db.sqlite"))
+    adapter.initialize()
+    yield adapter
+    adapter.close()
+
+
+@pytest.fixture
+def plugin():
+    return _Plugin()
+
+
+@pytest.fixture
+def ingest(storage, plugin):
+    """Ingest an address, with a text that is sent in for it or from its source."""
+    registry = PluginRegistry()
+    registry.register(plugin, semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+
+    async def run(uri: str, text: str | None = None) -> None:
+        sent = {} if text is None else {uri: text}
+        types = {uri: "text/plain"}
+        await pipeline.ingest([uri], contents=sent, declared_media_types=types)
+
+    return run
+
+
+def _made_from_and_kept(storage, uri: str) -> list[tuple]:
+    records = storage.lookup_existing_docs(uri, "notes", "note")
+    metadata = [
+        storage.get_document_with_segments(record["id"])["parent"]["metadata"]
+        for record in records
+    ]
+    return [(each["made_from"], each.get("_sent_text")) for each in metadata]
+
+
+@pytest.mark.parametrize("earlier", [None, "Stored"], ids=["new", "stored"])
+@pytest.mark.parametrize(("first", "second"), [(0.02, 0.06), (0.06, 0.02)])
+@pytest.mark.asyncio
+async def test_overlapping_texts_stay_with_their_record(
+    storage, plugin, ingest, earlier, first, second
+):
+    # Given a plugin that takes longer for one text than for the other
+    if earlier:
+        await ingest(NOTE, earlier)
+    plugin.seconds_to_work = {"First": first, "Second": second}
+
+    # When both are sent in for one address at the same time
+    await asyncio.gather(ingest(NOTE, "First"), ingest(NOTE, "Second"))
+
+    # Then the text that is kept is the one that the record was made from
+    last = "Second" if second > first else "First"
+    assert _made_from_and_kept(storage, NOTE) == [(last, last)]
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_stored_last_leaves_no_text(
+    storage, plugin, ingest, tmp_path
+):
+    # Given a file that takes longer than a text that is sent in for it
+    (tmp_path / "a.txt").write_text("the file")
+    uri = (tmp_path / "a.txt").as_uri()
+    plugin.seconds_to_work = {"the file": 0.05}
+
+    # When both are ingested at the same time
+    await asyncio.gather(ingest(uri), ingest(uri, "Sent"))
+
+    # Then the record is of the file, without the text
+    assert _made_from_and_kept(storage, uri) == [("the file", None)]
+
+
+@pytest.mark.parametrize("problem", ["raises", "a later step failed"])
+@pytest.mark.asyncio
+async def test_a_failure_after_storing_keeps_the_new_text(
+    storage, plugin, ingest, problem
+):
+    # Given a stored text
+    await ingest(NOTE, "Stored")
+
+    # When the plugin fails after it stored a newer one
+    plugin.problem = problem
+    await ingest(NOTE, "Newer")
+
+    # Then the newer text is kept
+    assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
+
+
+@pytest.mark.asyncio
+async def test_a_text_outlives_the_record_that_the_plugin_replaced(
+    storage, plugin, ingest
+):
+    # Given a plugin that adds its new record before it removes the old one
+    plugin.adds_before_it_removes = True
+    await ingest(NOTE, "Stored")
+
+    # When a newer text is sent in
+    await ingest(NOTE, "Newer")
+
+    # Then the newer text is kept with the new record
+    assert _made_from_and_kept(storage, NOTE) == [("Newer", "Newer")]
+
+
+@pytest.mark.parametrize("sent", [True, False], ids=["sent in", "from files"])
+@pytest.mark.asyncio
+async def test_a_text_sent_in_during_a_batch_stays(storage, plugin, sent, tmp_path):
+    # Given a batch of two sources, where the plugin takes long over the second
+    uris = []
+    for name in ("a.txt", "b.txt"):
+        (tmp_path / name).write_text("the file")
+        uris.append((tmp_path / name).as_uri())
+    registry = PluginRegistry()
+    registry.register(plugin, semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+    texts = {uris[0]: "First", uris[1]: "Other"} if sent else {}
+    batch = asyncio.create_task(pipeline.ingest(uris, contents=texts))
+    while not storage.lookup_existing_docs(uris[0], "notes", "note"):
+        plugin.seconds_to_work = {"Other": 0.1, "the file": 0.1}
+        await asyncio.sleep(0)
+
+    # When a newer text is sent in for the first
+    await pipeline.ingest([uris[0]], contents={uris[0]: "Newer"})
+    assert not batch.done()
+    await batch
+
+    # Then the end of the batch leaves it in place
+    assert _made_from_and_kept(storage, uris[0]) == [("Newer", "Newer")]

@@ -10,6 +10,7 @@ from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, path_from_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
+from team_mind_mcp.sent_texts import Ingest, ingesting
 
 if TYPE_CHECKING:
     from team_mind_mcp.storage import StorageAdapter
@@ -369,37 +370,19 @@ class IngestionPipeline:
         """Let one processor store its part, and keep the text that was sent in.
 
         The caller may hold the only other copy of that text, so it is kept with
-        whatever the processor stored, even when the processor fails halfway. A
-        text sent in earlier is dropped once the processor reports that it stored
-        the URI's content from the source. No report can mean that the source
-        couldn't be read, and then the text may be the only copy.
-
-        Another program may send in a text while the processor works. It is newer
-        than what the processor read, so it stays.
+        whatever the processor stored, even when the processor fails halfway.
         """
-        storage = bundle.storage
-        kept_before = {}
-        if storage is not None:
-            kept_before = {uri: storage.read_sent_text(uri) for uri in bundle.uris}
+        if bundle.storage is None:
+            return await processor.process_bundle(bundle)
+        ingest = Ingest(bundle.storage, processor.name, bundle.uris, bundle.contents)
         try:
-            events = await processor.process_bundle(bundle)
+            with ingesting(ingest):
+                events = await processor.process_bundle(bundle)
         except BaseException:
-            if storage is not None:
-                for uri, text in bundle.contents.items():
-                    storage.keep_sent_text(uri, processor.name, text, replace=False)
+            ingest.fail()
             raise
-        if storage is not None:
-            reported = {uri for event in events or [] for uri in event.uris}
-            for uri, before in kept_before.items():
-                text = bundle.contents.get(uri)
-                if uri in bundle.failures or (text is None and uri not in reported):
-                    continue
-                if text is None and storage.read_sent_text(uri) is None:
-                    continue  # Most sources: nothing to remove, so no write lock.
-                with storage.transaction():
-                    # The processor's own write can have removed the earlier text.
-                    if storage.read_sent_text(uri) in (before, text, None):
-                        storage.keep_sent_text(uri, processor.name, text)
+        reported = {uri for event in events or [] for uri in event.uris}
+        ingest.finish(reported, bundle.failures)
         return events
 
     async def _run_processors(

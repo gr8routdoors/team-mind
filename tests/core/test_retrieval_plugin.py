@@ -219,6 +219,31 @@ def test_only_the_text_of_the_last_ingest_is_kept(storage, newest):
     ]
 
 
+@pytest.mark.parametrize("with_vector", [True, False])
+def test_an_update_in_place_keeps_the_text_that_was_sent_in(storage, with_vector):
+    # Given a record with a text that was sent in
+    vector = [0.0] * 768
+    doc_id = storage.save_payload("note://1", {"v": 1}, vector, "notes", "doc")
+    storage.keep_sent_text("note://1", "notes", "All of it")
+
+    # When a plugin updates the record
+    if with_vector:
+        storage.update_payload(doc_id, {"v": 2}, vector)
+    else:
+        storage.update_metadata(doc_id, {"v": 2})
+
+    # Then the record is new, and the text is still there
+    kept = {"_sent_text": "All of it"}
+    assert _metadata_under(storage, "note://1") == [{"v": 2, **kept}]
+
+    # And only a text that the plugin keeps itself takes its place
+    storage.update_payload(doc_id, {"local_payload": None}, vector)
+    assert _metadata_under(storage, "note://1") == [{"local_payload": None, **kept}]
+    own = {"local_payload": "Shorter"}
+    storage.update_payload(doc_id, own, vector)
+    assert _metadata_under(storage, "note://1") == [own]
+
+
 def test_a_plugin_that_stored_nothing_changes_no_text(storage):
     # Given a text kept with one plugin's record
     storage.save_payload("note://1", {}, [0.0] * 768, "first", "doc")
@@ -283,6 +308,35 @@ async def test_a_plugin_that_fails_loses_no_text(storage, tenants):
     retrieval = DocumentRetrievalPlugin(tenants, registry)
     [reply] = await retrieval.call_tool("get_full_document", {"uri": "note://1"})
     assert reply.text == "Stored"
+
+
+class _UpdatesThenFails(_Reader):
+    """Updates its record in place, and then can't go on."""
+
+    async def process_bundle(self, bundle):
+        for uri, text in bundle.contents.items():
+            [stored] = bundle.storage.lookup_existing_docs(uri, self.name, "live_doc")
+            bundle.storage.update_metadata(stored["id"], {"size": len(text)})
+        raise RuntimeError("broken")
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_that_fails_after_an_update_leaves_the_new_text(storage):
+    # Given a stored document with the text that was sent in for it
+    storage.save_payload("note://1", {}, [0.0] * 768, "retrieval_test", "live_doc")
+    storage.keep_sent_text("note://1", "retrieval_test", "Stored")
+
+    # When a new text is sent to a plugin that updates the document and then fails
+    registry = PluginRegistry()
+    registry.register(_UpdatesThenFails(), semantic_types=["*"])
+    await IngestionPipeline(registry, storage=storage).ingest(
+        ["note://1"],
+        contents={"note://1": "Newer"},
+        declared_media_types={"note://1": "text/plain"},
+    )
+
+    # Then the text is the one that the document was updated from
+    assert _metadata_under(storage, "note://1") == [{"size": 5, "_sent_text": "Newer"}]
 
 
 @pytest.mark.asyncio

@@ -407,6 +407,25 @@ def test_a_default_reliability_outside_the_range_is_rejected(reliability):
     assert registry.get_record_type_catalog() == []
 
 
+def test_two_plugins_cannot_share_one_spec_object():
+    # Given a plugin whose spec object is registered
+    shared = RecordTypeSpec("note", "A note", {"type": "object"})
+    registry = PluginRegistry()
+    registry.register(_RecordTypePlugin("first", [shared]))
+
+    # When another plugin declares the very same object
+    with pytest.raises(ValueError, match="'first' registered: each plugin needs its"):
+        registry.register(_RecordTypePlugin("second", [shared]))
+
+    # Then the type still belongs to the first plugin
+    assert [spec.plugin for spec in registry.get_record_type_catalog()] == ["first"]
+
+    # And the object is free once the first plugin is gone
+    registry.unregister("first")
+    registry.register(_RecordTypePlugin("second", [shared]))
+    assert [spec.plugin for spec in registry.get_record_type_catalog()] == ["second"]
+
+
 def test_one_plugin_declaring_a_submittable_name_twice_is_rejected():
     # Given one plugin that declares `note` as submittable twice
     registry = PluginRegistry()
