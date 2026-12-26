@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
@@ -31,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 # How many records semantic_search returns when the caller doesn't say.
 _DEFAULT_LIMIT = 5
+
+# How often a file is read when other programs store something else for it each time.
+_MOST_TIMES_OVERTAKEN = 5
 
 
 def _paragraphs(content: str) -> list[str]:
@@ -192,18 +196,24 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         doc_ids: list[int] = []
         parent_doc_ids: list[int] = []
 
-        for uri in bundle.uris:
+        waiting = list(reversed(bundle.uris))
+        times_overtaken: Counter[str] = Counter()
+        while waiting:
+            uri = waiting.pop()
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
             # read the file or web page that it names.
-            if uri in bundle.contents:
-                content = bundle.contents[uri]
-            else:
-                try:
+            try:
+                stored_before = bundle.storage.lookup_existing_docs(
+                    uri, self.name, "markdown_source"
+                )
+                if uri in bundle.contents:
+                    content = bundle.contents[uri]
+                else:
                     content = await read_source(uri, accept_html=False)
-                except Exception as error:
-                    bundle.failures[uri] = f"it could not be read: {error}"
-                    continue
+            except Exception as error:
+                bundle.failures[uri] = f"it could not be read: {error}"
+                continue
 
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
@@ -222,6 +232,16 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     # Another program may have stored this version just now.
                     if self._is_stored(bundle.storage, uri, source_hash):
                         continue
+                    # Or another one, which may be newer than what was read here.
+                    stored_now = bundle.storage.lookup_existing_docs(
+                        uri, self.name, "markdown_source"
+                    )
+                    if uri not in bundle.contents and stored_now != stored_before:
+                        times_overtaken[uri] += 1
+                        if times_overtaken[uri] == _MOST_TIMES_OVERTAKEN:
+                            raise RuntimeError("other programs keep storing it")
+                        waiting.insert(0, uri)  # Read it again, after the others.
+                        continue
                     old_segments = bundle.storage.read_segment_feedback(
                         uri, plugin=self.name, record_type="markdown_source"
                     )
@@ -232,9 +252,11 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         bundle, uri, chunks, vectors, source_hash, media_type
                     )
                     self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
-                    if uri in bundle.contents:
+                    if uri not in bundle.contents:
                         # The pipeline does this too, but only after the last source.
-                        bundle.storage.keep_sent_text(uri, self.name, content)
+                        bundle.storage.keep_sent_text(
+                            uri, self.name, None, outdated={}
+                        )
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
                 bundle.failures[uri] = f"it could not be stored: {error}"

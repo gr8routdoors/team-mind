@@ -10,6 +10,7 @@ from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, path_from_uri, source_uri
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
+from team_mind_mcp.sent_texts import Ingest, ingesting
 
 if TYPE_CHECKING:
     from team_mind_mcp.storage import StorageAdapter
@@ -375,34 +376,15 @@ class IngestionPipeline:
         """Let one processor store its part, and keep the text that was sent in.
 
         The caller may hold the only other copy of that text, so it is kept with
-        whatever the processor stored, even when the processor fails halfway. If it
-        failed before it changed anything, an earlier text still fits what is stored,
-        and stays. A text sent in earlier is dropped once the processor reports that
-        it stored the URI's content from the source. No report can mean that the
-        source couldn't be read, and then the text may be the only copy.
+        whatever the processor stored, even when the processor fails halfway.
         """
-        storage = bundle.storage
-        before = {}
-        if storage is not None:
-            for uri in bundle.contents:
-                before[uri] = storage.read_stored_state(uri, processor.name)
-        try:
+        if bundle.storage is None:
+            return await processor.process_bundle(bundle)
+        ingest = Ingest(bundle.storage, processor.name, bundle.uris, bundle.contents)
+        with ingesting(ingest):
             events = await processor.process_bundle(bundle)
-        except BaseException:
-            if storage is not None:
-                for uri, text in bundle.contents.items():
-                    now = storage.read_stored_state(uri, processor.name)
-                    storage.keep_sent_text(
-                        uri, processor.name, text, replace=now != before[uri]
-                    )
-            raise
-        if storage is not None:
-            for uri, text in bundle.contents.items():
-                if uri not in bundle.failures:
-                    storage.keep_sent_text(uri, processor.name, text)
-            reported = {uri for event in events or [] for uri in event.uris}
-            for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
-                storage.keep_sent_text(uri, processor.name, None)
+        reported = {uri for event in events or [] for uri in event.uris}
+        ingest.finish(reported, bundle.failures)
         return events
 
     async def _run_processors(

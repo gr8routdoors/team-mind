@@ -12,9 +12,11 @@ Note: AC-004 (the mandatory-schema guard applied to ALL record types) lives in
 import asyncio
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 import pytest
 
+from team_mind_mcp import markdown
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
@@ -290,6 +292,111 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     assert events == []
     assert _chunks(storage) == [("Same.",)]
     assert len(_rows(storage, "SELECT id FROM documents WHERE uri = 'note://1'")) == 1
+
+
+@pytest.mark.parametrize(
+    "first", [{}, {"contents": {"note://1": "First."}}], ids=["from a file", "sent in"]
+)
+@pytest.mark.asyncio
+async def test_a_text_sent_in_during_a_batch_is_kept(
+    storage, tmp_path, monkeypatch, tenants, first
+):
+    # Given a batch that takes a while, and another program next to it
+    (tmp_path / "a.md").write_text("From the file.")
+    [uri] = first.get("contents", [(tmp_path / "a.md").as_uri()])
+    media_types = {uri: "text/markdown"}
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+    other = StorageAdapter(storage.db_path)
+    other.initialize()
+    go_on = storage.let_others_write
+
+    async def send_newer_text():
+        monkeypatch.setattr(storage, "let_others_write", go_on)
+        await IngestionPipeline(registry, storage=other).ingest(
+            [uri], contents={uri: "Newer."}, declared_media_types=media_types
+        )
+
+    # When the other program sends in a text for a source that is already stored
+    monkeypatch.setattr(storage, "let_others_write", send_newer_text)
+    # The other program has its own copy of the plugin, which doesn't wait.
+    monkeypatch.setattr(MarkdownPlugin, "_turn_for", lambda *_: nullcontext())
+    await IngestionPipeline(registry, storage=storage).ingest(
+        [uri], **first, declared_media_types=media_types
+    )
+    other.close()
+
+    # Then the end of the batch leaves that text in place
+    assert _chunks(storage) == [("Newer.",)]
+    assert list(storage.read_sent_texts(uri).values()) == ["Newer."]
+
+
+@pytest.mark.asyncio
+async def test_an_older_version_does_not_replace_a_newer_one(
+    storage, tmp_path, monkeypatch, tenants
+):
+    # Given two programs, and a file that is stored in its first version
+    file = tmp_path / "a.md"
+    file.write_text("First.")
+    other = StorageAdapter(storage.db_path)
+    other.initialize()
+    await _ingest_file(storage, tenants, file)
+    file.write_text("Second.")
+    embed = markdown.embed_in_background
+
+    async def embed_slowly(chunks):
+        # When the file changes, and the other program stores that version first
+        monkeypatch.setattr(markdown, "embed_in_background", embed)
+        file.write_text("Third.")
+        await _ingest_file(other, tenants, file)
+        return await embed(chunks)
+
+    monkeypatch.setattr(markdown, "embed_in_background", embed_slowly)
+    bundle = await _ingest_file(storage, tenants, file)
+    other.close()
+
+    # Then the version that was read before the change is not stored over it
+    assert _chunks(storage) == [("Third.",)]
+    assert bundle.failures == {}
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_others_keep_storing_is_given_up(
+    storage, tmp_path, monkeypatch, tenants
+):
+    # Given another program that sends in a new text whenever this one is at work
+    file = tmp_path / "a.md"
+    file.write_text("The file.")
+    other = StorageAdapter(storage.db_path)
+    other.initialize()
+    embed = markdown.embed_in_background
+    texts = []
+
+    async def embed_slowly(chunks):
+        monkeypatch.setattr(markdown, "embed_in_background", embed)
+        texts.append(f"Text {len(texts)}.")
+        bundle = IngestionBundle(uris=[file.as_uri()], storage=other)
+        bundle.contents = {file.as_uri(): texts[-1]}
+        await MarkdownPlugin(tenants).process_bundle(bundle)
+        monkeypatch.setattr(markdown, "embed_in_background", embed_slowly)
+        return await embed(chunks)
+
+    monkeypatch.setattr(markdown, "embed_in_background", embed_slowly)
+
+    # When the file is ingested
+    bundle = await _ingest_file(storage, tenants, file)
+    other.close()
+
+    # Then it ends, names the file, and leaves the newest text in place
+    assert "other programs keep storing it" in bundle.failures[file.as_uri()]
+    assert _chunks(storage) == [(texts[-1],)]
+
+
+async def _ingest_file(storage, tenants, file):
+    """Ingest a file with a Markdown plugin of its own, as another program would."""
+    bundle = IngestionBundle(uris=[file.as_uri()], storage=storage)
+    await MarkdownPlugin(tenants).process_bundle(bundle)
+    return bundle
 
 
 @pytest.mark.asyncio
