@@ -126,10 +126,31 @@ def test_feedback_can_be_read_and_given_to_the_new_segment(storage):
     assert segments[0]["feedback"] is None
     [_, after] = storage.read_segment_feedback("file:///a", "p", "source")
     assert after["feedback"] == {
-        key: before[key]
-        for key in ("usage_score", "signal_count", "tombstoned", "last_accessed")
+        "doc_id": new_id,
+        "usage_score": before["usage_score"],
+        "signal_count": before["signal_count"],
+        "tombstoned": before["tombstoned"],
+        "last_accessed": before["last_accessed"],
     }
     assert storage.update_weight(new_id, 0)["usage_score"] == 2.25
+
+
+def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(storage):
+    # Given a rated segment, and the document that replaces its document elsewhere
+    storage.update_weight(2, 4, reason="right")
+    [segment, _] = storage.read_segment_feedback("file:///a", "p", "source")
+    parent = storage.save_parent("file:///renamed", "p", "source")
+    new_id = storage.save_payload(
+        "file:///renamed#0", {}, [0.1] * 768, "p", "piece", parent_id=parent
+    )
+
+    # When the new segment gets the feedback
+    storage.restore_feedback(new_id, segment["feedback"])
+
+    # Then the reason is listed for the new document, and no more for the old one
+    [entry] = storage.read_feedback_log(["file:///renamed"], limit=5)
+    assert (entry["doc_id"], entry["reason"]) == (new_id, "right")
+    assert storage.read_feedback_log(["file:///a"], limit=5) == []
 
 
 def test_feedback_from_before_ratings_were_counted_is_read(storage):
@@ -157,6 +178,7 @@ def test_only_the_feedback_of_that_plugin_is_read(storage):
 def test_feedback_for_a_missing_record_is_refused(storage):
     # Given feedback on a record that is gone
     feedback = {
+        "doc_id": 98,
         "usage_score": 4,
         "signal_count": 1,
         "tombstoned": False,

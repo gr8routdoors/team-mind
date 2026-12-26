@@ -200,6 +200,29 @@ class StorageAdapter:
                 CREATE INDEX IF NOT EXISTS idx_doc_weights_tombstoned
                 ON doc_weights(tombstoned)
             """)
+
+            # No reference to documents: an entry outlives the record it is about.
+            self._conn.execute("""
+                CREATE TABLE IF NOT EXISTS feedback_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    doc_id INTEGER NOT NULL,
+                    uri TEXT NOT NULL,
+                    plugin TEXT NOT NULL,
+                    record_type TEXT NOT NULL,
+                    signal INTEGER NOT NULL,
+                    tombstone INTEGER,
+                    reason TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+            """)
+            self._conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_feedback_log_doc_id
+                ON feedback_log(doc_id)
+            """)
+            self._conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_feedback_log_uri
+                ON feedback_log(uri)
+            """)
             if self.has_outdated_vectors() and not self.count_vectors():
                 self.mark_vectors_current()
 
@@ -748,6 +771,7 @@ class StorageAdapter:
         doc_id: int,
         signal: int,
         tombstone: bool | None = None,
+        reason: str | None = None,
     ) -> dict:
         """Apply a feedback signal using cumulative moving average.
 
@@ -766,6 +790,9 @@ class StorageAdapter:
 
         A signal of 0 given together with ``tombstone`` is no rating: the record is
         hidden or shown again, and its score stays as it is.
+
+        Each call is also kept by itself, with its ``reason``; see
+        :meth:`read_feedback_log`.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -806,6 +833,8 @@ class StorageAdapter:
                     (new_score, new_count, doc_id),
                 )
 
+            self._log_feedback(doc_id, signal, tombstone, reason)
+
             updated = self._conn.execute(
                 "SELECT usage_score, signal_count, tombstoned, last_accessed FROM doc_weights WHERE doc_id = ?",
                 (doc_id,),
@@ -818,6 +847,84 @@ class StorageAdapter:
                 "tombstoned": bool(updated[2]),
                 "last_accessed": updated[3],
             }
+
+    def _log_feedback(
+        self, doc_id: int, signal: int, tombstone: bool | None, reason: str | None
+    ) -> None:
+        """Keep one feedback call, under the URI of the whole document.
+
+        The URI of a segment can change with every edit of its document.
+        """
+        self._conn.execute(
+            """
+            INSERT INTO feedback_log
+                (doc_id, uri, plugin, record_type, signal, tombstone, reason)
+            SELECT d.id, COALESCE(p.uri, d.uri), d.plugin, d.record_type, ?, ?, ?
+            FROM documents d
+            LEFT JOIN documents p ON p.id = d.parent_id
+            WHERE d.id = ?
+            """,
+            (signal, tombstone, reason or None, doc_id),
+        )
+
+    def read_feedback_log(self, uris: list[str], limit: int) -> list[dict]:
+        """List the feedback given on a document and its segments, newest first.
+
+        Feedback on a record that has been removed since is listed too.
+
+        Args:
+            uris: The URI of a document, or of a segment that it has now, in each
+                spelling that it may be stored under.
+            limit: The most entries to return.
+
+        Returns:
+            For each feedback call: ``doc_id``, ``uri`` (the whole document's),
+            ``plugin``, ``record_type``, ``signal``, ``tombstone`` (None if the
+            call didn't hide or show the record), ``reason`` (None if there was
+            none) and ``created_at``.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        spellings = ", ".join("?" for _ in uris)
+        rows = self._conn.execute(
+            f"""
+            SELECT doc_id, uri, plugin, record_type, signal, tombstone, reason,
+                   created_at
+            FROM feedback_log
+            WHERE uri IN ({spellings}) OR uri IN (
+                SELECT p.uri
+                FROM documents d
+                JOIN documents p ON p.id = d.parent_id
+                WHERE d.uri IN ({spellings})
+            )
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (*uris, *uris, limit),
+        )
+        return [
+            {
+                "doc_id": doc_id,
+                "uri": document_uri,
+                "plugin": plugin,
+                "record_type": record_type,
+                "signal": signal,
+                "tombstone": None if tombstone is None else bool(tombstone),
+                "reason": reason,
+                "created_at": created_at,
+            }
+            for (
+                doc_id,
+                document_uri,
+                plugin,
+                record_type,
+                signal,
+                tombstone,
+                reason,
+                created_at,
+            ) in rows
+        ]
 
     def read_segment_feedback(
         self, uri: str, plugin: str, record_type: str
@@ -840,7 +947,7 @@ class StorageAdapter:
 
         rows = self._conn.execute(
             """
-            SELECT s.metadata, w.usage_score, w.signal_count, w.tombstoned,
+            SELECT s.id, s.metadata, w.usage_score, w.signal_count, w.tombstoned,
                    w.last_accessed
             FROM documents s
             JOIN documents p ON s.parent_id = p.id
@@ -854,6 +961,7 @@ class StorageAdapter:
             {
                 "metadata": json.loads(metadata) if metadata else {},
                 "feedback": {
+                    "doc_id": segment_id,
                     "usage_score": score,
                     "signal_count": signals,
                     "tombstoned": bool(hidden),
@@ -863,13 +971,14 @@ class StorageAdapter:
                 if last_accessed
                 else None,
             }
-            for metadata, score, signals, hidden, last_accessed in rows
+            for segment_id, metadata, score, signals, hidden, last_accessed in rows
         ]
 
     def restore_feedback(self, doc_id: int, feedback: dict) -> None:
         """Give a record the feedback that :meth:`read_segment_feedback` returned.
 
-        It replaces the record's starting score, which is already part of it.
+        It replaces the record's starting score, which is already part of it. What
+        was logged about the old record is from now on about this one.
 
         Raises:
             ValueError: No record with that id has a weight.
@@ -889,6 +998,19 @@ class StorageAdapter:
             )
             if not updated.rowcount:
                 raise ValueError(f"No weight entry for doc_id={doc_id}")
+            self._conn.execute(
+                """
+                UPDATE feedback_log
+                SET (doc_id, uri) = (
+                    SELECT d.id, COALESCE(p.uri, d.uri)
+                    FROM documents d
+                    LEFT JOIN documents p ON p.id = d.parent_id
+                    WHERE d.id = ?
+                )
+                WHERE doc_id = ?
+                """,
+                (doc_id, feedback["doc_id"]),
+            )
 
     def retrieve_by_vector_similarity(
         self,

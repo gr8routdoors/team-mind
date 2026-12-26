@@ -36,10 +36,10 @@ specs:
   SPEC-004:
     name: Relevance Weighting System
     slug: relevance-weighting
-    status: in_progress
+    status: complete
     created: 2026-03-25
     stories: 8
-    stories_complete: 7
+    stories_complete: 8
 
   SPEC-005:
     name: Idempotent Ingestion with Content Hashing

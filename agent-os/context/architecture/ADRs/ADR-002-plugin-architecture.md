@@ -222,7 +222,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `get_document_segments`, `retrieve_documents` | Fetches the full content of ingested documents; lists a document's segments and their combined score; weight-ranked retrieval |
 | `IngestionPlugin` | ToolProvider | `ingest_documents`, `submit_structured` | Exposes the ingestion pipeline as MCP tools; routes to correct tenant shard |
 | `DoctypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
-| `FeedbackPlugin` | ToolProvider | `provide_feedback` | Relevance feedback signals for weighting; requires `tenant_id` (shard-scoped `doc_id`) |
+| `FeedbackPlugin` | ToolProvider | `provide_feedback`, `list_feedback` | Relevance feedback signals for weighting, and the reasons given with them; both require `tenant_id` (shard-scoped `doc_id`) |
 | `LifecyclePlugin` | ToolProvider | `register_plugin`, `unregister_plugin`, `list_plugins` | Runtime plugin management; operates on `system.sqlite` |
 | `TenantPlugin` | ToolProvider | `register_tenant`, `list_tenants` | Tenant lifecycle management via `TenantStorageManager` |
 

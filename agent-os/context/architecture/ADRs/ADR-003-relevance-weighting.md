@@ -96,6 +96,25 @@ CREATE TABLE doc_weights (
 - Can be indexed and queried independently.
 - A weight row is created with its record. Only a segment parent (ADR-009) has none.
 
+A second table keeps each feedback call by itself, with the reason if one was given:
+
+```sql
+CREATE TABLE feedback_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id INTEGER NOT NULL,        -- the rated record, or the one that took over its feedback
+    uri TEXT NOT NULL,              -- of the whole document, also for a segment
+    plugin TEXT NOT NULL,           -- of the rated record
+    record_type TEXT NOT NULL,      -- of the rated record
+    signal INTEGER NOT NULL,
+    tombstone INTEGER,              -- 1 hid the record, 0 showed it again, NULL neither
+    reason TEXT,                    -- nullable
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+- The score never reads it. It is there to show later why a record was promoted, demoted or hidden.
+- It has no foreign key, so an entry outlives its record. When a re-ingested document gives its old feedback to a new segment, the entries follow with it.
+
 ### 4. Composite Scoring at Query Time
 
 When `retrieve_by_vector_similarity` runs, the platform computes:
@@ -120,8 +139,14 @@ provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombsto
 ```
 
 - `signal` ranges from -5 to +5 (0 is a neutral rating, averaged in like the others)
-- `reason` is optional freeform text; it is repeated in the reply and not stored
+- `reason` is optional freeform text; it is kept with the signal in `feedback_log`
 - Tombstoning is a special case: `provide_feedback(doc_id, signal=0, tenant_id, tombstone=true)`. A 0 given together with `tombstone` is no rating, so the score stays as it is
+
+A second tool reads the feedback on a document and its segments, newest first:
+
+```
+list_feedback(uri: str, tenant_id: str, limit?: int)
+```
 
 ## Alternatives Considered
 
@@ -177,7 +202,7 @@ Remove bad documents entirely.
 - **Decay per record type.** Code doesn't age like meeting notes — plugins declare this once in their `RecordTypeSpec`.
 - **Rich signal model.** The magnitude-based feedback captures more nuance than binary voting.
 - **Clean separation.** Weights table is independent of documents — can evolve or be dropped without migration risk.
-- **Audit-friendly.** Tombstoned documents are still in the database. Single signals and their reasons are not kept.
+- **Audit-friendly.** Tombstoned documents are still in the database. Every signal is kept with its reason.
 
 ### Negative
 
@@ -187,6 +212,6 @@ Remove bad documents entirely.
 
 ### Neutral
 
-- The `provide_feedback` tool adds one more tool to the MCP catalog. Lightweight.
+- `provide_feedback` and `list_feedback` add two more tools to the MCP catalog. Lightweight.
 - `RecordTypeSpec` gains one optional field (`decay_half_life_days`). Backward compatible.
 - **SPEC-011 (Document Segments):** The insight that "the unit of weighting is the row" established here is now formalized by ADR-009. Segments (child rows) each have their own `doc_weights` entry and are independently rated. Parent documents have no weight row — their effective score is computed at query time as the average of their non-tombstoned children's scores. This extends the decay and feedback model without changing it: all weight operations still target individual rows. See [ADR-009: Document Segments](ADR-009-document-segments.md).
