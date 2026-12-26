@@ -4,7 +4,6 @@ Roadmap item: multi-tenancy and metadata search.
 """
 
 import pytest
-from known_gaps import known_gap
 
 pytestmark = pytest.mark.asyncio
 
@@ -123,7 +122,6 @@ async def test_a_search_without_a_tenant_covers_all_of_them(team_mind, notes):
         ]
 
 
-@known_gap("an option a tool does not know is ignored")
 async def test_an_unknown_option_is_refused(team_mind):
     # Given a running server
     async with team_mind.server() as client:

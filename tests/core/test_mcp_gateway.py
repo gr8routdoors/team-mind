@@ -10,7 +10,7 @@ from mcp.types import (
     TextContent,
     Tool,
 )
-from team_mind_mcp.server import MCPGateway, ToolProvider
+from team_mind_mcp.server import MCPGateway, PluginRegistry, ToolProvider
 
 
 class MockPlugin(ToolProvider):
@@ -132,10 +132,12 @@ class ListPlugin(ToolProvider):
         return [TextContent(type="text", text=f"received {arguments['numbers']}")]
 
 
-async def _call(tool: str, arguments: dict) -> CallToolResult:
-    """Call a tool of ``ListPlugin`` through the gateway, as a client would."""
+async def _call(
+    tool: str, arguments: dict, plugin: ToolProvider | None = None
+) -> CallToolResult:
+    """Call a plugin's tool through the gateway, as a client would."""
     gateway = MCPGateway()
-    gateway.registry.register(ListPlugin())
+    gateway.registry.register(plugin or ListPlugin())
     params = CallToolRequestParams(name=tool, arguments=arguments)
     handler = gateway.server.request_handlers[CallToolRequest]
     reply = await handler(CallToolRequest(method="tools/call", params=params))
@@ -150,6 +152,11 @@ async def _call(tool: str, arguments: dict) -> CallToolResult:
         ("judging", {"numbers": "1"}, "'1' is not of type 'array'"),
         ("judging", {"numbers": [], "others": ["a"]}, "'a' is not of type 'number'"),
         ("checked", {"numbers": [1, "a"]}, "'a' is not of type 'number'"),
+        (
+            "checked",
+            {"numbers": [], "nmbers": [1]},
+            "Additional properties are not allowed ('nmbers' was unexpected)",
+        ),
     ],
 )
 async def test_a_call_that_does_not_fit_the_schema_is_refused(tool, arguments, reason):
@@ -171,3 +178,50 @@ async def test_a_tool_can_judge_the_items_of_a_list_by_itself():
     # Then the plugin receives the whole list
     assert result.isError is False
     assert result.content[0].text == "received [1, 'a']"
+
+
+class AnythingPlugin(ToolProvider):
+    """Has a tool that takes options which its schema can't name."""
+
+    def __init__(self, schema: dict):
+        self._schema = schema
+
+    @property
+    def name(self) -> str:
+        return "anything_plugin"
+
+    def get_tools(self) -> list[Tool]:
+        return [Tool(name="anything", description="Test.", inputSchema=self._schema)]
+
+    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+        return [TextContent(type="text", text=f"received {arguments}")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object"},
+        {"type": "object", "properties": {}, "additionalProperties": True},
+        {"properties": {}, "oneOf": [{"properties": {"color": {}}}]},
+        {"properties": {}, "unevaluatedProperties": True},
+    ],
+)
+async def test_a_tool_can_take_options_that_it_does_not_name(schema):
+    # Given a tool whose schema has no list of options, names some elsewhere, or
+    # says that it takes any
+    # When it is called with one
+    result = await _call("anything", {"color": "red"}, AnythingPlugin(schema))
+
+    # Then it receives that option
+    assert result.isError is False
+    assert result.content[0].text == "received {'color': 'red'}"
+
+
+def test_the_schema_tells_the_caller_that_other_options_are_refused():
+    registry = PluginRegistry()
+    registry.register(ListPlugin())
+
+    offered = registry.get_all_tools()
+
+    assert [tool.inputSchema["additionalProperties"] for tool in offered] == [False] * 2

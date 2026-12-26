@@ -131,6 +131,22 @@ async def test_an_observer_hears_what_was_stored(team_mind, notes, log):
         assert logged(log) == ["markdown_source", "markdown_chunk"]
 
 
+async def test_a_misspelled_event_filter_is_refused(team_mind, log):
+    # Given a running server
+    async with team_mind.server() as client:
+        # When an observer is added with a filter the server doesn't know
+        reply = await client.call(
+            "register_plugin",
+            module_path="sample_plugins.EventLog",
+            config={"path": str(log)},
+            event_filter={"record_type": ["journal_entry"]},
+        )
+
+        # Then the caller is told, rather than getting every event
+        assert reply.is_error
+        assert "'record_type' was unexpected" in reply.text
+
+
 @known_gap("an event filter given at registration is ignored")
 async def test_an_observer_hears_only_what_it_asked_for(team_mind, notes, log):
     # Given an observer added for journal entries only

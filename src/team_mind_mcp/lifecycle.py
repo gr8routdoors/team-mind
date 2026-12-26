@@ -13,6 +13,8 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 
 logger = logging.getLogger(__name__)
 
+_LIST_OF_NAMES = {"type": "array", "items": {"type": "string"}}
+
 
 class PluginLoader:
     """Imports and instantiates plugins from module paths."""
@@ -114,7 +116,17 @@ class LifecyclePlugin(ToolProvider):
                         },
                         "event_filter": {
                             "type": "object",
-                            "description": "Optional event subscription filter with 'plugins' and/or 'record_types' lists.",
+                            "properties": {
+                                "plugins": _LIST_OF_NAMES,
+                                "record_types": _LIST_OF_NAMES,
+                                "semantic_types": _LIST_OF_NAMES,
+                            },
+                            "additionalProperties": False,
+                            "description": (
+                                "For an observer: hear only of records from "
+                                "these plugins, of these record types, with any "
+                                "of these semantic types."
+                            ),
                         },
                         "semantic_types": {
                             "type": "array",
