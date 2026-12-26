@@ -159,25 +159,24 @@ async def test_ac003_plugin_has_no_unvalidated_write_path(
 
     # When the plugin itself processes a file
     bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
-    with pytest.raises(RecordValidationError) as exc:
-        await MarkdownPlugin(storage).process_bundle(bundle)
+    events = await MarkdownPlugin(storage).process_bundle(bundle)
 
-    # Then its own write was rejected, and no row of that type exists
-    assert exc.value.record_type == record_type
-    assert (
-        _rows(storage, "SELECT 1 FROM documents WHERE record_type = ?", (record_type,))
-        == []
-    )
+    # Then its own write was rejected, and nothing of the file was stored
+    assert events == []
+    assert f"'{record_type}' failed validation" in bundle.failures[md_file.as_uri()]
+    assert _rows(storage, "SELECT 1 FROM documents") == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [sqlite3.OperationalError, KeyboardInterrupt])
-async def test_interrupted_ingestion_does_not_make_a_retry_skip_the_source(
+async def test_a_file_that_cannot_be_updated_keeps_its_old_version(
     storage, tmp_path, monkeypatch, failure
 ):
-    # Given an ingested file whose content then changes
+    # Given an ingested file whose content then changes, and a new file
     md_file = tmp_path / "doc.md"
     md_file.write_text("Old.")
+    new_file = tmp_path / "new.md"
+    new_file.write_text("New.")
     registry = PluginRegistry()
     registry.register(MarkdownPlugin(storage), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -194,23 +193,69 @@ async def test_interrupted_ingestion_does_not_make_a_retry_skip_the_source(
 
     monkeypatch.setattr(storage, "save_payload", failing_save)
 
-    # When the ingestion stops part way and is run again
-    bundle = IngestionBundle(
-        uris=[md_file.as_uri()],
-        storage=storage,
-        contexts=pipeline._build_contexts(
-            [md_file.as_uri()], "markdown_plugin", "1.0.0", ["markdown_source"], storage
-        ),
-    )
-    with pytest.raises(failure):
-        await MarkdownPlugin(storage).process_bundle(bundle)
-    monkeypatch.setattr(storage, "save_payload", real_save)
-    await pipeline.ingest([md_file.as_uri()])
+    # When both are ingested
+    both = [md_file.as_uri(), new_file.as_uri()]
+    if failure is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            await MarkdownPlugin(storage).process_bundle(
+                IngestionBundle(uris=both, storage=storage)
+            )
+    else:
+        bundle = await pipeline.ingest(both)
 
-    # Then the whole file is stored, once
-    chunks = _rows(
+        # Then the failure is named, and does not stop the new file
+        assert "could not be stored" in bundle.failures[md_file.as_uri()]
+        assert bundle.stored_uris == [new_file.as_uri()]
+        assert ("New.",) in _chunks(storage)
+
+    # Then the old version is whole
+    assert ("Old.",) in _chunks(storage)
+    assert ("One.",) not in _chunks(storage)
+
+    # When it is ingested once more, without the failure
+    monkeypatch.setattr(storage, "save_payload", real_save)
+    await pipeline.ingest(both)
+
+    # Then both files are stored whole, once
+    assert sorted(_chunks(storage)) == [("New.",), ("One.",), ("Two.",)]
+
+
+@pytest.mark.asyncio
+async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
+    storage, monkeypatch
+):
+    # Given a text that was sent in, and storage that then fails
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage=storage)
+    note = "note://1"
+    media_types = {note: "text/markdown"}
+
+    async def send(text):
+        return await pipeline.ingest(
+            [note], contents={note: text}, declared_media_types=media_types
+        )
+
+    await send("Old.")
+
+    def failing_save(*args, **kwargs):
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(storage, "save_payload", failing_save)
+
+    # When a new version is sent in
+    bundle = await send("New.")
+
+    # Then the sender hears of it, and the old text and its chunk still agree
+    assert bundle.failures == {note: "it could not be stored: disk is full"}
+    assert _chunks(storage) == [("Old.",)]
+    kept = "SELECT json_extract(metadata, '$._sent_text') FROM documents WHERE uri = ?"
+    assert _rows(storage, kept, (note,)) == [("Old.",)]
+
+
+def _chunks(storage):
+    return _rows(
         storage,
         "SELECT json_extract(metadata, '$.chunk') FROM documents "
         "WHERE record_type = 'markdown_chunk' ORDER BY id",
     )
-    assert chunks == [("One.",), ("Two.",)]

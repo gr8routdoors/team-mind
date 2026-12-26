@@ -285,7 +285,7 @@ Phase 2 — Observation (parallel, after Phase 1 completes):
 
 **Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor that raises is logged too, and the caller is told which plugin failed and why. What the other processors stored still counts and still reaches the observers, but the failed one's events are lost, although records it had already written stay.
 
-**The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough. Otherwise one that couldn't read it, or that raised, counts before one that had nothing to store.
+**The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read or store, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough. Otherwise one that couldn't read it, or that raised, counts before one that had nothing to store.
 
 ## Storage: How Your Data Lives in the Database
 
@@ -893,13 +893,13 @@ for uri in bundle.uris:
         if ctx.previous_content_hash == source_hash and not ctx.plugin_version_changed:
             continue  # Nothing changed — skip re-embedding
 
+    # One step: until the new version is stored whole, the old one stays.
+    with bundle.storage.transaction():
         # The number of segments may differ, so wipe and start fresh.
         # Deleting the parent deletes its segments too.
         bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
-
-    # save_parent(plugin_version=self.version, ...), then one write_record per
-    # segment, then store source_hash on the parent. The order matters: see
-    # "Creating parents and segments".
+        # Then save_parent(...) and one write_record per segment: see
+        # "Creating parents and segments".
 ```
 
 > **If your plugin awaits while it reads,** another ingestion of the same source can finish in the meantime, and the context no longer tells the truth. After the last `await`, look up what is stored with `bundle.storage.lookup_existing_docs(uri, self.name, "document_source")` and decide by the `content_hash` and `plugin_version` of those rows. MarkdownPlugin does this, because it waits for web pages.
@@ -941,15 +941,18 @@ doc_id = write_record(
 )
 ```
 
-**Wipe and re-ingest** (fresh start, scores included) when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments):
+**Wipe and re-ingest** (fresh start, scores included) when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments), all in one `transaction()`:
 ```python
-deleted = bundle.storage.delete_by_uri(
-    uri="file:///doc.md",
-    plugin=self.name,
-    record_type="document_source",   # the parent; its segments go with it
-)
-# New segments start from the reliability seed, not from the old scores.
+with bundle.storage.transaction():
+    bundle.storage.delete_by_uri(
+        uri="file:///doc.md",
+        plugin=self.name,
+        record_type="document_source",   # the parent; its segments go with it
+    )
+    ...  # New segments start from the reliability seed, not from the old scores.
 ```
+
+If anything inside the block raises, or the process stops, none of it happened and the old version is still there. Read, parse and `await` before the block, never inside it: other work would run in the meantime, and its writes would become part of your step.
 
 `delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together.
 
@@ -1041,7 +1044,8 @@ sequenceDiagram
     participant DB as Per-Tenant SQLite
 
     Note over Plugin: validate_record(parent_payload, spec.schema)
-    Plugin->>Storage: save_parent(uri, record_type, metadata)
+    Note over Plugin: transaction() begins
+    Plugin->>Storage: save_parent(uri, record_type, metadata, content_hash=source_hash)
     Storage->>DB: INSERT into documents (no vector, no weight)
     DB-->>Storage: parent_id
     Storage-->>Plugin: parent_id
@@ -1054,7 +1058,7 @@ sequenceDiagram
         Storage-->>Plugin: segment_id
     end
 
-    Plugin->>Storage: update_metadata(parent_id, ..., content_hash=source_hash)
+    Note over Plugin: transaction() ends, and everything is stored at once
     Plugin-->>Plugin: Emit IngestionEvent per record_type
 ```
 
@@ -1074,32 +1078,31 @@ parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
 errors = validate_record(parent_payload, source_spec.schema)
 if errors:
     raise RecordValidationError("document_source", errors)
-parent_id = bundle.storage.save_parent(
-    uri=uri,
-    plugin=self.name,
-    record_type="document_source",
-    metadata=parent_payload,           # no content_hash yet: see the last step
-    plugin_version=self.version,
-)
-
-# SEGMENTS — normal records: go through write_record (validate + embed via
-# embed_source + hash + reliability + weight row). No raw save_payload.
-for i, chunk in enumerate(chunks):
-    write_record(
-        bundle.storage, "document_chunk",
-        {"chunk": chunk},
-        f"{uri}#chunk-{i}", bundle.tenant_id,
-        spec=chunk_spec,               # declares embed_source=["chunk"]
-        parent_id=parent_id,           # links segment to parent
-        reliability_hint=bundle.reliability_hint,
+with bundle.storage.transaction():
+    parent_id = bundle.storage.save_parent(
+        uri=uri,
+        plugin=self.name,
+        record_type="document_source",
+        metadata=parent_payload,
+        content_hash=source_hash,      # of the raw source, for change detection
         plugin_version=self.version,
     )
 
-# DONE — store the hash of the raw source, for change detection.
-bundle.storage.update_metadata(parent_id, parent_payload, content_hash=source_hash)
+    # SEGMENTS — normal records: go through write_record (validate + embed via
+    # embed_source + hash + reliability + weight row). No raw save_payload.
+    for i, chunk in enumerate(chunks):
+        write_record(
+            bundle.storage, "document_chunk",
+            {"chunk": chunk},
+            f"{uri}#chunk-{i}", bundle.tenant_id,
+            spec=chunk_spec,           # declares embed_source=["chunk"]
+            parent_id=parent_id,       # links segment to parent
+            reliability_hint=bundle.reliability_hint,
+            plugin_version=self.version,
+        )
 ```
 
-> **Store the parent's hash last.** It marks the source as done. If you pass it to `save_parent` and a segment then fails or the process stops, the next ingestion sees an unchanged source and skips it, so the missing content never arrives. Without a hash, the next ingestion starts the source again.
+> **Write a source in one `transaction()`.** The parent's hash marks the source as done. If a segment failed after the parent was stored, the next ingestion would see an unchanged source and skip it, so the missing content would never arrive. In one transaction, the parent and all its segments are stored together or not at all.
 
 `save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first, so no path stores an unvalidated payload. Every other write goes through `write_record`.
 
@@ -1108,11 +1111,11 @@ bundle.storage.update_metadata(parent_id, parent_payload, content_hash=source_ha
 When re-ingesting an existing source, delete by the parent's URI — the platform cascades the deletion to all child segments:
 
 ```python
-# Target the parent — cascade delete handles children
-bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+with bundle.storage.transaction():
+    # Target the parent — cascade delete handles children
+    bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+    # Then as normal: create a new parent, then new segments.
 ```
-
-After deletion, re-ingest as normal: create a new parent, then new segments.
 
 ### Backward compatibility
 

@@ -2,6 +2,9 @@ import re
 import sqlite3
 import json
 import struct
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import sqlite_vec
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -154,6 +157,38 @@ class StorageAdapter:
                 ON doc_weights(tombstoned)
             """)
 
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Make the writes inside the block one step: all of them, or none.
+
+        Every write method uses this, and a block inside another one belongs to
+        it. If the inner block raises, only its own writes are undone.
+
+        Don't ``await`` inside the block. Other work would run in the meantime,
+        and its writes would become part of this step.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        if not self._conn.in_transaction:
+            with self._conn:
+                # Taking the write lock at once makes another program's write wait
+                # its turn, where a later upgrade of the lock could fail.
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield
+            return
+
+        self._conn.execute("SAVEPOINT inner_step")
+        try:
+            yield
+        except BaseException:
+            # A full disk, for one, makes SQLite undo the whole transaction itself.
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK TO inner_step")
+                self._conn.execute("RELEASE inner_step")
+            raise
+        self._conn.execute("RELEASE inner_step")
+
     def save_parent(
         self,
         uri: str,
@@ -172,7 +207,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
                 "plugin_version, semantic_type, media_type, parent_id) "
@@ -216,7 +251,7 @@ class StorageAdapter:
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -318,7 +353,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             self._update_document_row(
                 doc_id,
                 metadata,
@@ -376,7 +411,7 @@ class StorageAdapter:
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
                 "plugin_version, semantic_type, media_type, parent_id) "
@@ -424,7 +459,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             self._update_document_row(
                 doc_id,
                 metadata,
@@ -455,7 +490,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             # Find all matching doc IDs
             cursor = self._conn.execute(
                 "SELECT id FROM documents WHERE uri = ? AND plugin = ? AND record_type = ?",
@@ -506,7 +541,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             # Check if the document exists
             row = self._conn.execute(
                 "SELECT id FROM documents WHERE id = ?", (doc_id,)
@@ -585,7 +620,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             row = self._conn.execute(
                 "SELECT doc_id, usage_score, signal_count, tombstoned FROM doc_weights WHERE doc_id = ?",
                 (doc_id,),
@@ -845,7 +880,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             stored = self._conn.execute(
                 "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
                 "FROM documents WHERE uri = ? AND plugin = ? AND parent_id IS NULL "

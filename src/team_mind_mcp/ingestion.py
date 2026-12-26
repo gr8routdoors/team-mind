@@ -350,7 +350,8 @@ class IngestionPipeline:
             raise
         if storage is not None:
             for uri, text in bundle.contents.items():
-                storage.keep_sent_text(uri, processor.name, text)
+                if uri not in bundle.failures:
+                    storage.keep_sent_text(uri, processor.name, text)
             reported = {uri for event in events or [] for uri in event.uris}
             for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
                 storage.keep_sent_text(uri, processor.name, None)
