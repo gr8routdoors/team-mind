@@ -701,6 +701,8 @@ Dynamically registered plugins:
 - Can be unregistered via `unregister_plugin(plugin_name)`
 - Can be listed via `list_plugins()`
 
+Core plugins can be unregistered too. Those that only have tools are back after a restart. The built-in Markdown plugin stays away until you register `team_mind_mcp.markdown.MarkdownPlugin`, and then keeps the settings that you give there. `~/.team-mind.toml` no longer counts for it.
+
 ### What happens on registration:
 - Your tools are added to the MCP tool catalog (visible to AI clients).
 - Your record types are added to the record type catalog (discoverable via `list_record_types`).

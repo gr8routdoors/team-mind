@@ -53,7 +53,7 @@ Known and left as they are:
 - [ ] One story is marked `failing`, because the code doesn't do yet what it asks: SPEC-005 STORY-003 AC-003 and AC-004 (`content_changed` is always `None`).
 - [ ] Without the model, a bulk ingestion tries the download again for every file.
 - [ ] `get_parent_aggregate_score` and `delete_by_id` are only called by tests.
-- [ ] A built-in Markdown plugin that was removed and added again has its original settings after a restart, and the log has a warning about it.
+- [x] A built-in Markdown plugin that was removed, or added again with other settings, was back with its original ones after a restart. What was done with the plugin tools now lasts.
 - [ ] The roadmap's statuses wait for PR 26.
 
 ---

@@ -95,7 +95,8 @@ For a plugin that was added this way and is still registered, the same call chan
 ### Startup Recovery Flow
 
 ```
-1. Server starts, loads core plugins from cli.py (as today)
+1. Server starts, loads core plugins from cli.py (as today), but the Markdown
+   plugin only if registered_plugins has no row for it
 2. Reads registered_plugins WHERE enabled = 1
 3. For each row:
    a. Import module_path
@@ -127,7 +128,8 @@ register_plugin(
      # For a plugin that was added with this tool before
 
 unregister_plugin(
-    plugin_name: str           # Also a core plugin, which is back after a restart
+    plugin_name: str           # Also a core plugin; one that only has tools is back
+                               # after a restart, and the Markdown plugin is not
 ) -> {status, plugin_name, tools_removed}  # Status is "unregistered" for an unknown name too
 
 list_plugins() -> list[{       # Core plugins too, but none that were unregistered

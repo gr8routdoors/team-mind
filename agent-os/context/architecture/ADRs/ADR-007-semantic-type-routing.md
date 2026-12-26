@@ -60,7 +60,7 @@ register_plugin(
 This means:
 - A plugin doesn't hardcode which semantic types it handles
 - Knowledge managers configure the mapping at deployment time
-- Semantic types can be added or removed without plugin changes. The built-in MarkdownPlugin takes its types from `~/.team-mind.toml`, read at startup
+- Semantic types can be added or removed without plugin changes. The built-in MarkdownPlugin takes its types from `~/.team-mind.toml`, read at startup, unless it was unregistered and registered again at runtime
 - A plugin's media type capabilities are intrinsic; its semantic type assignments are configurable
 
 ### Available vs Enabled: Plugin Activation Model

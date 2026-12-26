@@ -166,8 +166,10 @@ class LifecyclePlugin(ToolProvider):
             Tool(
                 name="unregister_plugin",
                 description=(
-                    "Unregister a plugin by name. Its data stays. A core plugin is "
-                    "back after a restart."
+                    "Unregister a plugin by name. Its data stays. A core plugin that "
+                    "only has tools is back after a restart. To bring back the "
+                    "built-in Markdown plugin, register "
+                    "team_mind_mcp.markdown.MarkdownPlugin."
                 ),
                 inputSchema={
                     "type": "object",
@@ -316,8 +318,18 @@ class LifecyclePlugin(ToolProvider):
         if not plugin_name:
             raise ValueError("plugin_name is required")
 
+        processors = self.registry.get_ingest_processors()
+        processor = next((p for p in processors if p.name == plugin_name), None)
         removed_tools = self.registry.unregister(plugin_name)
-        self.storage.disable_plugin_record(plugin_name)
+        if not self.storage.disable_plugin_record(plugin_name) and processor:
+            # A built-in processor has no record until it is removed or changed.
+            built_in = type(processor)
+            self.storage.save_plugin_record(
+                plugin_name=plugin_name,
+                plugin_type=PluginLoader.get_plugin_type(processor),
+                module_path=f"{built_in.__module__}.{built_in.__qualname__}",
+                enabled=False,
+            )
 
         result = {
             "status": "unregistered",

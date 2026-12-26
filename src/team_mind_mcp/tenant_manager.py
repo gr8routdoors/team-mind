@@ -220,6 +220,8 @@ class TenantStorageManager:
         event_filter_json: dict | None = None,
         semantic_types: list[str] | None = None,
         supported_media_types: list[str] | None = None,
+        *,
+        enabled: bool = True,
     ) -> None:
         """Persist a dynamically registered plugin to system.sqlite."""
         if self._system_conn is None:
@@ -228,8 +230,8 @@ class TenantStorageManager:
             self._system_conn.execute(
                 "INSERT OR REPLACE INTO registered_plugins "
                 "(plugin_name, plugin_type, module_path, config, event_filter, "
-                "semantic_types, supported_media_types) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "semantic_types, supported_media_types, enabled) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     plugin_name,
                     plugin_type,
@@ -242,6 +244,7 @@ class TenantStorageManager:
                     json.dumps(supported_media_types)
                     if supported_media_types is not None
                     else None,
+                    enabled,
                 ),
             )
 
@@ -267,6 +270,15 @@ class TenantStorageManager:
             }
             for row in cursor.fetchall()
         ]
+
+    def has_plugin_record(self, plugin_name: str) -> bool:
+        """Whether a plugin was added or removed while the server ran."""
+        if self._system_conn is None:
+            raise RuntimeError("TenantStorageManager not initialized")
+        cursor = self._system_conn.execute(
+            "SELECT 1 FROM registered_plugins WHERE plugin_name = ?", (plugin_name,)
+        )
+        return cursor.fetchone() is not None
 
     def disable_plugin_record(self, plugin_name: str) -> bool:
         """Mark a plugin as disabled in system.sqlite. Returns True if found."""
