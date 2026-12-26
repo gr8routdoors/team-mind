@@ -30,10 +30,10 @@ stories:
       plugin_version_changed, previous_doc_ids, previous_content_hash, and
       previous_plugin_version. Build context generation logic that performs
       URI lookup and hash comparison.
-    status: failing
+    status: passing
     verified_by:
       - tests/core/test_idempotent_ingestion.py
-      - "AC-003 and AC-004 are not met: content_changed is always None"
+      - "AC-003 and AC-004: the contexts were also read from a pipeline run on 2026-12-26"
 
   STORY-004:
     name: Two-Phase Pipeline Provides Context
@@ -73,5 +73,5 @@ verification:
     - MarkdownPlugin skips re-ingestion of unchanged content.
     - Re-ingestion of changed content replaces old chunks.
     - Plugin version change triggers re-processing even if content unchanged.
-  completed: false
-  completed_date: null
+  completed: true
+  completed_date: 2026-12-26

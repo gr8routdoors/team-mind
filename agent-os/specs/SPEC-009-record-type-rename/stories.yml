@@ -46,7 +46,6 @@ stories:
       - tests/core/test_discovery_plugin.py
       - tests/core/test_plugin_lifecycle.py
       - tests/e2e/test_plugins.py
-      - "AC-003 names a method that no longer exists; the stored filter is read in another one"
 
   STORY-004:
     name: MarkdownPlugin
@@ -60,7 +59,6 @@ stories:
       - tests/core/test_plugin_migration.py
       - tests/core/test_markdown_semantic.py
       - tests/core/test_markdown_plugin.py
-      - "AC-003 is outdated: chunks are written with write_record since SPEC-012"
 
   STORY-005:
     name: Documentation and Spec Cleanup
@@ -73,7 +71,6 @@ stories:
     status: passing
     verified_by:
       - read against the code on 2026-12-26
-      - "AC-008 allows the old name only as history, and unchanged criteria and story texts still use it"
 
 verification:
   criteria:

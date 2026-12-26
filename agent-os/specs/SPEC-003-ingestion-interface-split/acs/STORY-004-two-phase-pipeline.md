@@ -11,7 +11,7 @@
 | AC-001 | Phase 1 Collects Events | Happy path |
 | AC-002 | Phase 2 Broadcasts to Observers | Happy path |
 | AC-003 | Observers Run After Processors Complete | Integration |
-| AC-004 | No Events Means No Observer Phase | Edge case |
+| AC-004 | Without Events, Only Unfiltered Observers Are Called | Edge case |
 | AC-005 | Pipeline Returns Events | Happy path |
 | AC-006 | Multiple Processors Emit Events | Integration |
 
@@ -41,11 +41,12 @@
 
 ---
 
-### AC-004: No Events Means No Observer Phase
+### AC-004: Without Events, Only Unfiltered Observers Are Called
 
-**Given** an `IngestProcessor` that returns no events (e.g., all URIs filtered out)
+**Given** an `IngestProcessor` that returns no events (e.g., all URIs are unchanged)
 **When** the pipeline ingests a bundle
-**Then** observers are still called with an empty event list
+**Then** an observer without an event filter is still called, with an empty event list
+**And** an observer with an event filter (since SPEC-006) is not called
 **And** no error is raised
 
 ---

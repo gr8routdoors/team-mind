@@ -8,8 +8,8 @@
 |----|-------|----------|
 | AC-001 | Table Created on Initialize | Happy path |
 | AC-002 | Weight Row Auto-Created on Save | Happy path |
-| AC-003 | Decay Half-Life Copied from Registry | Happy path |
-| AC-004 | No Doctype Match Uses Null Decay | Edge case |
+| AC-003 | Decay Half-Life Passed In by the Writer | Happy path |
+| AC-004 | No Half-Life Means Null Decay | Edge case |
 | AC-005 | Existing Databases Get Migration | Integration |
 
 ---
@@ -26,21 +26,23 @@
 
 **Given** an initialized StorageAdapter
 **When** `save_payload` is called and creates a document
-**Then** a corresponding row in `doc_weights` is created with `usage_score=0.0`, `tombstoned=0`, and `created_at` set
+**Then** a corresponding row in `doc_weights` is created with `tombstoned=0`, `created_at` set, and `usage_score` at the `initial_score` that was passed in (since SPEC-007; 0.0 by default)
+**And** a parent document, which `save_parent` creates (since SPEC-011), gets no such row
 
 ---
 
-### AC-003: Decay Half-Life Copied from Registry
+### AC-003: Decay Half-Life Passed In by the Writer
 
-**Given** a StorageAdapter with a registry reference where a doctype declares `decay_half_life_days=30`
-**When** `save_payload` is called with that doctype
-**Then** the `doc_weights` row has `decay_half_life_days=30`
+**Given** a record type that declares `decay_half_life_days=30`
+**When** `write_record` stores a new record of that type
+**Then** it passes the half-life on to the StorageAdapter, which has no registry of its own, and the `doc_weights` row has `decay_half_life_days=30`
+**And** when `write_record` updates a stored record, the row gets the half-life that is declared by then
 
 ---
 
-### AC-004: No Doctype Match Uses Null Decay
+### AC-004: No Half-Life Means Null Decay
 
-**Given** a `save_payload` call with a doctype not registered in any plugin
+**Given** a `save_payload` call without `decay_half_life_days`
 **When** the weight row is created
 **Then** `decay_half_life_days` is NULL (no decay)
 
@@ -51,4 +53,5 @@
 **Given** a database created before the weighting feature
 **When** `StorageAdapter.initialize()` runs
 **Then** the `doc_weights` table is created without error
-**And** existing documents have no weight rows (lazy creation)
+**And** existing documents have no weight rows, and get none until they are ingested anew
+**And** a search by meaning still finds them, with a score of 0

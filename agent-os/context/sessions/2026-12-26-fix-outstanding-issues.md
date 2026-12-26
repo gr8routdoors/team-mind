@@ -52,12 +52,13 @@ An audit compared the items marked as completed with the code. This session clos
 
 For Devon:
 
-- [ ] Some acceptance criteria no longer describe the code. Changing them needs Devon's approval: SPEC-001 S001 AC-001, S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004 (only its title), S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004.
+- [x] Some acceptance criteria no longer described the code. With Devon's approval they now do: SPEC-001 S001 AC-001, S002 AC-002, S003 AC-001 and AC-002, S005 AC-001; SPEC-002 S001 AC-004 (only its title), S006 AC-005; SPEC-003 S004 AC-004, S005 AC-003; SPEC-004 S002 AC-002, AC-003 and AC-005; SPEC-006 S003 AC-001; SPEC-007 S006 AC-002; SPEC-009 S003 AC-003, S004 AC-003, S005 AC-008; SPEC-010 S005; SPEC-012 S006 AC-004. Two neighbors with the same flaw went along: SPEC-004 S002 AC-004 and SPEC-009 S004 AC-004.
 - [x] `mission.md` presented the vetting of golden documents and the detection of contradictions as features. It now names them as planned.
 
 Known and left as they are:
 
-- [ ] One story is marked `failing`, because the code doesn't do yet what it asks: SPEC-005 STORY-003 AC-003 and AC-004 (`content_changed` is always `None`).
+- [x] SPEC-005 STORY-003 was marked `failing`, because AC-003 and AC-004 asked the platform to set `content_changed`. They now follow ADR-004, which leaves the comparison to each plugin, so the story passes.
+- [ ] No test reads `previous_content_hash` from a context that the pipeline built, and some test docstrings still have the old titles of criteria.
 - [x] Without the model, a bulk ingestion tried the download again for every file. A failed download now counts for a minute.
 - [ ] `get_parent_aggregate_score` and `delete_by_id` are only called by tests.
 - [x] A built-in Markdown plugin that was removed, or added again with other settings, was back with its original ones after a restart. What was done with the plugin tools now lasts.

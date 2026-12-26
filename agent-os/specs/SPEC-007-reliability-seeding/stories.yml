@@ -70,7 +70,6 @@ stories:
     status: passing
     verified_by:
       - read against the code on 2026-12-26
-      - "AC-002 is outdated: the roadmap has the Curator in place of Background Conflict Detection"
 
 verification:
   criteria:

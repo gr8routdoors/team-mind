@@ -20,7 +20,7 @@
 
 **Given** the core server is configured with default settings
 **When** the server process is started
-**Then** it successfully binds to an stdio or SSE transport
+**Then** it speaks MCP over stdio, its only transport
 **And** it responds to MCP `initialize` handshakes
 
 ---

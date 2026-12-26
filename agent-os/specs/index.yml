@@ -44,10 +44,10 @@ specs:
   SPEC-005:
     name: Idempotent Ingestion with Content Hashing
     slug: idempotent-ingestion
-    status: in_progress
+    status: complete
     created: 2026-03-26
     stories: 6
-    stories_complete: 5
+    stories_complete: 6
 
   SPEC-006:
     name: Plugin Lifecycle Management

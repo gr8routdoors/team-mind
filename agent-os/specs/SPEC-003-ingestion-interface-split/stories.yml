@@ -32,7 +32,6 @@ stories:
     verified_by:
       - tests/core/test_two_phase_pipeline.py
       - tests/e2e/test_plugins.py
-      - "AC-004 is outdated: an observer with a filter is not called without events since SPEC-006"
 
   STORY-005:
     name: Update Documentation
@@ -40,7 +39,6 @@ stories:
     status: passing
     verified_by:
       - read against the code on 2026-12-26
-      - "AC-003 is outdated: the old name is still given where the history is told"
 
 verification:
   criteria:

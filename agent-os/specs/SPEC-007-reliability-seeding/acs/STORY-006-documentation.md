@@ -18,7 +18,7 @@
 ### AC-002: Roadmap Updated
 **Given** the roadmap
 **When** it is read
-**Then** the "Librarian" item is replaced with "Reliability Seeding" (SPEC-007) and "Background Conflict Detection" (future)
+**Then** it has "Reliability Seeding" (SPEC-007) and the planned "Curator", which detects conflicts in the background, in place of the "Librarian"
 
 ### AC-003: System Overview Updated
 **Given** the system overview

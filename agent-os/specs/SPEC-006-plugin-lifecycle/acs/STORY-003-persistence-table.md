@@ -17,9 +17,10 @@
 
 ### AC-001: Table Created on Initialize
 
-**Given** a freshly initialized StorageAdapter
-**When** the database schema is inspected
-**Then** the `registered_plugins` table exists with all required columns
+**Given** a freshly initialized `TenantStorageManager`
+**When** the schema of its `system.sqlite` is inspected
+**Then** the `registered_plugins` table exists there with all required columns
+**And** no tenant's own database has that table (since SPEC-010)
 
 ### AC-002: Save Plugin Record
 

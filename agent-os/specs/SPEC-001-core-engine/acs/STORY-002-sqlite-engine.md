@@ -29,9 +29,9 @@
 ### AC-002: Vector Extension Required
 
 **Given** an environment where `sqlite-vec` cannot be compiled or loaded
-**When** the `StorageAdapter` attempts to initialize
-**Then** it throws a clear initialization error stating the missing dependency
-**And** gracefully exits before accepting connections
+**When** the `StorageAdapter` attempts to initialize, which happens when a tenant's database is first used
+**Then** it throws a clear initialization error stating the missing dependency, and keeps no connection open
+**And** the server, which starts without opening a tenant's database, answers the tool call that needed it with that error
 
 ---
 
