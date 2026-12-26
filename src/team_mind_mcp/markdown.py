@@ -195,20 +195,20 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         waiting = list(reversed(bundle.uris))
         while waiting:
             uri = waiting.pop()
-            stored_before = bundle.storage.lookup_existing_docs(
-                uri, self.name, "markdown_source"
-            )
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
             # read the file or web page that it names.
-            if uri in bundle.contents:
-                content = bundle.contents[uri]
-            else:
-                try:
+            try:
+                stored_before = bundle.storage.lookup_existing_docs(
+                    uri, self.name, "markdown_source"
+                )
+                if uri in bundle.contents:
+                    content = bundle.contents[uri]
+                else:
                     content = await read_source(uri, accept_html=False)
-                except Exception as error:
-                    bundle.failures[uri] = f"it could not be read: {error}"
-                    continue
+            except Exception as error:
+                bundle.failures[uri] = f"it could not be read: {error}"
+                continue
 
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
@@ -232,7 +232,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         uri, self.name, "markdown_source"
                     )
                     if uri not in bundle.contents and stored_now != stored_before:
-                        waiting.append(uri)  # So the source is read again.
+                        waiting.insert(0, uri)  # Read it again, after the others.
                         continue
                     old_segments = bundle.storage.read_segment_feedback(
                         uri, plugin=self.name, record_type="markdown_source"
