@@ -78,7 +78,8 @@ Phase 2 (updated):
 ```
 1. Admin calls register_plugin(module_path, config?, event_filter?)
 2. LifecyclePlugin validates module_path is importable
-3. LifecyclePlugin instantiates the plugin class
+3. LifecyclePlugin instantiates the plugin class with its config, and with the
+   storage if the constructor takes it; a config that doesn't fit is an error
 4. PluginRegistry.register(plugin) — tools, processor, observer all routed
 5. Persisted to registered_plugins table
 6. Plugin is now live — tools visible, ingestion active
@@ -91,7 +92,7 @@ Phase 2 (updated):
 2. Reads registered_plugins WHERE enabled = 1
 3. For each row:
    a. Import module_path
-   b. Instantiate with config
+   b. Instantiate with config, by the same rule as in register_plugin
    c. Register with PluginRegistry, with its stored event_filter,
       semantic_types and supported_media_types
    d. On failure: log warning, skip (don't block startup)

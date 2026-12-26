@@ -250,6 +250,29 @@ async def test_an_option_that_a_plugin_has_no_use_for_is_refused(
         assert not {"file_names", "event_log"} & await _plugin_names(client)
 
 
+@pytest.mark.parametrize(
+    ("plugin", "config"),
+    [
+        ("FileNames", {"colour": "blue"}),
+        ("EventLog", {"path": "events.jsonl", "colour": "blue"}),
+    ],
+)
+async def test_a_config_that_a_plugin_does_not_take_is_refused(
+    team_mind, plugin, config
+):
+    # Given a running server
+    async with team_mind.server() as client:
+        # When a plugin is added with a setting that it doesn't have
+        reply = await client.call(
+            "register_plugin", module_path=f"sample_plugins.{plugin}", config=config
+        )
+
+        # Then the caller is told, and the plugin isn't added
+        assert reply.is_error
+        assert "colour" in reply.text
+        assert not {"file_names", "event_log"} & await _plugin_names(client)
+
+
 async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, notes):
     # Given a plugin that breaks on everything
     (notes / "a.md").write_text("Alpha")

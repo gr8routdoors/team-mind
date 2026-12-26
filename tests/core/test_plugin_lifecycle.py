@@ -21,6 +21,7 @@ from team_mind_mcp.server import (
 )
 from team_mind_mcp.lifecycle import (
     LifecyclePlugin,
+    PluginLoader,
     load_persisted_plugins,
 )
 from mcp.types import TextContent
@@ -579,3 +580,115 @@ def test_a_plugin_that_names_a_tool_twice_is_refused():
         registry.register(Doubled())
     assert registry.get_all_tools() == []
     assert registry.get_plugin_for_tool("sample_action") is None
+
+
+class Configured:
+    def __init__(self, colour="red"):
+        self.given = {"colour": colour}
+
+
+class StoringAndConfigured:
+    def __init__(self, storage, colour="red"):
+        self.given = {"storage": storage, "colour": colour}
+
+
+class StoringUnderAnotherName:
+    def __init__(self, tenants, colour="red"):
+        self.given = {"tenants": tenants, "colour": colour}
+
+
+class PassingEverythingOn(StoringAndConfigured):
+    def __init__(self, **options):
+        super().__init__(**options)
+
+
+class PassingTheRestOn(StoringAndConfigured):
+    def __init__(self, colour="green", **rest):
+        super().__init__(colour=colour, **rest)
+
+
+class WithARequiredSetting:
+    def __init__(self, *, colour):
+        self.given = {"colour": colour}
+
+
+class WithAnOptionalSetting:
+    def __init__(self, path="log.txt", colour="red"):
+        self.given = {"path": path, "colour": colour}
+
+
+class Broken:
+    def __init__(self, storage=None):
+        raise TypeError("a mistake in the plugin")
+
+
+@pytest.mark.parametrize(
+    ("plugin", "storage_name"),
+    [
+        (Configured, None),
+        (StoringAndConfigured, "storage"),
+        (StoringUnderAnotherName, "tenants"),
+        (PassingEverythingOn, "storage"),
+        (PassingTheRestOn, "storage"),
+        (WithARequiredSetting, None),
+    ],
+)
+def test_a_plugin_gets_its_config_and_the_storage_it_takes(
+    tmp_path, plugin, storage_name
+):
+    # Given a plugin class that takes a setting, and perhaps the storage
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+
+    # When it is loaded with a config
+    loaded = PluginLoader.load(
+        f"{__name__}.{plugin.__name__}", storage=storage, config={"colour": "blue"}
+    )
+
+    # Then it gets both
+    expected = {storage_name: storage} if storage_name else {}
+    assert loaded.given == {**expected, "colour": "blue"}
+
+
+@pytest.mark.parametrize("config", [None, {}, {"colour": "red"}])
+def test_the_storage_does_not_take_the_place_of_a_setting(tmp_path, config):
+    # Given a plugin class that doesn't take the storage
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+
+    # When it is loaded without its first setting
+    loaded = PluginLoader.load(
+        f"{__name__}.WithAnOptionalSetting", storage=storage, config=config
+    )
+
+    # Then that has its usual value
+    assert loaded.given == {"path": "log.txt", "colour": "red"}
+
+
+@pytest.mark.parametrize("config", [{"size": 3}, {"storage": "elsewhere"}])
+def test_a_config_that_does_not_fit_is_refused(tmp_path, config):
+    # Given a plugin class that takes the storage and a colour
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+
+    # When it is loaded with anything else, then the caller is told what
+    [name] = config
+    with pytest.raises(ValueError, match=f"'{name}'"):
+        PluginLoader.load(
+            f"{__name__}.StoringAndConfigured", storage=storage, config=config
+        )
+
+
+def test_a_missing_setting_is_named(tmp_path):
+    # Given a plugin class that needs a setting
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+
+    # When it is loaded without a config, then the caller is told what is missing
+    with pytest.raises(ValueError, match="missing .* 'colour'"):
+        PluginLoader.load(f"{__name__}.WithARequiredSetting", storage=storage)
+
+
+def test_a_mistake_in_a_plugin_is_not_hidden(tmp_path):
+    # Given a plugin whose constructor fails
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+
+    # When it is loaded, then its own error comes through
+    with pytest.raises(TypeError, match="a mistake in the plugin"):
+        PluginLoader.load(f"{__name__}.Broken", storage=storage)

@@ -1,6 +1,10 @@
+import functools
 import importlib
+import inspect
 import json
 import logging
+from typing import Any
+
 from jsonschema import Draft202012Validator
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import (
@@ -57,19 +61,7 @@ class PluginLoader:
                 f"Class '{class_name}' not found in module '{module_name}'."
             )
 
-        # Try to instantiate with storage, then config, then no args
-        try:
-            if storage is not None and config is not None:
-                return cls(storage=storage, **config)
-            elif storage is not None:
-                return cls(storage)
-            elif config is not None:
-                return cls(**config)
-            else:
-                return cls()
-        except TypeError:
-            # Fallback: try with no args
-            return cls()
+        return _instantiate(cls, storage, config or {})
 
     @staticmethod
     def get_plugin_type(plugin) -> str:
@@ -328,6 +320,50 @@ class LifecyclePlugin(ToolProvider):
                 seen.add(obs.name)
 
         return [TextContent(type="text", text=json.dumps(plugins, indent=2))]
+
+
+def _give_storage(
+    create: functools.partial, signature: inspect.Signature, storage: Any
+) -> functools.partial:
+    """Add the storage to the arguments of a plugin's constructor, if it takes that.
+
+    The storage goes to the parameter ``storage``. If there is none, it goes to the
+    first parameter, unless that is optional or is in the config. A class that takes
+    any keyword then gets it as ``storage``, because it may pass that on.
+    """
+    if "storage" in signature.parameters:
+        return functools.partial(create, storage=storage)
+    parameters = list(signature.parameters.values())
+    for first in parameters[:1]:
+        has_place = first.kind not in (first.KEYWORD_ONLY, first.VAR_KEYWORD)
+        is_required = first.default is first.empty
+        if has_place and is_required and first.name not in create.keywords:
+            return functools.partial(create, storage)
+    if any(each.kind is each.VAR_KEYWORD for each in parameters):
+        return functools.partial(create, storage=storage)
+    return create
+
+
+def _instantiate(cls: type, storage: TenantStorageManager | None, config: dict) -> Any:
+    """Create a plugin with its config, and with the storage if it takes that.
+
+    Raises:
+        ValueError: If the class doesn't take this config, or needs more.
+    """
+    if "storage" in config:
+        raise ValueError("A config can't have 'storage': Team Mind provides that.")
+    signature = inspect.signature(cls)
+    create = functools.partial(cls, **config)
+    if storage is not None:
+        create = _give_storage(create, signature, storage)
+    try:
+        signature.bind(*create.args, **create.keywords)
+    except TypeError as error:
+        raise ValueError(
+            f"The config of {cls.__name__} doesn't fit ({error}): it was given "
+            f"{sorted(config) or 'none'}, and the class takes {signature}."
+        ) from error
+    return create()
 
 
 def load_persisted_plugins(
