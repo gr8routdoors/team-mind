@@ -5,7 +5,7 @@ from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
 from team_mind_mcp.file_uris import canonical_uri, path_from_uri
-from team_mind_mcp.media_types import filter_uris_by_media_type
+from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 
 if TYPE_CHECKING:
     from team_mind_mcp.storage import StorageAdapter
@@ -58,12 +58,21 @@ class IngestionBundle:
     # used for routing/filtering in place of the extension-based lookup.
     contents: Dict[str, str] = field(default_factory=dict)
     declared_media_types: Dict[str, str] = field(default_factory=dict)
-    # Inline items that no enabled processor accepted. The caller may hold the
-    # only copy of that content, so it has to hear that nothing was stored.
-    unprocessed_inline_uris: list[str] = field(default_factory=list)
-    # Items that could not be read, each with the reason. The rest of the batch
-    # goes ahead without them.
+    # Items that could not be read, each with the reason. A processor adds to the
+    # failures of the bundle it is given, and goes on with the other items.
     failures: dict[str, str] = field(default_factory=dict)
+    # The rest is filled in by the pipeline once the processors are done.
+    # Items that no enabled processor accepts, each with its media type.
+    unaccepted: dict[str, str] = field(default_factory=dict)
+    # Processors that raised, each with the error.
+    plugin_errors: dict[str, str] = field(default_factory=dict)
+    # Items that at least one processor stored something for.
+    stored_uris: list[str] = field(default_factory=list)
+    # Items that were read and gave a processor nothing new to store.
+    unchanged_uris: list[str] = field(default_factory=list)
+    # Items that a processor may have stored part of before it raised, and that no
+    # other processor stored.
+    uncertain_uris: list[str] = field(default_factory=list)
 
 
 class ResourceResolver:
@@ -234,9 +243,6 @@ class IngestionPipeline:
 
         Returns the bundle with collected events, or None if there was nothing
         to ingest. Items that could not be read are in its ``failures``.
-
-        Raises:
-            ValueError: Not one of the items could be read.
         """
         uris = [canonical_uri(uri) for uri in uris]
         contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
@@ -249,9 +255,7 @@ class IngestionPipeline:
         )
 
         if not resolved_uris:
-            if failures:
-                raise ValueError("; ".join(failures.values()))
-            return None  # No-Op
+            return IngestionBundle(uris=[], failures=failures) if failures else None
 
         # Resolve the tenant-specific adapter (auto-creating the tenant if needed)
         adapter = self._get_adapter_for_tenant(tenant_id)
@@ -272,8 +276,7 @@ class IngestionPipeline:
         # When semantic_types=[], only wildcard ["*"] processors receive the bundle.
         # When semantic_types specified, route to matching + wildcard processors.
         # Media type filtering always applies: processors only receive supported URIs.
-        processor_tasks = []
-        accepted_uris: set[str] = set()
+        deliveries: list[tuple[Any, IngestionBundle]] = []
         processors = self.registry.get_processors_for_semantic_types(
             semantic_types or []
         )
@@ -286,7 +289,6 @@ class IngestionPipeline:
             )
             if not filtered_uris:
                 continue
-            accepted_uris.update(filtered_uris)
             record_type_names = [dt.name for dt in processor.record_types]
             contexts = self._build_contexts(
                 filtered_uris,
@@ -312,23 +314,18 @@ class IngestionPipeline:
                     if u in declared_media_types
                 },
             )
-            processor_tasks.append(self._run_processor(processor, proc_bundle))
+            deliveries.append((processor, proc_bundle))
 
-        bundle.unprocessed_inline_uris = [
-            uri for uri in resolved_uris if uri in contents and uri not in accepted_uris
-        ]
-
-        all_events: List[IngestionEvent] = []
-        if processor_tasks:
-            results = await asyncio.gather(*processor_tasks)
-            for event_list in results:
-                if event_list:
-                    all_events.extend(event_list)
-
-        bundle.events = all_events
+        accepted_uris = {uri for _, sent in deliveries for uri in sent.uris}
+        bundle.unaccepted = {
+            uri: declared_media_types.get(uri) or get_media_type(uri)
+            for uri in resolved_uris
+            if uri not in accepted_uris
+        }
+        await self._run_processors(deliveries, bundle)
 
         # Phase 2: Broadcast collected events to observers (with filtering)
-        await self._broadcast_events(all_events)
+        await self._broadcast_events(bundle.events)
 
         return bundle
 
@@ -358,6 +355,46 @@ class IngestionPipeline:
             for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
                 storage.keep_sent_text(uri, processor.name, None)
         return events
+
+    async def _run_processors(
+        self, deliveries: list[tuple[Any, IngestionBundle]], bundle: IngestionBundle
+    ) -> None:
+        """Hand each processor its bundle, and record the outcome on ``bundle``.
+
+        A processor that raises is logged and named in ``plugin_errors``. What
+        the others stored still counts, and still reaches the observers.
+        """
+        outcomes = await asyncio.gather(
+            *(self._run_processor(processor, sent) for processor, sent in deliveries),
+            return_exceptions=True,
+        )
+        stored: set[str] = set()
+        uncertain: set[str] = set()
+        for (processor, sent), outcome in zip(deliveries, outcomes):
+            bundle.failures.update(sent.failures)
+            if isinstance(outcome, Exception):
+                logger.error("Processor '%s' failed", processor.name, exc_info=outcome)
+                bundle.plugin_errors[processor.name] = (
+                    f"{type(outcome).__name__}: {outcome}"
+                )
+                uncertain.update(sent.uris)
+                continue
+            if isinstance(outcome, BaseException):
+                raise outcome
+            for event in outcome or []:
+                bundle.events.append(event)
+                stored.update(event.uris)
+
+        # One processor storing an item is enough. Otherwise one that could not
+        # read it, or that raised, matters more than one that had no use for it.
+        for uri in bundle.uris:
+            if uri in stored:
+                bundle.stored_uris.append(uri)
+                bundle.failures.pop(uri, None)
+            elif uri in uncertain and uri not in bundle.failures:
+                bundle.uncertain_uris.append(uri)
+            elif uri not in bundle.failures and uri not in bundle.unaccepted:
+                bundle.unchanged_uris.append(uri)
 
     async def _broadcast_events(self, events: List[IngestionEvent]) -> None:
         """Phase 2: broadcast collected events to observers, honoring each
@@ -394,7 +431,7 @@ class IngestionPipeline:
                     continue  # Skip observer entirely if nothing matches
 
             observers.append(observer)
-            observer_tasks.append(observer.on_ingest_complete(filtered))
+            observer_tasks.append(self._notify(observer, filtered))
 
         outcomes = await asyncio.gather(*observer_tasks, return_exceptions=True)
         for observer, outcome in zip(observers, outcomes):
@@ -406,6 +443,11 @@ class IngestionPipeline:
                 )
             elif isinstance(outcome, BaseException):
                 raise outcome
+
+    @staticmethod
+    async def _notify(observer: Any, events: List[IngestionEvent]) -> None:
+        """Tell one observer, so that even its call can only fail in its own task."""
+        await observer.on_ingest_complete(events)
 
     async def ingest_structured(
         self,

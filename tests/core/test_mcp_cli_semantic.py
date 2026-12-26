@@ -76,7 +76,7 @@ async def test_ingest_documents_tool_passes_semantic_types(tmp_path):
 
     # Then the tool succeeds without error
     assert len(response) == 1
-    assert "Successfully queued" in response[0].text
+    assert "Stored 1 item." in response[0].text
 
     # And the bundle passed to the processor has the expected semantic_types
     assert len(proc.received_bundles) == 1
@@ -181,7 +181,7 @@ async def test_ingest_documents_tool_without_semantic_types(tmp_path):
 
     # Then the tool succeeds without error (graceful handling)
     assert len(response) == 1
-    assert "Successfully queued" in response[0].text
+    assert "Stored 1 item." in response[0].text
 
     # And the wildcard processor received the bundle
     assert len(proc.received_bundles) == 1

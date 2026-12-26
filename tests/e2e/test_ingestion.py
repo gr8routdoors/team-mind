@@ -139,7 +139,6 @@ async def test_text_nobody_can_store_is_reported(team_mind):
         assert "note://table" in reply.text
 
 
-@known_gap("a file that no plugin reads is reported as queued")
 async def test_unsupported_file_is_reported(team_mind, notes):
     # Given a file in a format that no plugin reads
     script = notes / "script.py"
@@ -149,7 +148,7 @@ async def test_unsupported_file_is_reported(team_mind, notes):
         reply = await client.ingest(script)
 
         # Then the caller hears that it was not stored
-        assert "Successfully queued" not in reply.text
+        assert "Nothing was stored." in reply.text
         assert "script.py" in reply.text
 
 

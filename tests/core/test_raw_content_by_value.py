@@ -87,7 +87,7 @@ async def test_ac001_inline_content_processed_without_fetch() -> None:
         response = await plugin.call_tool("ingest_documents", {"documents": documents})
 
     # Then the provided content is processed and a document is written for the uri
-    assert "Successfully queued" in response[0].text
+    assert "Stored 1 item." in response[0].text
     stored = _uris_in_storage(storage)
     assert "mem://note/1" in stored
     assert "mem://note/1#chunk-0" in stored
@@ -147,7 +147,7 @@ async def test_ac003_mixed_batch_uri_and_inline(tmp_path) -> None:
     )
 
     # Then both items are processed (URI fetched from disk, inline used as-is)
-    assert "Successfully queued" in response[0].text
+    assert "Stored 2 items." in response[0].text
     stored = _uris_in_storage(storage)
     assert md_file.as_uri() in stored
     assert inline_uri in stored
@@ -278,9 +278,9 @@ async def test_inline_content_nobody_accepts_is_reported() -> None:
     response = await plugin.call_tool("ingest_documents", {"documents": documents})
 
     # Then the response counts only the accepted one and names the other
-    assert "Successfully queued 1 items" in response[0].text
+    assert "Stored 1 item." in response[0].text
     assert "Not stored" in response[0].text
-    assert "mem://lost (text/html)" in response[0].text
+    assert "mem://lost (no plugin is enabled for text/html without" in response[0].text
     storage.close()
 
 
@@ -352,7 +352,7 @@ async def test_rejected_items_do_not_stop_the_others(tmp_path) -> None:
 
     # Then the good item is stored, and each of the others is named
     assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
-    assert "Successfully queued 1 items" in reply.text
+    assert "Stored 1 item." in reply.text
     assert "mem://twice (it is listed more than once" in reply.text
     assert f"{missing} (URI path does not exist" in reply.text
     assert "ftp://host/a.md (Unsupported URI schema" in reply.text
@@ -390,7 +390,7 @@ async def test_every_problem_is_named_when_nothing_can_be_stored(tmp_path) -> No
     )
 
     # Then the reply names both
-    assert "Successfully queued" not in reply.text
+    assert "Nothing was stored." in reply.text
     assert missing in reply.text
     assert "mem://untyped" in reply.text
     storage.close()
