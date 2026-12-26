@@ -977,15 +977,24 @@ class StorageAdapter:
         If doc_id is a parent (has children), returns parent metadata + children.
         If doc_id is a segment (has parent_id), resolves root and returns siblings.
         If doc_id is standalone (no parent, no children), returns doc with empty segments.
+        The parent is returned even if it is tombstoned, and says so.
 
         Raises ValueError if doc_id does not exist.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
+        select_row = """
+            SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, d.parent_id,
+                   COALESCE(w.tombstoned, 0)
+            FROM documents d
+            LEFT JOIN doc_weights w ON d.id = w.doc_id
+            WHERE d.id = ?
+        """
+
         # Step 1: Fetch the requested document row
         row = self._conn.execute(
-            "SELECT id, uri, plugin, record_type, metadata, parent_id FROM documents WHERE id = ?",
+            select_row,
             (doc_id,),
         ).fetchone()
         if row is None:
@@ -1004,7 +1013,7 @@ class StorageAdapter:
             root_row = row
         else:
             root_row = self._conn.execute(
-                "SELECT id, uri, plugin, record_type, metadata, parent_id FROM documents WHERE id = ?",
+                select_row,
                 (root_id,),
             ).fetchone()
             if root_row is None:
@@ -1052,6 +1061,7 @@ class StorageAdapter:
             "metadata": json.loads(root_row[4]) if root_row[4] else {},
             "aggregate_score": aggregate_score,
             "segment_count": segment_count,
+            "tombstoned": bool(root_row[6]),
         }
 
         return {"parent": parent, "segments": segments}

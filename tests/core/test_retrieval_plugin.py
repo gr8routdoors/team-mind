@@ -300,7 +300,9 @@ async def test_a_segment_that_keeps_its_text_is_read_on_its_own(storage):
     # Given a scanned document that was sent in, two pages of which keep their
     # own text, and one of those has been retracted
     scan = "file:///scan.pdf"
-    parent = storage.save_parent(scan, "scans", "scan", {})
+    registry = PluginRegistry()
+    registry.register(_FileReader("scans"))
+    parent = storage.save_parent(scan, "scans", "live_doc", {})
     for page, metadata in enumerate(
         ({"local_payload": "One"}, {}, {"local_payload": "Three"})
     ):
@@ -311,7 +313,7 @@ async def test_a_segment_that_keeps_its_text_is_read_on_its_own(storage):
     storage.keep_sent_text(scan, "scans", "Everything")
 
     # When the pages are read
-    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
+    retrieval = DocumentRetrievalPlugin(storage, registry)
     replies = [
         await retrieval.call_tool("get_full_document", {"uri": f"{scan}#{page}"})
         for page in range(3)
@@ -379,48 +381,131 @@ async def test_a_record_stored_under_an_unusual_uri_is_still_found(storage, uri)
 
 @pytest.mark.asyncio
 async def test_the_escaped_spelling_goes_first(storage):
-    # Given an old entry under an unescaped path, and a newer one
+    # Given a file that was ingested under its unescaped path, and then under the
+    # escaped one, and a record saved under the unescaped path
     for uri, text in (("file:///my a.md", "Old"), ("file:///my%20a.md", "New")):
-        storage.save_payload(uri, {"local_payload": text}, [0.0] * 768, "p", "doc")
+        _save(storage, uri, "retrieval_test", "live_doc", {"local_payload": text})
+    _save(storage, "file:///my a.md", "retrieval_test", "note", {"n": 1})
 
     # When the path is read as it was spelled
-    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
-    [reply] = await retrieval.call_tool("get_full_document", {"uri": "file:///my a.md"})
+    answers = await _read_all(storage, _registry_with_reader(), "file:///my a.md")
 
-    # Then the newer one answers
-    assert reply.text == "New"
+    # Then the newer text answers, and the record comes back with it
+    assert answers == ["New", {"n": 1}]
+
+
+async def _read_all(storage, registry, uri: str) -> list[str]:
+    """Return each block of the reply for a URI, a record as its metadata."""
+    retrieval = DocumentRetrievalPlugin(storage, registry)
+    reply = await retrieval.call_tool("get_full_document", {"uri": uri})
+    return [
+        json.loads(block.text)["parent"]["metadata"]
+        if block.text.startswith("{")
+        else block.text
+        for block in reply
+    ]
+
+
+def _save(storage, uri, plugin, record_type, metadata, **options) -> int:
+    vector = [0.0] * 768
+    return storage.save_payload(uri, metadata, vector, plugin, record_type, **options)
 
 
 @pytest.mark.asyncio
 async def test_everything_stored_under_an_address_is_read(storage, tmp_path):
-    # Given a file that two plugins ingested, and two records that were saved
-    # under its address, one by a plugin that has been removed since
+    # Given a file that two plugins ingested, and three records that were saved
+    # under its address, one by a plugin that is gone and one retracted since
     page = tmp_path / "page.md"
     page.write_text("The page")
     uri = page.as_uri()
     registry = _registry_with_reader()
     registry.register(_FileReader("other_reader"))
-    for plugin, record_type, metadata in (
-        ("retrieval_test", "note", {"n": 1}),
-        ("removed_plugin", "note", {"n": 2}),
-        ("retrieval_test", "live_doc", {}),
-        ("other_reader", "live_doc", {}),
-    ):
-        storage.save_payload(uri, metadata, [0.0] * 768, plugin, record_type)
-    retrieval = DocumentRetrievalPlugin(storage, registry)
+    _save(storage, uri, "retrieval_test", "note", {"n": 1})
+    _save(storage, uri, "removed_plugin", "note", {"n": 2})
+    _save(storage, uri, "retrieval_test", "live_doc", {})
+    _save(storage, uri, "other_reader", "live_doc", {})
+    retracted = _save(storage, uri, "retrieval_test", "note", {"n": 3})
+    storage.update_weight(retracted, 0, tombstone=True)
 
     # When the address is read
-    [text, *records] = await retrieval.call_tool("get_full_document", {"uri": uri})
+    answers = await _read_all(storage, registry, uri)
 
-    # Then the file comes first, once, and then each record
-    assert text.text == "The page"
-    stored = [json.loads(record.text)["parent"]["metadata"] for record in records]
-    assert stored == [{"n": 1}, {"n": 2}]
+    # Then the file comes first, once, and then each record that still counts
+    assert answers == ["The page", {"n": 1}, {"n": 2}]
 
     # When the file is gone
     page.unlink()
-    [text, *still] = await retrieval.call_tool("get_full_document", {"uri": uri})
+    [text, *records] = await _read_all(storage, registry, uri)
 
     # Then the reply says so, and the records still come back
-    assert "no longer available" in text.text
-    assert still == records
+    assert "no longer available" in text
+    assert records == [{"n": 1}, {"n": 2}]
+
+
+@pytest.mark.asyncio
+async def test_records_without_a_text_all_come_back(storage):
+    # Given two plugins' records under an address that leads nowhere
+    registry = _registry_with_reader()
+    registry.register(_FileReader("other_reader"))
+    _save(storage, "service://billing", "retrieval_test", "live_doc", {"n": 1})
+    _save(storage, "service://billing", "other_reader", "live_doc", {"n": 2})
+
+    # When it is read, then both come back
+    answers = await _read_all(storage, registry, "service://billing")
+    assert answers == [{"n": 1}, {"n": 2}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("holder", ["retrieval_test", "removed_plugin"])
+async def test_a_text_that_was_sent_in_goes_before_the_file(storage, tmp_path, holder):
+    # Given a text sent in under a file's address, kept with a record that wasn't
+    # ingested from the file
+    page = tmp_path / "page.md"
+    page.write_text("Never ingested")
+    uri = page.as_uri()
+    _save(storage, uri, holder, "note", {"n": 1})
+    _save(storage, uri, "retrieval_test", "live_doc", {})
+    storage.keep_sent_text(uri, holder, "Sent")
+
+    # When the address is read
+    answers = await _read_all(storage, _registry_with_reader(), uri)
+
+    # Then the text comes back instead of the file, and so does the record
+    assert answers == ["Sent", {"n": 1}]
+
+
+@pytest.mark.asyncio
+async def test_documents_that_share_a_segment_address_are_all_read(storage, tmp_path):
+    # Given two files that each have a segment on one topic, and a note about it
+    registry = _registry_with_reader()
+    for name in ("a", "b"):
+        page = tmp_path / f"{name}.md"
+        page.write_text(f"Page {name}")
+        uri, plugin = page.as_uri(), "retrieval_test"
+        parent = storage.save_parent(uri, plugin, "live_doc", {})
+        _save(storage, "topic://x", plugin, "live_doc", {}, parent_id=parent)
+    _save(storage, "topic://x", "retrieval_test", "note", {"n": 1})
+
+    # When the topic is read, then the note comes first, and both files follow
+    answers = await _read_all(storage, registry, "topic://x")
+    assert answers == [{"n": 1}, "Page a", "Page b"]
+
+    # When one of the files is gone, then the other still comes back
+    (tmp_path / "a.md").unlink()
+    [note, gone, page] = await _read_all(storage, registry, "topic://x")
+    assert (note, page) == ({"n": 1}, "Page b")
+    assert "no longer available" in gone
+
+
+@pytest.mark.asyncio
+async def test_a_part_never_stands_for_the_whole(storage):
+    # Given a text sent in, and a plugin that keeps each part of it under the same
+    # address as the whole
+    parent = storage.save_parent("note://1", "retrieval_test", "live_doc", {})
+    part = {"local_payload": "Part 1"}
+    _save(storage, "note://1", "retrieval_test", "live_doc", part, parent_id=parent)
+    storage.keep_sent_text("note://1", "retrieval_test", "Part 1, part 2")
+
+    # When the address is read, then the whole text comes back
+    answers = await _read_all(storage, _registry_with_reader(), "note://1")
+    assert answers == ["Part 1, part 2"]

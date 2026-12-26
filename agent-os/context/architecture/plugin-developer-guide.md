@@ -1000,17 +1000,21 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 
 The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other.
 
-Several things can be stored under one URI. What registered `IngestProcessor`s stored from it (any record type that isn't `submittable`) counts as one document, and comes first in the reply. Each other record follows as a content block of its own, oldest first. For each of them, `get_full_document` does the first of these that applies:
+Several things can be stored under one URI, and the reply holds all of them, each in a content block of its own:
 
-1. Returns the text that was last sent in with `ingest_documents`, or else a `local_payload` that a plugin stored under the URI. The text is whole, so it includes passages that have been tombstoned since, as a live source does.
-2. Reads the live source of a `file:` or `http(s):` URI, for the document that processors ingested. If the source is gone, it returns an error, or says so beside the records that are left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read. If your processor writes a `submittable` type, give its records a `local_payload`.
-3. Returns the stored record, with its segments, as JSON. This covers a URI that can't be fetched (`service://billing`, `mem://note/42`) and every other record, whatever its URI looks like.
+- **The document's text** comes first. What registered `IngestProcessor`s stored from the URI (any record type that isn't `submittable`) counts as one document, however many of them stored it. Its text is the first of these that exists:
+  1. The text that was last sent in with `ingest_documents`. It is whole, so it includes passages that have been tombstoned since, as a live source does.
+  2. The oldest `local_payload` that one of those processors stored.
+  3. The live source of a `file:` or `http(s):` URI. If the source is gone, the call returns an error, or says so beside the records that are left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
+- **Every other record** follows, oldest first. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`. A tombstoned record is left out while anything else is stored there.
 
-A segment's URI gives the segment's own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers.
+When the document has no text (`service://billing`), its records come back as JSON too.
+
+A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents does.
 
 `semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
 
-> **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so step 2 reads that address. Send the text in again to store it.
+> **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so the live source is read. Send the text in again to store it.
 
 > **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`, `get_document_segments`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
 
