@@ -6,7 +6,7 @@
 
 ## Summary
 
-An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 79. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
+An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 79 and 82. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
 
 ---
 
