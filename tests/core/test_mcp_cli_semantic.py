@@ -3,13 +3,13 @@ SPEC-008 / STORY-007: MCP Tool and CLI Semantic Type Parameter
 
 BDD-style tests covering:
 - AC-001: ingest_documents tool passes semantic_types to pipeline
-- AC-002: CLI --semantic-type flag passes types to pipeline
+- AC-002: CLI --semantic-type flag passes types to pipeline (the flag itself is
+  tested in tests/e2e/test_command_line.py)
 - AC-003: missing semantic_types in tool call -> None passed to pipeline (graceful)
 - AC-004: CLI config file provides default semantic type associations
 - AC-005: missing config file -> built-in defaults (markdown_plugin = ["*"])
 """
 
-import argparse
 import pytest
 from pathlib import Path
 
@@ -92,9 +92,9 @@ async def test_ingest_documents_tool_passes_semantic_types(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_cli_semantic_type_flag_passes_to_pipeline(tmp_path):
+async def test_the_pipeline_hands_on_the_semantic_types(tmp_path):
     """
-    AC-002: CLI --semantic-type flag values are parsed and passed through to pipeline.ingest().
+    AC-002: what the CLI passes to pipeline.ingest() reaches the plugins.
     """
     # Given a registry with a tracking processor and a real pipeline
     proc = _TrackingProcessor("proc_wildcard")
@@ -106,7 +106,7 @@ async def test_cli_semantic_type_flag_passes_to_pipeline(tmp_path):
     md_file = tmp_path / "notes.md"
     md_file.write_text("# Meeting notes")
 
-    # When the pipeline is called with semantic_types from CLI args
+    # When the pipeline is called with semantic types, as the CLI does
     bundle = await pipeline.ingest(
         [md_file.as_uri()],
         semantic_types=["architecture_docs", "meeting_notes"],
@@ -122,33 +122,6 @@ async def test_cli_semantic_type_flag_passes_to_pipeline(tmp_path):
         "architecture_docs",
         "meeting_notes",
     ]
-
-
-@pytest.mark.asyncio
-async def test_cli_ingest_argparse_repeatable_flag():
-    """
-    AC-002: argparse correctly parses repeated --semantic-type flags into a list.
-    """
-    # Given the ingest argument parser
-    parser = argparse.ArgumentParser()
-    parser.add_argument("targets", nargs="+")
-    parser.add_argument(
-        "--semantic-type", dest="semantic_types", action="append", metavar="TYPE"
-    )
-
-    # When parsed with two --semantic-type flags
-    args = parser.parse_args(
-        [
-            "somefile.md",
-            "--semantic-type",
-            "architecture_docs",
-            "--semantic-type",
-            "meeting_notes",
-        ]
-    )
-
-    # Then semantic_types is a list of both values
-    assert args.semantic_types == ["architecture_docs", "meeting_notes"]
 
 
 # ---------------------------------------------------------------------------
