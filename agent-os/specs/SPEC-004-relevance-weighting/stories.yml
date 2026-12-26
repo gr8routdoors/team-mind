@@ -61,7 +61,8 @@ stories:
     description: >
       Replace additive score accumulation with cumulative moving average.
       Add signal_count to doc_weights. Each signal is proportionally averaged
-      into usage_score, naturally bounding it to [-5, +5] without clamping.
+      into usage_score, naturally bounding it to [-5, +5]. (Since SPEC-007 the first signal is
+      added to the starting score, and that sum is held within the range.)
     status: passing
     verified_by: tests/core/test_doc_updates.py
 

@@ -778,7 +778,7 @@ class MyPlugin(IngestProcessor):
 
 ### What `initial_score` does
 
-`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, so the seed holds until the first feedback signal, which replaces it. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
+`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, and the first feedback signal is added to it: a seed of 0.8 and a signal of +3 give 3.8. From then on the seed counts for less with every signal. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
 
 - `initial_score=0.0` (default) — no bias; ranking is purely by vector distance.
 - `initial_score=0.8` — document gets a moderate quality head start in rankings.
@@ -875,7 +875,7 @@ Each document except a segment parent gets one row in `doc_weights` (auto-create
 ```
 doc_weights
 ├── doc_id          → FK to documents
-├── usage_score     → Running average of feedback signals (holds the reliability seed until the first signal replaces it)
+├── usage_score     → Running average of feedback signals (starts at the reliability seed, to which the first signal is added)
 ├── signal_count    → Number of signals received (for averaging math)
 ├── created_at      → When the doc was ingested
 ├── last_accessed   → Last feedback timestamp
@@ -1002,10 +1002,12 @@ new_score = old_score + (signal - old_score) / new_count
 This means:
 - After 100 signals of +5, the average is 5.0
 - One person comes along and gives -5 → average becomes ≈ 4.9 (barely moves)
-- The score naturally stays bounded to [-5, +5] (the signal range) with no artificial clamping
+- An average of signals always stays within [-5, +5] (the signal range)
 - Every signal gets proportional weight — early signals and late signals are treated fairly
 
 The `doc_weights` table tracks `signal_count` alongside `usage_score` to maintain the running average.
+
+The first signal is added to a record's reliability seed: `new_score = seed + signal`. After `n` signals the score is their average plus `seed / n`. So of two records with the same feedback, the one with the higher seed never ranks lower, and the seed fades as signals arrive. The sum is held within [-5, +5] too, so a first signal of +5 already reaches the top and leaves nothing of the seed.
 
 ### URIs for embedded content
 
