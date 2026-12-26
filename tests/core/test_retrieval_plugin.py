@@ -284,23 +284,28 @@ async def test_a_plugin_that_fails_loses_no_text(storage):
 
 @pytest.mark.asyncio
 async def test_a_segment_that_keeps_its_text_is_read_on_its_own(storage):
-    # Given a scanned document, one page of which keeps its own text
+    # Given a scanned document that was sent in, two pages of which keep their
+    # own text, and one of those has been retracted
     scan = "file:///scan.pdf"
-    parent = storage.save_parent(scan, "scans", "scan", {"local_payload": "Both pages"})
-    for page, metadata in enumerate(({"local_payload": "Page one"}, {})):
-        storage.save_payload(
+    parent = storage.save_parent(scan, "scans", "scan", {})
+    for page, metadata in enumerate(
+        ({"local_payload": "One"}, {}, {"local_payload": "Three"})
+    ):
+        last = storage.save_payload(
             f"{scan}#{page}", metadata, [0.0] * 768, "scans", "page", parent_id=parent
         )
+    storage.update_weight(last, 0, tombstone=True)
+    storage.keep_sent_text(scan, "scans", "Everything")
 
     # When the pages are read
     retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
     replies = [
         await retrieval.call_tool("get_full_document", {"uri": f"{scan}#{page}"})
-        for page in range(2)
+        for page in range(3)
     ]
 
-    # Then one gives its own text, and the other that of the whole document
-    assert [reply.text for [reply] in replies] == ["Page one", "Both pages"]
+    # Then the first gives its own text, and the others that of the document
+    assert [reply.text for [reply] in replies] == ["One", "Everything", "Everything"]
 
 
 @pytest.mark.asyncio

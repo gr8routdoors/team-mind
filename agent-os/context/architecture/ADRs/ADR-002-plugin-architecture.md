@@ -116,7 +116,7 @@ The storage layer supports **two modes** for document content, and they can coex
 - Advantage: fully self-contained — the database is the source of truth, not dependent on external availability.
 
 **How retrieval works (in order):**
-1. `DocumentRetrievalPlugin` looks up the URI in the `documents` table. If nothing was ingested under it → return an error, without reading anything. A segment's URI finds the document that the segment belongs to, unless the segment has a `local_payload` of its own, which is then returned.
+1. `DocumentRetrievalPlugin` looks up the URI in the `documents` table. If nothing was ingested under it → return an error, without reading anything. A segment's URI finds the document that the segment belongs to, unless the segment has a `local_payload` of its own and hasn't been tombstoned. Then that is returned.
 2. If the text was sent in by value → return the stored copy. Otherwise, if the document's metadata contains `local_payload` → return that (Mode B).
 3. If the URI is a `file:` or `http(s):` address that a registered `IngestProcessor` stored, under a record type that callers can't submit → fetch the content live from the source (Mode A). If the source is unreachable → return an error indicating the document is no longer available.
 4. Otherwise the URI doesn't say where the record came from → return the stored record as JSON.

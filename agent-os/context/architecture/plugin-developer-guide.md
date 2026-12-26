@@ -982,7 +982,7 @@ The URI serves as a logical identifier for `delete_by_uri` and `get_full_documen
 2. Reads the live source of a `file:` or `http(s):` URI, if the document belongs to a registered `IngestProcessor` and its record type is not `submittable`. If the source is gone, it returns an error. A `file:` URI with a `#fragment` names a part of a file, so it isn't read. If your processor writes a `submittable` type, give its records a `local_payload`.
 3. Returns the stored record, with its segments, as JSON. This covers a URI that can't be fetched (`service://billing`, `mem://note/42`) and every other record, whatever its URI looks like.
 
-A segment's URI gives the segment's own `local_payload`, if it has one. Otherwise the document that the segment belongs to answers.
+A segment's URI gives the segment's own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers.
 
 `semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
 

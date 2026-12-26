@@ -950,6 +950,7 @@ class StorageAdapter:
             )
 
     def _has_sent_text(self, uri: str) -> bool:
+        """Whether any record under the URI holds a text that was sent in."""
         row = self._conn.execute(
             "SELECT 1 FROM documents "
             "WHERE uri = ? AND json_extract(metadata, ?) IS NOT NULL",

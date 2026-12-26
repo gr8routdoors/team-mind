@@ -197,11 +197,9 @@ class DocumentRetrievalPlugin(ToolProvider):
             for segment in document["segments"]
             if segment["uri"] == uri
         ]
-        for key in _FULL_TEXT_KEYS:
-            for record in segments + parents:
-                text = record["metadata"].get(key)
-                if isinstance(text, str):
-                    return text
+        texts = _full_texts(segments) + _full_texts(parents)
+        if texts:
+            return texts[0]
         for parent in parents:
             if self._has_live_source(parent):
                 return _read_live(parent["uri"])
@@ -224,6 +222,14 @@ class DocumentRetrievalPlugin(ToolProvider):
             if processor.name == parent["plugin"]
             for record_type in processor.record_types
         )
+
+
+def _full_texts(records: list[dict]) -> list[str]:
+    """Return the whole texts that records keep, sent-in ones first."""
+    texts = [
+        record["metadata"].get(key) for key in _FULL_TEXT_KEYS for record in records
+    ]
+    return [text for text in texts if isinstance(text, str)]
 
 
 def without_full_text(records: list[dict]) -> list[dict]:
