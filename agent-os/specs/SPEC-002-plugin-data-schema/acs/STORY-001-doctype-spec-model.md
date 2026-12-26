@@ -11,7 +11,7 @@
 | AC-001 | DoctypeSpec Dataclass Fields | Happy path |
 | AC-002 | Plugin Declares Doctypes | Happy path |
 | AC-003 | Doctypes Property Defaults Empty | Edge case |
-| AC-004 | Schema Is Advisory Dict | Validation |
+| AC-004 | Schema Is a Required, Enforced Dict | Validation |
 
 ---
 
@@ -44,9 +44,10 @@
 
 ---
 
-### AC-004: Schema Is Advisory Dict
+### AC-004: Schema Is a Required, Enforced Dict
 
-**Given** a `DoctypeSpec` with a `schema` containing JSON Schema-style field definitions
+**Given** a `DoctypeSpec` (named `RecordTypeSpec` since SPEC-009) with a `schema` containing JSON Schema field definitions
 **When** the schema is accessed
 **Then** it is a plain `dict` with string keys
 **And** it can be serialized to JSON without error
+**And** since SPEC-012, a record type without a usable schema is refused when its plugin is registered, and `write_record` refuses a payload that doesn't match the schema

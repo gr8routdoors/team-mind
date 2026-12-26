@@ -12,7 +12,7 @@
 | AC-002 | MarkdownPlugin Passes Plugin and Doctype on Save | Happy path |
 | AC-003 | Semantic Search Accepts Plugin and Doctype Filters | Happy path |
 | AC-004 | Semantic Search Multi-Value Filters | Happy path |
-| AC-005 | Response Metadata Includes Plugin and Doctype | Integration |
+| AC-005 | Results Include Plugin and Record Type | Integration |
 | AC-006 | Existing Tests Continue to Pass | Regression |
 
 ---
@@ -53,12 +53,12 @@
 
 ---
 
-### AC-005: Response Metadata Includes Plugin and Doctype
+### AC-005: Results Include Plugin and Record Type
 
-**Given** documents stored with explicit plugin and doctype fields
+**Given** documents stored with explicit plugin and record type fields (the record type was called doctype until SPEC-009)
 **When** `semantic_search` returns results
-**Then** each result includes `plugin` and `doctype` in its metadata
-**And** consumers can distinguish document types in the results
+**Then** each result has `plugin` and `record_type` as fields of its own, next to its `metadata`
+**And** consumers can distinguish record types in the results
 
 ---
 

@@ -16,8 +16,9 @@
 - `arguments.get("record_types")` updated.
 - `get_record_type_catalog()` call updated.
 
-### AC-003: lifecycle.py apply_event_filter updated
-- `EventFilter(doctypes=event_filter_json.get("doctypes"))` → `record_types=event_filter_json.get("record_types")`.
+### AC-003: lifecycle.py reads a stored event filter
+- A stored event filter becomes an `EventFilter` with `record_types` in `_stored_event_filter()`.
+- One that was stored before the rename, with the key `doctypes`, is read as `record_types`.
 
 ### AC-004: lifecycle.py _list() display dict updated
 - `"doctypes": ef.doctypes` → `"record_types": ef.record_types` in the event filter display dict.

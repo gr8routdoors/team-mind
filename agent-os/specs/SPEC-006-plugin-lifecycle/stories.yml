@@ -33,7 +33,6 @@ stories:
     verified_by:
       - tests/core/test_plugin_lifecycle.py
       - tests/e2e/test_plugins.py
-      - "AC-001 is outdated: the table is in system.sqlite since SPEC-010"
 
   STORY-004:
     name: Dynamic Registration MCP Tools

@@ -10,7 +10,7 @@
 |----|-------|----------|
 | AC-001 | Plugin Developer Guide Updated | Happy path |
 | AC-002 | System Overview Updated | Happy path |
-| AC-003 | No References to IngestListener | Validation |
+| AC-003 | IngestListener Is Named Only as History | Validation |
 
 ---
 
@@ -33,8 +33,9 @@
 
 ---
 
-### AC-003: No References to IngestListener
+### AC-003: IngestListener Is Named Only as History
 
 **Given** the full codebase including docs, specs, and source
 **When** searched for the string "IngestListener"
-**Then** no occurrences are found (fully renamed)
+**Then** no source code uses it, and no doc presents it as a current name
+**And** it is left only where the history is told: in ADR-002, in the specs written before or for the rename (SPEC-001 to SPEC-003), and in the test that the old name can't be imported

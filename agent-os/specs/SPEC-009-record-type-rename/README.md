@@ -24,7 +24,7 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 - Any new functionality.
 - The class name `DoctypeDiscoveryPlugin`, which stays.
 - Changes to `registered_plugins` table (already uses `semantic_types` / `supported_media_types`, no doctype column).
-- Changes to the `SPEC-002` spec files (left as a historical record by this spec; its README and design were later brought up to date, and its acceptance criteria still use the old names).
+- Changes to the `SPEC-002` spec files (left as a historical record by this spec; its README and design were later brought up to date, and its acceptance criteria mostly still use the old names).
 
 ## Context
 

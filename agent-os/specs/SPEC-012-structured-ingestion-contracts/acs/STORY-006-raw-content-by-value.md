@@ -50,7 +50,8 @@
 
 **Given** an inline-content item ingested under `uri = "mem://note/42"`
 **When** the same `uri` is ingested again with different `content`
-**Then** idempotency keys on `uri` (the existing document is updated, not duplicated).
+**Then** idempotency keys on `uri`: the Markdown plugin replaces the document that is stored there with the new version, and there is never a duplicate
+**And** the new version has new ids
 
 ---
 

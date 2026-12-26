@@ -8,7 +8,7 @@
 
 | AC | Title | Coverage |
 |----|-------|----------|
-| AC-001 | Fetches Local DB Markdown | Happy path |
+| AC-001 | Fetches Text That Was Sent In From the DB | Happy path |
 | AC-002 | Fetches Live File Content via URI Pointer | Happy path |
 | AC-003 | Handles Unreachable URI Pointers | Edge case |
 
@@ -16,12 +16,13 @@
 
 ## Acceptance Criteria
 
-### AC-001: Fetches Local DB Markdown
+### AC-001: Fetches Text That Was Sent In From the DB
 
-**Given** a chunk of data was explicitly ingested with the `store_local=True` flag
-**When** the AI client calls `get_full_document`
-**Then** the `ResourceResolver` bypasses the network/file-system
-**And** fetches the exact JSON document payload directly from the `StorageAdapter` DB
+**Given** a document whose text was sent in with the ingestion request (inline `content`), and which a plugin stored
+**When** the AI client calls `get_full_document` with its URI, and its tenant if that isn't `default`
+**Then** nothing is read from the network or the file system
+**And** the text comes back exactly as it was sent, from the copy that the tenant's database keeps
+**And** if the plugin stored a text of its own (`local_payload`), that text is returned instead
 
 ---
 

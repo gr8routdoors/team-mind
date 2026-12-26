@@ -24,7 +24,6 @@ stories:
       - tests/core/test_doc_weights.py
       - tests/core/test_write_record.py
       - tests/e2e/test_ranking.py
-      - "AC-003 and AC-005 are outdated: the decay is passed in by the writer, and weight rows are not added later"
 
   STORY-003:
     name: Provide Feedback MCP Tool

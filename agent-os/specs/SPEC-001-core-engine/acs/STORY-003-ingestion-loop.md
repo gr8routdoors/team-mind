@@ -18,19 +18,19 @@
 
 ### AC-001: Successful Broadcast
 
-**Given** a `PluginRegistry` with two active plugins
-**When** a user submits a list of valid URIs (e.g., `['file://a.md', 'file://b.md']`) for ingestion
-**Then** a single `IngestionBundle` is created containing all the URIs
-**And** both plugins receive the `.process_bundle()` event synchronously or asynchronously
+**Given** a `PluginRegistry` with two active processors that are enabled for the semantic types of a request
+**When** a user submits a list of valid URIs (e.g., `['file:///docs/a.md', 'file:///docs/b.md']`) for ingestion
+**Then** each of the two gets an `IngestionBundle` of its own through `.process_bundle()`, with the URIs whose media type it supports
+**And** a processor that isn't enabled for those semantic types, or that supports none of the URIs, isn't called
 
 ---
 
 ### AC-002: Unsupported URIs
 
 **Given** an ingestion request
-**When** a user submits a malformed URI or a schema that no resolver supports (e.g., `unknown://xyz`)
-**Then** the `ResourceResolver` throws a clear validation error
-**And** the bundle is marked as failed without crashing the core engine
+**When** a user submits, without inline `content`, a URI that can't be parsed (e.g., `http://[bad`) or one with a scheme that no resolver supports (e.g., `unknown://xyz`)
+**Then** the item is listed in the bundle's `failures` with a clear reason
+**And** the other items of the request are still ingested
 
 ---
 

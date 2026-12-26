@@ -10,11 +10,11 @@
 - Returns `list[RecordTypeSpec]` (was `list[DoctypeSpec]`).
 - `DoctypeSpec(name="markdown_chunk", ...)` → `RecordTypeSpec(name="markdown_chunk", ...)`.
 
-### AC-003: save_payload calls updated
-- All `self.storage.save_payload(..., doctype="markdown_chunk", ...)` calls → `record_type="markdown_chunk"`.
+### AC-003: Chunk writes updated
+- `MarkdownPlugin` writes each chunk under the record type `markdown_chunk`, through `write_record` (since SPEC-012). No call passes `doctype`.
 
 ### AC-004: delete_by_uri calls updated
-- `self.storage.delete_by_uri(uri, plugin=self.name, doctype="markdown_chunk")` → `record_type="markdown_chunk"`.
+- `delete_by_uri` is called with `record_type`, not `doctype`. Since SPEC-011 that is `record_type="markdown_source"`: deleting the parent document deletes its chunks.
 
 ### AC-005: process_bundle local variable updated
 - Any local variable named `doctype_names` in `process_bundle` → `record_type_names` (if applicable).

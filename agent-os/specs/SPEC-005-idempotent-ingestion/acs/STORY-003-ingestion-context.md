@@ -28,15 +28,17 @@
 
 ### AC-003: Unchanged Content Context
 
-**Given** a URI that was previously ingested with hash `"abc"` and the current content hashes to `"abc"`
-**When** context is generated
-**Then** `is_update=True`, `content_changed=False`
+**Given** a URI that a processor ingested before, storing `"abc"` as the hash of its content, and whose current content hashes to `"abc"`
+**When** that processor gets its context and compares the hash of the content it read
+**Then** the context has `is_update=True`, `previous_content_hash="abc"` and `content_changed=None`, because the platform doesn't read the content (ADR-004)
+**And** the hashes are equal, so the plugin knows that the content is unchanged, and can skip it if the plugin version is the same too
 
 ### AC-004: Changed Content Context
 
-**Given** a URI that was previously ingested with hash `"abc"` and the current content hashes to `"def"`
-**When** context is generated
-**Then** `is_update=True`, `content_changed=True`
+**Given** a URI that a processor ingested before, storing `"abc"` as the hash of its content, and whose current content hashes to `"def"`
+**When** that processor gets its context and compares the hash of the content it read
+**Then** the context has `is_update=True`, `previous_content_hash="abc"` and `content_changed=None`, as for unchanged content
+**And** the hashes differ, so the plugin knows that the content has changed and can replace what it stored
 
 ### AC-005: Version Changed Context
 
