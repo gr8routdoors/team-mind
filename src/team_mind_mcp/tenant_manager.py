@@ -1,9 +1,10 @@
-import logging
-import sqlite3
 import json
+import logging
 import os
+import sqlite3
 from collections import OrderedDict
-from typing import Callable
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_ids import (
@@ -166,26 +167,41 @@ class TenantStorageManager:
             self._adapters.move_to_end(tenant_id)
             return self._adapters[tenant_id]
 
-        tenant_dir = tenant_folder(os.path.join(self.base_path, "tenants"), tenant_id)
+        adapter = self._open(tenant_id)
 
         # Evict least-recently-used adapter if at capacity
         if len(self._adapters) >= _MAX_OPEN_ADAPTERS:
             _, evicted = self._adapters.popitem(last=False)
             evicted.close()
 
-        # Lazily create tenant directory and open adapter
-        os.makedirs(tenant_dir, exist_ok=True)
-        db_path = os.path.join(tenant_dir, "data.sqlite")
+        self._adapters[tenant_id] = adapter
+        return adapter
 
-        adapter = StorageAdapter(db_path)
+    def _open(self, tenant_id: str) -> StorageAdapter:
+        """Open a tenant's database, and create it if it doesn't exist yet."""
+        tenant_dir = tenant_folder(os.path.join(self.base_path, "tenants"), tenant_id)
+        os.makedirs(tenant_dir, exist_ok=True)
+        adapter = StorageAdapter(os.path.join(tenant_dir, "data.sqlite"))
         try:
             adapter.initialize()
         except Exception:
             adapter.close()
             raise
-
-        self._adapters[tenant_id] = adapter
         return adapter
+
+    @contextmanager
+    def _borrow_adapter(self, tenant_id: str) -> Iterator[StorageAdapter]:
+        """Lend a tenant's adapter without closing one that others may be using.
+
+        ``get_adapter`` closes the oldest adapter when too many are open. A query
+        that visits every tenant would close one that an ingestion still writes to.
+        """
+        is_full = len(self._adapters) >= _MAX_OPEN_ADAPTERS
+        if tenant_id in self._adapters or not is_full:
+            yield self.get_adapter(tenant_id)
+        else:
+            with closing(self._open(tenant_id)) as adapter:
+                yield adapter
 
     # ------------------------------------------------------------------
     # Plugin registry (delegates to system.sqlite)
@@ -273,40 +289,53 @@ class TenantStorageManager:
         sort_key: str = "final_rank",
         sort_descending: bool = False,
         tenant_ids: list[str] | None = None,
+        limit: int | None = None,
     ) -> list[dict]:
-        """Run query_fn on each tenant's adapter, inject tenant_id, merge and sort results.
+        """Run a query on several tenants and merge what it finds.
 
-        sort_descending=False: ascending (lower value = better, e.g. final_rank from KNN).
-        sort_descending=True: descending (higher value = better, e.g. weight_rank).
-        Results missing sort_key sort to the end regardless of direction.
-        Tenants that fail get_adapter are skipped with a warning.
+        Args:
+            query_fn: Runs the query on one tenant's storage.
+            sort_key: The field that ranks the results. Those without it come last.
+            sort_descending: Whether a higher value is better, as for
+                ``weight_rank``. For ``final_rank`` a lower one is.
+            tenant_ids: The tenants to query, or None for all of them. One that
+                doesn't exist holds nothing.
+            limit: How many of the merged results to return, or None for all.
+
+        Returns:
+            The results, best first, each with the ``tenant_id`` it came from.
+
+        Raises:
+            ValueError: The query itself is wrong.
+            Exception: Whatever went wrong, if no tenant could be queried. A tenant
+                that fails is left out, with a warning, if another one answers.
         """
         if self._system_conn is None:
             raise RuntimeError("TenantStorageManager not initialized")
-
+        if limit is not None and limit < 0:
+            raise ValueError("limit can't be negative")
         if tenant_ids is None:
-            tenant_ids = [t["tenant_id"] for t in self.list_tenants()]
+            tenant_ids = [tenant["tenant_id"] for tenant in self.list_tenants()]
 
         merged: list[dict] = []
-        for tenant_id in tenant_ids:
-            try:
-                adapter = self.get_adapter(tenant_id)
-            except ValueError as error:
-                logger.warning("query_across_tenants: skipping a tenant. %s", error)
+        failures: list[Exception] = []
+        any_answered = False
+        for tenant_id in dict.fromkeys(tenant_ids):
+            if not self._is_registered(tenant_id):
+                logger.warning("There is no tenant %r to query", tenant_id)
                 continue
             try:
-                rows = query_fn(adapter)
-            except Exception:
-                logger.warning("query_across_tenants: query_fn failed for tenant %r", tenant_id)
+                with self._borrow_adapter(tenant_id) as adapter:
+                    rows = query_fn(adapter)
+            except Exception as error:
+                logger.warning("Tenant %r could not be queried: %s", tenant_id, error)
+                failures.append(error)
                 continue
-            for row in rows:
-                result = dict(row)
-                result["tenant_id"] = tenant_id
-                merged.append(result)
+            any_answered = True
+            merged.extend({**row, "tenant_id": tenant_id} for row in rows)
+        if failures and not any_answered:
+            raise failures[0]
 
-        _sentinel = float("inf") if not sort_descending else float("-inf")
-        merged.sort(
-            key=lambda r: r.get(sort_key, _sentinel),
-            reverse=sort_descending,
-        )
-        return merged
+        worst = float("-inf") if sort_descending else float("inf")
+        merged.sort(key=lambda row: row.get(sort_key, worst), reverse=sort_descending)
+        return merged[:limit]

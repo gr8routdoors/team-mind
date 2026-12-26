@@ -5,6 +5,9 @@ Tests for TenantStorageManager.query_across_tenants.
 """
 
 import logging
+import sqlite3
+from pathlib import Path
+
 import pytest
 from unittest.mock import MagicMock, patch
 
@@ -364,3 +367,90 @@ def test_tenant_id_injected_correctly_for_each_tenant(tmp_path):
     assert result_by_rank[0.2]["tenant_id"] == "tenant-a"
     assert result_by_rank[0.6]["tenant_id"] == "tenant-b"
     mgr.close()
+
+
+# ---------------------------------------------------------------------------
+# What the search tools rely on
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two_tenants(tenants):
+    """The tenants "acme" and "globex", with a note each, besides the default one."""
+    for number, tenant_id in enumerate(["acme", "globex"], start=1):
+        tenants.create_tenant(tenant_id)
+        tenants.get_adapter(tenant_id).save_payload(
+            uri=f"note://{tenant_id}",
+            metadata={"kind": "note"},
+            vector=[0.1 * number] * 768,
+            plugin="notes",
+            record_type="note",
+            initial_score=float(number),
+        )
+    return tenants
+
+
+def _best(manager, **options):
+    """The tenants of the notes with the highest scores, best first."""
+    found = manager.query_across_tenants(
+        lambda storage: storage.retrieve_by_weight(limit=10),
+        sort_key="weight_rank",
+        sort_descending=True,
+        **options,
+    )
+    return [record["tenant_id"] for record in found]
+
+
+def test_the_limit_counts_the_merged_results(two_tenants):
+    assert _best(two_tenants) == ["globex", "acme"]
+    assert _best(two_tenants, limit=1) == ["globex"]
+    assert _best(two_tenants, limit=0) == []
+
+
+def test_a_tenant_named_twice_is_queried_once(two_tenants):
+    assert _best(two_tenants, tenant_ids=["acme", "acme"]) == ["acme"]
+
+
+def test_a_negative_limit_is_refused(two_tenants):
+    with pytest.raises(ValueError, match="limit"):
+        _best(two_tenants, limit=-1)
+
+
+def test_a_query_that_is_wrong_is_an_error_rather_than_no_results(two_tenants):
+    with pytest.raises(ValueError, match="Invalid metadata filter key"):
+        two_tenants.query_across_tenants(
+            lambda storage: storage.retrieve_by_weight(metadata_filters={"a b": "c"})
+        )
+
+
+def test_a_damaged_tenant_does_not_stop_the_others(two_tenants, caplog):
+    # Given a tenant whose data file is not a database
+    damaged = Path(two_tenants.base_path, "tenants", "damaged")
+    damaged.mkdir()
+    (damaged / "data.sqlite").write_text("This is not a database. " * 100)
+    two_tenants.create_tenant("damaged")
+
+    # When all tenants are queried
+    found = _best(two_tenants)
+
+    # Then the others answer, and the log names the one that didn't
+    assert found == ["globex", "acme"]
+    assert "'damaged'" in caplog.text
+
+    # And asking for it alone is an error
+    with pytest.raises(sqlite3.DatabaseError):
+        _best(two_tenants, tenant_ids=["damaged"])
+
+
+def test_a_query_closes_no_adapter_that_may_be_in_use(two_tenants, monkeypatch):
+    # Given as many open tenants as are kept open
+    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 2)
+    in_use = two_tenants.get_adapter("acme")
+    assert two_tenants.get_adapter("default")
+
+    # When all tenants are queried
+    found = _best(two_tenants)
+
+    # Then the ones that were open still are
+    assert found == ["globex", "acme"]
+    assert in_use.retrieve_by_weight(limit=1)

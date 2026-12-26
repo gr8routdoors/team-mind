@@ -10,7 +10,7 @@ from team_mind_mcp.server import MCPGateway
 
 
 @pytest.mark.asyncio
-async def test_markdown_semantic_ingestion(tmp_path):
+async def test_markdown_semantic_ingestion(tmp_path, tenants):
     """
     AC-001: Markdown Semantic Ingestion
     """
@@ -19,7 +19,7 @@ async def test_markdown_semantic_ingestion(tmp_path):
     storage.initialize()
 
     # Given the MarkdownPlugin is active
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Create a dummy markdown file
     md_file = tmp_path / "test.md"
@@ -50,7 +50,7 @@ async def test_markdown_semantic_ingestion(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_tool_registration(tmp_path):
+async def test_markdown_tool_registration(tmp_path, tenants):
     """
     AC-002: Tool Registration
     """
@@ -62,7 +62,7 @@ async def test_markdown_tool_registration(tmp_path):
     gateway = MCPGateway()
 
     # When the MarkdownPlugin initializes
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     gateway.registry.register(plugin, semantic_types=["*"])
 
     # Then it successfully registers the semantic_search tool
@@ -74,7 +74,7 @@ async def test_markdown_tool_registration(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_processes_only_passed_uris(tmp_path):
+async def test_markdown_processes_only_passed_uris(tmp_path, tenants):
     """
     AC-003 (updated): Media type filtering is done by the pipeline before the plugin.
     The plugin processes all URIs it receives. This test verifies the pipeline-level
@@ -83,7 +83,7 @@ async def test_markdown_processes_only_passed_uris(tmp_path):
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Given a bundle containing only notes.md (pipeline already filtered out image.png)
     notes_file = tmp_path / "notes.md"

@@ -20,7 +20,9 @@ async def test_each_tenant_has_its_own_data_file(team_mind, notes):
         tenants = (await client.call("list_tenants")).data
         assert {tenant["tenant_id"] for tenant in tenants} == {"default", "acme"}
         assert (team_mind.data_dir / "tenants" / "acme" / "data.sqlite").is_file()
-        assert await client.by_score() == []
+        assert await client.by_score(tenant_ids=["default"]) == []
+        reply = await client.call("get_full_document", uri=(notes / "a.md").as_uri())
+        assert "Nothing has been ingested" in reply.text
 
 
 async def test_records_can_be_filtered_by_their_metadata(team_mind):
@@ -74,30 +76,35 @@ async def test_a_tenant_name_that_is_not_a_folder_name_is_refused(team_mind, not
         assert "Traceback" not in run.stderr
     made = set(team_mind.data_dir.parent.rglob("*")) - set(before)
     assert all(path.is_relative_to(team_mind.data_dir) for path in made)
-    assert [path.name for path in (team_mind.data_dir / "tenants").iterdir()] == [
-        "default"
-    ]
+    assert list(team_mind.data_dir.glob("tenants/*")) == []
 
 
-@known_gap("no search reaches any tenant but the default one")
 async def test_a_tenants_content_can_be_found_read_and_rated(team_mind, notes):
     # Given a note that belongs to one tenant
-    (notes / "a.md").write_text("Alpha")
+    page = notes / "a.md"
+    page.write_text("Alpha")
     async with team_mind.server() as client:
         await client.ingest(notes, tenant_id="acme")
 
         # When that tenant is searched
         found = await client.search("Alpha", tenant_ids=["acme"])
 
-        # Then the note is found, names its tenant, and can be rated there
+        # Then the note is found, names its tenant, and can be rated and read there
         assert [(r["tenant_id"], r["metadata"]["chunk"]) for r in found] == [
             ("acme", "Alpha")
         ]
-        rated = await client.rate(found[0], 5, tenant_id="acme")
+        rated = await client.rate(found[0], 5)
         assert rated["usage_score"] == 5
+        [best, *_] = await client.by_score(tenant_ids=["acme"])
+        assert (best["tenant_id"], best["usage_score"]) == ("acme", 5)
+        whole, segments = [
+            await client.call(tool, uri=page.as_uri(), tenant_id="acme")
+            for tool in ("get_full_document", "get_document_segments")
+        ]
+        assert whole.text == "Alpha"
+        assert [s["metadata"]["chunk"] for s in segments.data["segments"]] == ["Alpha"]
 
 
-@known_gap("a search without a tenant covers the default one only")
 async def test_a_search_without_a_tenant_covers_all_of_them(team_mind, notes):
     # Given two tenants with a note each
     (notes / "a.md").write_text("Alpha")

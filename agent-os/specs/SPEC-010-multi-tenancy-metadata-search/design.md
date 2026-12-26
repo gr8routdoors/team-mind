@@ -143,11 +143,11 @@ class TenantStorageManager:
 
     def query_across_tenants(
         self,
-        tenant_ids: list[str] | None,
         query_fn: Callable[[StorageAdapter], list[dict]],
-        limit: int,
         sort_key: str = "final_rank",
         sort_descending: bool = False,
+        tenant_ids: list[str] | None = None,
+        limit: int | None = None,
     ) -> list[dict]:
         """Scatter-gather: run query_fn on each tenant shard, merge results.
 
@@ -348,6 +348,14 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
 ```
 
 `semantic_search` **always** routes through `TenantStorageManager.query_across_tenants` — even for a single tenant. This ensures consistent result format: every result dict includes `tenant_id`, regardless of how many tenants were queried. When `tenant_ids` is omitted, queries all registered tenants.
+
+A tenant that exists but can't be read is left out with a warning in the log, so one damaged file doesn't stop every search. If no tenant could be read, the call is an error.
+
+> **As built:** `query` is still required, and `metadata_filters` is offered by `retrieve_documents` instead.
+
+### Retrieval MCP tools
+
+`retrieve_documents` takes the same optional `tenant_ids` and searches in the same way. `get_full_document` and `get_document_segments` read one tenant, because a URI is unique only within a shard. They take an optional `tenant_id` (default `"default"`), and an unknown tenant is an error.
 
 ### ingest_documents MCP tool
 

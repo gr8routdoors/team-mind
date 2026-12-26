@@ -88,9 +88,13 @@ class Client:
         return reply.data
 
     async def rate(self, record: dict[str, Any], signal: int, **options: Any) -> Any:
-        """Give feedback on a search result."""
+        """Give feedback on a search result, in the tenant that it came from."""
         reply = await self.call(
-            "provide_feedback", doc_id=record["id"], signal=signal, **options
+            "provide_feedback",
+            doc_id=record["id"],
+            signal=signal,
+            tenant_id=record["tenant_id"],
+            **options,
         )
         if reply.is_error:
             raise RuntimeError(f"Feedback failed: {reply.text}")

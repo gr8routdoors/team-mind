@@ -78,13 +78,13 @@ def test_a_file_uri_must_name_a_whole_path_on_this_computer(
         ResourceResolver.resolve([uri])
 
 
-async def _ingest_with_declared_type(tmp_path):
+async def _ingest_with_declared_type(tmp_path, tenants):
     page = tmp_path / "my notes.data"
     page.write_text("Rotate the keys.")
     storage = StorageAdapter(str(tmp_path / "data.sqlite"))
     storage.initialize()
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     as_written = f"file://{page}"
     await IngestionPipeline(registry, storage).ingest(
         [as_written], declared_media_types={as_written: "text/markdown"}
@@ -93,10 +93,10 @@ async def _ingest_with_declared_type(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_declared_type_follows_a_file_to_its_canonical_uri(tmp_path):
+async def test_declared_type_follows_a_file_to_its_canonical_uri(tmp_path, tenants):
     # Given a file whose extension says nothing, and a declared type for it
     # When it is ingested under a URI that is not spelled canonically
-    storage, page = await _ingest_with_declared_type(tmp_path)
+    storage, page = await _ingest_with_declared_type(tmp_path, tenants)
 
     # Then the declared type still routes it to the Markdown plugin
     assert storage.find_root_documents(page.as_uri())

@@ -121,3 +121,4 @@ def test_feedback_plugin_schema_has_tenant_id(tenant_manager):
     assert len(tools) == 1
     schema = tools[0].inputSchema
     assert "tenant_id" in schema["properties"]
+    assert "tenant_id" in schema["required"]

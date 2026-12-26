@@ -289,14 +289,14 @@ def test_ac006_embed_source_is_optional():
 # ---------------------------------------------------------------------------
 
 
-def test_story005_ac004_markdown_registers_with_non_empty_schemas():
+def test_story005_ac004_markdown_registers_with_non_empty_schemas(tenants):
     """AC-004: MarkdownPlugin registers because both record types declare
     non-empty schemas (neither is submittable)."""
     from team_mind_mcp.markdown import MarkdownPlugin
 
     # Given the real MarkdownPlugin, whose record types are non-submittable
     registry = PluginRegistry()
-    plugin = MarkdownPlugin(storage=None)
+    plugin = MarkdownPlugin(tenants)
     assert all(not rt.submittable for rt in plugin.record_types)
     assert all(rt.schema for rt in plugin.record_types)
 

@@ -52,7 +52,9 @@ async def test_feedback_outside_the_scale_is_refused(team_mind, notes):
         [record] = await client.search("Alpha")
 
         # When it is rated beyond the scale
-        reply = await client.call("provide_feedback", doc_id=record["id"], signal=6)
+        reply = await client.call(
+            "provide_feedback", doc_id=record["id"], signal=6, tenant_id="default"
+        )
 
         # Then the rating is refused
         assert reply.is_error

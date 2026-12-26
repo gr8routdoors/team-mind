@@ -170,12 +170,12 @@ async def test_a_failing_processor_is_not_reported_as_nothing_stored():
 
 
 @pytest.mark.asyncio
-async def test_unchanged_and_unreadable_files_are_told_apart(tmp_path):
+async def test_unchanged_and_unreadable_files_are_told_apart(tmp_path, tenants):
     # Given a stored file, and one that is not text
     storage = StorageAdapter(str(tmp_path / "data.sqlite"))
     storage.initialize()
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(storage), semantic_types=["*"])
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage)
     good, binary = tmp_path / "good.md", tmp_path / "binary.md"
     good.write_text("Alpha")

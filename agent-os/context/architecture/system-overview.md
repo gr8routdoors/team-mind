@@ -136,18 +136,18 @@ graph LR
 
 ```mermaid
 sequenceDiagram
-    participant Tool as Caller
+    participant Tool as Search tool
     participant TSM as TenantStorageManager
     participant SA1 as StorageAdapter<br/>(user-123)
     participant SA2 as StorageAdapter<br/>(user-456)
 
-    Tool->>TSM: query_across_tenants(query_fn, tenant_ids=["user-123","user-456"])
+    Tool->>TSM: query_across_tenants(query_fn, tenant_ids=["user-123","user-456"], limit=5)
     TSM->>SA1: query_fn(adapter) → rows
     SA1-->>TSM: [{doc_id, final_rank, ...}, ...]
     TSM->>SA2: query_fn(adapter) → rows
     SA2-->>TSM: [{doc_id, final_rank, ...}, ...]
     TSM->>TSM: inject tenant_id into each row
-    TSM->>TSM: merge + sort by sort_key
+    TSM->>TSM: merge + sort by sort_key, keep the best 5
     TSM-->>Tool: [{doc_id, tenant_id, final_rank, ...}, ...]
 ```
 
@@ -155,7 +155,9 @@ sequenceDiagram
 
 When `tenant_ids` is omitted, all registered tenants are queried (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
 
-**No bundled MCP tool calls this yet.** `semantic_search`, `retrieve_documents`, `get_full_document` and `get_document_segments` read the default tenant only, so records written to another tenant can't be read back through them.
+`semantic_search` and `retrieve_documents` always go through this query. `get_full_document`, `get_document_segments` and `provide_feedback` act on one tenant, given by `tenant_id`, because a URI or an id is unique only within a tenant. Only `provide_feedback` requires it; the others use `"default"` when it is left out.
+
+A tenant that can't be read is left out with a warning in the log. If no tenant could be read, the call is an error. When more tenants exist than are kept open (64), the query opens the others only for as long as it reads them.
 
 ### Metadata Search
 

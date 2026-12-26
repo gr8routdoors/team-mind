@@ -447,12 +447,11 @@ def test_core_plugins_unaffected(tmp_path):
     storage = TenantStorageManager(base)
     storage.initialize()
 
-    # Register a "core" plugin first — MarkdownPlugin needs a StorageAdapter
+    # Register a "core" plugin first
     from team_mind_mcp.markdown import MarkdownPlugin
-    tenant_adapter = storage.get_adapter("default")
 
     registry = PluginRegistry()
-    core_plugin = MarkdownPlugin(tenant_adapter)
+    core_plugin = MarkdownPlugin(storage)
     registry.register(core_plugin)
 
     # Persist a dynamic plugin

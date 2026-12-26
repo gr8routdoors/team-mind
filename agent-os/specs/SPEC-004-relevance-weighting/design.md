@@ -153,7 +153,7 @@ Lower `final_rank` is better (closer match + higher weight). The `weight_influen
 ## MCP Tool
 
 ```
-provide_feedback(doc_id: int, signal: int, reason?: str, tombstone?: bool)
+provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombstone?: bool)
 ```
 
 - `signal`: integer from -5 to +5
