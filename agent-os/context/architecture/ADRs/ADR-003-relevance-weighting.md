@@ -119,9 +119,9 @@ A new core tool, not plugin-specific:
 provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombstone?: bool)
 ```
 
-- `signal` ranges from -5 to +5 (0 is not meaningful)
+- `signal` ranges from -5 to +5 (0 is a neutral rating, averaged in like the others)
 - `reason` is optional freeform text; it is repeated in the reply and not stored
-- Tombstoning is a special case: `provide_feedback(doc_id, signal=0, tenant_id, tombstone=true)`
+- Tombstoning is a special case: `provide_feedback(doc_id, signal=0, tenant_id, tombstone=true)`. A 0 given together with `tombstone` is no rating, so the score stays as it is
 
 ## Alternatives Considered
 

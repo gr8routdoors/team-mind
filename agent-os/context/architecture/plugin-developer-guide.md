@@ -882,7 +882,7 @@ RecordTypeSpec(
 
 | What | Who does it | How |
 |------|-------------|-----|
-| Feedback signals | AI agents / humans via `provide_feedback` MCP tool | `signal` from -5 (strongly demote) to +5 (strongly promote) |
+| Feedback signals | AI agents / humans via `provide_feedback` MCP tool | `signal` from -5 (strongly demote) to +5 (strongly promote); 0 with `tombstone` leaves the score alone |
 | Score accumulation | Platform | Signals are **averaged**: each new signal is folded into the running average proportionally |
 | Decay | Platform, at query time | `effective_score = usage_score * 0.5^(days_old / half_life)` |
 | Tombstone | AI agents / humans via `provide_feedback(tombstone=true)` | Document excluded from all search results, reversible |
