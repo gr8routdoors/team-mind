@@ -152,8 +152,9 @@ def test_delete_plugin_record(tmp_path):
     result = mgr.delete_plugin_record("p1")
     assert result is True
 
-    records = mgr.get_enabled_plugin_records()
-    assert len(records) == 0
+    # Neither enabled nor disabled: the record is gone
+    [(left,)] = mgr._system_conn.execute("SELECT count(*) FROM registered_plugins")
+    assert left == 0
     mgr.close()
 
 

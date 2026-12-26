@@ -5,8 +5,8 @@ STORY-004: Markdown Vector Plugin
 import pytest
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.ingestion import IngestionBundle
-from team_mind_mcp.server import MCPGateway
+from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.server import MCPGateway, PluginRegistry
 
 
 @pytest.mark.asyncio
@@ -104,3 +104,28 @@ async def test_markdown_processes_only_passed_uris(tmp_path, tenants):
     assert rows[1][0] == f"{notes_file.as_uri()}#chunk-0"
 
     storage.close()
+
+
+@pytest.mark.asyncio
+async def test_an_image_next_to_a_note_is_left_alone(tmp_path, tenants):
+    """
+    AC-003: a note and a file of another type, ingested together
+    """
+    # Given a folder with a note and an image
+    (tmp_path / "notes").mkdir()
+    note = tmp_path / "notes" / "notes.md"
+    note.write_text("Hello markdown")
+    image = tmp_path / "notes" / "image.png"
+    image.write_bytes(b"\x89PNG")
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+
+    # When both are ingested
+    pipeline = IngestionPipeline(registry, tenant_manager=tenants)
+    bundle = await pipeline.ingest([note.as_uri(), image.as_uri()])
+
+    # Then only the note is stored, and the caller can tell which file was not
+    storage = tenants.get_adapter("default")
+    uris = {row[0] for row in storage._conn.execute("SELECT uri FROM documents")}
+    assert uris == {note.as_uri(), f"{note.as_uri()}#chunk-0"}
+    assert image.as_uri() in bundle.unaccepted

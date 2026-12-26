@@ -6,7 +6,10 @@ lifecycle management.
 
 import json
 import os
+import shutil
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +37,47 @@ async def test_ingested_folder_is_searchable_from_the_server(team_mind, notes):
     # Then it succeeds, and the server finds both files
     assert done.returncode == 0, done.stderr
     assert await stored_chunks(team_mind) == {KEYS, WHALES}
+
+
+@pytest.mark.asyncio
+async def test_the_installed_command_starts_the_server(team_mind):
+    # Given the command that installing the package adds
+    installed = shutil.which("team-mind-mcp", path=Path(sys.executable).parent)
+    assert installed
+
+    # When a client starts the server with it
+    async with replace(team_mind, command=(installed,)).server() as client:
+        tools = await client.tools()
+
+    # Then the server answers
+    assert "semantic_search" in tools
+
+
+@pytest.mark.asyncio
+async def test_the_settings_file_limits_what_markdown_takes(
+    team_mind, notes, isolated_home
+):
+    # Given a settings file that keeps the markdown plugin to one semantic type
+    (isolated_home / ".team-mind.toml").write_text(
+        '[markdown_plugin]\nsemantic_types = ["architecture_docs"]\n'
+    )
+    keys, whales = notes / "keys.md", notes / "whales.md"
+    keys.write_text(KEYS)
+    whales.write_text(WHALES)
+
+    # When notes are ingested with and without that type, by command
+    team_mind.run("ingest", str(keys))
+    team_mind.run("ingest", str(whales), "--semantic-type", "architecture_docs")
+
+    # Then only the one of that type is stored
+    assert await stored_chunks(team_mind) == {WHALES}
+
+    # And the server keeps to it too
+    async with team_mind.server() as client:
+        await client.ingest(keys)
+        assert [r["metadata"]["chunk"] for r in await client.search("a")] == [WHALES]
+        await client.ingest(keys, semantic_types=["architecture_docs"])
+        assert len(await client.search("a")) == 2
 
 
 @pytest.mark.parametrize("reliability", ["50", "-0.5", "nan", "high"])

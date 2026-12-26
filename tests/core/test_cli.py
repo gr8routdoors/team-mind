@@ -5,7 +5,6 @@ CLI Configuration & Environment Variables, and Bulk Ingestion Subcommand
 
 import subprocess
 import os
-from pathlib import Path
 
 
 # Provide tests for AC-001, AC-002, AC-003 (STORY-006)
@@ -59,7 +58,7 @@ def test_cli_environment_variable_fallback(tmp_path):
     assert custom_db_path in result.stderr
 
 
-def test_cli_default_fallback_path():
+def test_cli_default_fallback_path(tmp_path):
     """
     AC-003: Default Fallback Path
     """
@@ -67,6 +66,7 @@ def test_cli_default_fallback_path():
     env["PYTHONPATH"] = "src"
     if "TEAM_MIND_DB_PATH" in env:
         del env["TEAM_MIND_DB_PATH"]
+    env["HOME"] = str(tmp_path)
 
     result = subprocess.run(
         ["uv", "run", "team-mind-mcp", "ingest", "fake-target"],
@@ -75,8 +75,9 @@ def test_cli_default_fallback_path():
         env=env,
     )
 
-    default_path = str(Path.home() / ".team-mind" / "database.sqlite")
+    default_path = str(tmp_path / ".team-mind" / "database.sqlite")
     assert default_path in result.stderr
+    assert (tmp_path / ".team-mind").is_dir()
 
 
 # Tests for AC-001, AC-002, AC-003 (STORY-007)

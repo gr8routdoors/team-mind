@@ -3,6 +3,8 @@ SPEC-002 / STORY-002: Storage Schema Evolution
 """
 
 import sqlite3
+from contextlib import closing
+
 import pytest
 import sqlite_vec
 from team_mind_mcp.storage import StorageAdapter
@@ -23,10 +25,10 @@ def test_new_columns_on_fresh_database(tmp_path):
     # Then the documents table includes plugin TEXT NOT NULL and record_type TEXT NOT NULL columns
     with sqlite3.connect(str(db_path)) as conn:
         cursor = conn.execute("PRAGMA table_info(documents)")
-        columns = {row[1]: row[2] for row in cursor.fetchall()}
+        columns = {name: (type_, notnull) for _, name, type_, notnull, *_ in cursor}
 
-    assert "plugin" in columns
-    assert "record_type" in columns
+    assert columns["plugin"] == ("TEXT", 1)
+    assert columns["record_type"] == ("TEXT", 1)
     # And the table creation succeeds without error (implicit)
     adapter.close()
 
@@ -203,3 +205,55 @@ def test_parent_id_index_exists_after_initialization(tmp_path):
     assert "idx_documents_parent_id" in index_names
 
     adapter.close()
+
+
+def test_a_database_from_before_the_rename_is_brought_up_to_date(tmp_path):
+    """
+    SPEC-009 / STORY-002, AC-001, AC-002, AC-007: doctype becomes record_type
+    """
+    # Given a database whose column and indexes still have the old name
+    db_path = tmp_path / "test.db"
+    old_indexes = {
+        "idx_documents_doctype": "doctype",
+        "idx_documents_plugin_doctype": "plugin, doctype",
+        "idx_documents_uri_plugin_doctype": "uri, plugin, doctype",
+    }
+    with closing(sqlite3.connect(db_path)) as old, old:
+        old.execute("""
+            CREATE TABLE documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uri TEXT NOT NULL,
+                plugin TEXT NOT NULL DEFAULT '',
+                doctype TEXT NOT NULL DEFAULT '',
+                metadata JSON
+            )
+        """)
+        for name, columns in old_indexes.items():
+            old.execute(f"CREATE INDEX {name} ON documents({columns})")
+        old.execute(
+            "INSERT INTO documents (uri, plugin, doctype, metadata)"
+            " VALUES ('file:///a.md', 'notes', 'note', '{\"title\": \"A\"}')"
+        )
+
+    # When it is opened, twice
+    for _ in range(2):
+        adapter = StorageAdapter(str(db_path))
+        adapter.initialize()
+        adapter.close()
+
+    # Then the column has the new name, and the record kept its type
+    with closing(sqlite3.connect(db_path)) as new:
+        columns = {row[1] for row in new.execute("PRAGMA table_info(documents)")}
+        rows = new.execute(
+            "SELECT id, uri, plugin, record_type, metadata FROM documents"
+        ).fetchall()
+        indexes = {
+            row[0]
+            for row in new.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
+    assert "record_type" in columns and "doctype" not in columns
+    assert rows == [(1, "file:///a.md", "notes", "note", '{"title": "A"}')]
+
+    # And the new indexes took the place of the old ones
+    assert indexes.isdisjoint(old_indexes)
+    assert {name.replace("doctype", "record_type") for name in old_indexes} <= indexes

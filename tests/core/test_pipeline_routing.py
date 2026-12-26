@@ -73,6 +73,30 @@ async def test_routes_to_matching_processor_only(tmp_path):
     assert len(proc_b.received_bundles) == 0
 
 
+@pytest.mark.asyncio
+async def test_every_processor_for_a_semantic_type_gets_the_bundle(tmp_path):
+    """
+    AC-004: two processors registered for the same semantic type.
+    """
+    # Given two processors for "meeting_notes"
+    first = _TrackingProcessor("first")
+    second = _TrackingProcessor("second")
+    registry = PluginRegistry()
+    registry.register(first, semantic_types=["meeting_notes"])
+    registry.register(second, semantic_types=["meeting_notes"])
+    page = tmp_path / "notes.md"
+    page.write_text("notes")
+
+    # When a page of that type is ingested
+    await IngestionPipeline(registry).ingest(
+        [page.as_uri()], semantic_types=["meeting_notes"]
+    )
+
+    # Then both get it
+    for processor in (first, second):
+        assert [b.uris for b in processor.received_bundles] == [[page.as_uri()]]
+
+
 # ---------------------------------------------------------------------------
 # AC-002: Processor with registered_types=None receives nothing
 # ---------------------------------------------------------------------------

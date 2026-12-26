@@ -114,6 +114,33 @@ def test_decay_reduces_effective_score(tmp_path):
     adapter.close()
 
 
+def test_a_half_life_halves_the_score(tmp_path):
+    """
+    STORY-005 / AC-003: after one half-life, half of the score counts
+    """
+    # Given a record with a score of 4 that loses half of it every 30 days
+    adapter = StorageAdapter(str(tmp_path / "test.db"))
+    adapter.initialize()
+    vector = [0.5] * 768
+    record = adapter.save_payload(
+        "uri", {}, vector, plugin="p", record_type="t", decay_half_life_days=30
+    )
+    adapter.update_weight(record, signal=4)
+
+    # When 30 days pass
+    with adapter._conn:
+        adapter._conn.execute(
+            "UPDATE doc_weights SET created_at = datetime('now', '-30 days')"
+        )
+    [found] = adapter.retrieve_by_vector_similarity(vector, limit=1)
+
+    # Then the score still reads 4, and 2 of it counts in the ranking
+    counted = (found["score"] - found["final_rank"]) / adapter.WEIGHT_INFLUENCE
+    assert found["usage_score"] == 4
+    assert counted == pytest.approx(2, abs=0.001)
+    adapter.close()
+
+
 def test_no_decay_means_full_score(tmp_path):
     """
     STORY-005 / AC-004: No Decay Means Full Score
