@@ -147,7 +147,19 @@ def test_ac002_empty_schema_on_submittable_is_rejected():
 
 @pytest.mark.parametrize(
     "envelope_field",
-    ["uri", "id", "plugin", "content_hash", "vector", "tenant"],
+    [
+        "uri",
+        "id",
+        "plugin",
+        "record_type",
+        "parent_id",
+        "semantic_type",
+        "media_type",
+        "plugin_version",
+        "content_hash",
+        "vector",
+        "tenant",
+    ],
 )
 def test_ac003_envelope_field_in_schema_is_rejected(envelope_field: str):
     """AC-003: A submittable schema declaring any envelope property raises, naming that field."""
@@ -173,7 +185,7 @@ def test_ac003_envelope_field_in_schema_is_rejected(envelope_field: str):
 
     # When the plugin is registered
     # Then registration raises, naming the disallowed envelope field
-    with pytest.raises(ValueError, match=envelope_field):
+    with pytest.raises(ValueError, match=rf"field\(s\) \['{envelope_field}'\]"):
         registry.register(plugin)
 
     # And the plugin is not registered

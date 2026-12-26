@@ -109,5 +109,3 @@ verification:
     - "write_record tenant_id param is unused (adapter is tenant-scoped)."
     - "markdown process_bundle mutates a transient spec's .plugin instead of an
        explicit plugin= arg."
-    - "The envelope guard covers six names; record_type, plugin_version,
-       semantic_type, media_type and parent_id are also envelope fields."

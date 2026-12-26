@@ -41,7 +41,19 @@ class RecordTypeSpec:
 # record type declaring any of these as a JSON Schema property is rejected at
 # registration (SPEC-012 STORY-001).
 ENVELOPE_FIELDS: frozenset[str] = frozenset(
-    {"id", "uri", "plugin", "content_hash", "vector", "tenant"}
+    {
+        "id",
+        "uri",
+        "plugin",
+        "record_type",
+        "parent_id",
+        "semantic_type",
+        "media_type",
+        "plugin_version",
+        "content_hash",
+        "vector",
+        "tenant",
+    }
 )
 
 

@@ -420,13 +420,13 @@ The schema describes the **`metadata` sub-document (the payload) 1:1** — nothi
 
 ```python
 # Envelope fields (framework-owned, on the record — NOT in your payload schema):
-#   id, uri, plugin, content_hash, vector, tenant
-#   (also record_type, plugin_version, semantic_type, media_type, parent_id)
+#   id, uri, plugin, record_type, parent_id, semantic_type, media_type,
+#   plugin_version, content_hash, vector, tenant
 ```
 
 An unknown payload field is accepted unless your schema sets `"additionalProperties": false`.
 
-For `submittable` record types the registration guard actively rejects a schema that declares any of `{id, uri, plugin, content_hash, vector, tenant}` as a property, and rejects a second declaration of the same submittable record type (one declarer per submittable `record_type`).
+For `submittable` record types the registration guard actively rejects a schema that declares any of these envelope fields as a property, and rejects a second declaration of the same submittable record type (one declarer per submittable `record_type`).
 
 **Payload field naming:** use `snake_case`, 1:1 with the stored key (no aliasing), and never flatten — the payload stays nested under `metadata`. Because storage and queries are by name, **renaming a payload field is storage-breaking** (it orphans existing rows and stored queries); adding a field is safe.
 

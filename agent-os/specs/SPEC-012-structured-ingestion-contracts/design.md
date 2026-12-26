@@ -144,7 +144,7 @@ class RecordTypeSpec:
     embed_source: list[str] | None = None            # NEW — field path(s) to vectorize; None = metadata-only
 ```
 
-`schema` is a **mandatory** JSON Schema, enforced on **every** `write_record` call regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema and a `default_reliability` outside 0.0 to 1.0 for every record type. For `submittable` ones it also rejects envelope-field declarations. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
+`schema` is a **mandatory** JSON Schema, enforced on **every** `write_record` call regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `record_type`, `parent_id`, `semantic_type`, `media_type`, `plugin_version`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema and a `default_reliability` outside 0.0 to 1.0 for every record type. For `submittable` ones it also rejects envelope fields among the schema's top-level properties. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
 
 ### Validator
 
