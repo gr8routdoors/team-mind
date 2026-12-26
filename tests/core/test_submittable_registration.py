@@ -185,7 +185,7 @@ def test_ac003_envelope_field_in_schema_is_rejected(envelope_field: str):
 
     # When the plugin is registered
     # Then registration raises, naming the disallowed envelope field
-    with pytest.raises(ValueError, match=envelope_field):
+    with pytest.raises(ValueError, match=rf"field\(s\) \['{envelope_field}'\]"):
         registry.register(plugin)
 
     # And the plugin is not registered
