@@ -19,6 +19,7 @@ from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPi
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.markdown import MarkdownPlugin
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +166,7 @@ async def test_ingest_auto_create_is_idempotent(tmp_path, tenant_manager, simple
 # ---------------------------------------------------------------------------
 
 
-class _StorageCapturingProcessor:
+class _StorageCapturingProcessor(IngestProcessor):
     """Minimal processor that captures the bundle.storage value it sees."""
 
     def __init__(self):
@@ -196,15 +197,11 @@ class _StorageCapturingProcessor:
         return []
 
 
-class _SingleProcessorRegistry:
-    def __init__(self, processor):
-        self._processor = processor
-
-    def get_processors_for_semantic_types(self, semantic_types):
-        return [self._processor]
-
-    def get_ingest_observers(self):
-        return []
+def _registry_with(processor):
+    """A registry whose one processor receives everything."""
+    registry = PluginRegistry()
+    registry.register(processor, semantic_types=["*"])
+    return registry
 
 
 @pytest.mark.asyncio
@@ -214,7 +211,7 @@ async def test_bundle_storage_is_tenant_specific_adapter(tmp_path, tenant_manage
     expected_adapter = tenant_manager.get_adapter("user-abc")
 
     processor = _StorageCapturingProcessor()
-    registry = _SingleProcessorRegistry(processor)
+    registry = _registry_with(processor)
     pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 
     md_file = tmp_path / "doc.md"
@@ -232,7 +229,7 @@ async def test_bundle_storage_is_tenant_specific_adapter(tmp_path, tenant_manage
 
 
 @pytest.mark.asyncio
-async def test_tenant_isolation_same_uri(tmp_path, tenant_manager):
+async def test_tenant_isolation_same_uri(tmp_path, tenant_manager, tenants):
     """Same URI ingested into two different tenants creates isolated documents."""
     tenant_manager.create_tenant("tenant-a")
     tenant_manager.create_tenant("tenant-b")
@@ -241,17 +238,9 @@ async def test_tenant_isolation_same_uri(tmp_path, tenant_manager):
     md_file.write_text("# Shared content\n\nParagraph text here.")
 
     # Use a real MarkdownPlugin that writes to bundle.storage
-    processor_a = MarkdownPlugin(storage=None)  # storage=None — uses bundle.storage
+    processor_a = MarkdownPlugin(tenants)
 
-    class _TwoTenantRegistry:
-        def __init__(self, processor):
-            self._processor = processor
-        def get_processors_for_semantic_types(self, semantic_types):
-            return [self._processor]
-        def get_ingest_observers(self):
-            return []
-
-    registry = _TwoTenantRegistry(processor_a)
+    registry = _registry_with(processor_a)
     pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 
     # Ingest same URI to two different tenants
@@ -279,24 +268,16 @@ async def test_tenant_isolation_same_uri(tmp_path, tenant_manager):
 
 
 @pytest.mark.asyncio
-async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager):
-    """MarkdownPlugin writes to bundle.storage, not self.storage."""
+async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager, tenants):
+    """MarkdownPlugin writes to bundle.storage, not to its own tenants."""
     tenant_manager.create_tenant("md-tenant")
 
     md_file = tmp_path / "test.md"
     md_file.write_text("# Title\n\nParagraph one.\n\nParagraph two.")
 
-    plugin = MarkdownPlugin(storage=None)  # No self.storage — must use bundle.storage
+    plugin = MarkdownPlugin(tenants)
 
-    class _MDRegistry:
-        def __init__(self, p):
-            self._p = p
-        def get_processors_for_semantic_types(self, semantic_types):
-            return [self._p]
-        def get_ingest_observers(self):
-            return []
-
-    pipeline = IngestionPipeline(_MDRegistry(plugin), tenant_manager=tenant_manager)
+    pipeline = IngestionPipeline(_registry_with(plugin), tenant_manager=tenant_manager)
     bundle = await pipeline.ingest([md_file.as_uri()], tenant_id="md-tenant")
 
     assert bundle is not None
@@ -308,24 +289,18 @@ async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager):
 
 
 @pytest.mark.asyncio
-async def test_markdown_plugin_events_carry_tenant_id(tmp_path, tenant_manager):
+async def test_markdown_plugin_events_carry_tenant_id(
+    tmp_path, tenant_manager, tenants
+):
     """IngestionEvents emitted during ingest carry the correct tenant_id."""
     tenant_manager.create_tenant("event-tenant")
 
     md_file = tmp_path / "events.md"
     md_file.write_text("# Events\n\nSome content here.")
 
-    plugin = MarkdownPlugin(storage=None)
+    plugin = MarkdownPlugin(tenants)
 
-    class _MDRegistry:
-        def __init__(self, p):
-            self._p = p
-        def get_processors_for_semantic_types(self, semantic_types):
-            return [self._p]
-        def get_ingest_observers(self):
-            return []
-
-    pipeline = IngestionPipeline(_MDRegistry(plugin), tenant_manager=tenant_manager)
+    pipeline = IngestionPipeline(_registry_with(plugin), tenant_manager=tenant_manager)
     bundle = await pipeline.ingest([md_file.as_uri()], tenant_id="event-tenant")
 
     assert bundle is not None

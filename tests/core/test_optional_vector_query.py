@@ -15,14 +15,12 @@ import pytest
 from unittest.mock import MagicMock, patch
 from mcp.types import TextContent
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.server import PluginRegistry
 
 
 @pytest.fixture
-def storage(tmp_path):
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
+def storage(tenants):
+    adapter = tenants.get_adapter("default")
 
     base_vec = [0.5] * 768
 
@@ -43,13 +41,12 @@ def storage(tmp_path):
         initial_score=1.0,
     )
 
-    yield adapter
-    adapter.close()
+    return adapter
 
 
 @pytest.fixture
-def plugin(storage):
-    return DocumentRetrievalPlugin(storage)
+def plugin(storage, tenants):
+    return DocumentRetrievalPlugin(tenants, PluginRegistry())
 
 
 # ---------------------------------------------------------------------------

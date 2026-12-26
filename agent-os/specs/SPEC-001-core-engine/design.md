@@ -2,43 +2,46 @@
 
 ## Overview
 
-This MVP establishes the "Core Engine" backend in Python. It centers around a pluggable architecture where the MCP server handles external connectivity, the Ingestion Engine handles broadcasting files/urls as "Bundles", the Storage Layer manages SQLite connections, and individual Plugins register specialized tools and handle domain-specific data extraction.
+This MVP establishes the "Core Engine" backend in Python. It centers around a pluggable architecture where the MCP server handles external connectivity, the Ingestion Engine hands files/urls to the plugins as "Bundles", the Storage Layer manages SQLite connections, and individual Plugins register specialized tools and handle domain-specific data extraction.
 
 ## Components
 
 | Component | Type | Purpose |
 |-----------|------|---------|
 | MCPGateway | Server Interface | Normalizes tools and handles AI client connections via the MCP Protocol. |
-| PluginRegistry | Core Manager | Registers available plugins and routes incoming ingestion bundles to them. |
-| StorageAdapter | Abstraction | Manages the connection pool and schemas for SQLite (`sqlite-vec` + JSON1). |
-| IngestionPipeline | Event Loop | Monitors for new URIs/inputs, packages them as Bundles, and broadcasts them. |
-| ResourceResolver | Utility | Fetches content from a URI (local file, http, etc.) on demand to prevent storage bloat. |
-| MarkdownPlugin | Plugin | Parses `.md` files, generates embeddings, stores the Source Pointer, and registers `semantic_search`. |
-| DocumentRetrievalPlugin | Plugin | Dedicated to fetching full source context from either the DB or the live URI pointer. Registers `get_full_document`. |
+| PluginRegistry | Core Manager | Registers plugins, finds the plugin for each tool call, and names the processors enabled for the semantic types of an ingestion (since SPEC-008). |
+| StorageAdapter | Abstraction | Manages one connection to a SQLite database and its schema (`sqlite-vec` + JSON1). Each tenant has its own (since SPEC-010). |
+| IngestionPipeline | Event Loop | Runs when `ingest()` is called. Packages the URIs as Bundles and hands them to the enabled processors. |
+| ResourceResolver | Utility | Expands folders into file URIs, and checks the scheme and path of each URI. Plugins read the content with `read_source`. |
+| MarkdownPlugin | Plugin | Parses Markdown and plain text, generates embeddings with a local model (all-mpnet-base-v2), stores the Source Pointer, and registers `semantic_search`. |
+| DocumentRetrievalPlugin | Plugin | Dedicated to fetching full source context from either the DB or the live URI pointer. Registers `get_full_document`, `get_document_segments` and `retrieve_documents`. |
 
 ## Data Flow
 
 ### Ingestion Flow
 1. User or script submits a list of one or more URIs (file paths, web URLs, etc.).
-2. `IngestionPipeline` creates a single `ResourceBundle` object containing the underlying URIs.
-3. `IngestionPipeline` passes the bundle to the `PluginRegistry`.
-4. `PluginRegistry` iterates through all active plugins (e.g., `MarkdownPlugin`), broadcasting the `.process_bundle(bundle)` event.
-5. `MarkdownPlugin` uses a `ResourceResolver` to fetch the markdown text for relevant URIs, chunks it, and creates vectors.
-6. `MarkdownPlugin` calls `StorageAdapter` to insert the vector embeddings and the Source Pointers (URIs).
+2. `IngestionPipeline` uses the `ResourceResolver` to expand folders and check the URIs. One that can't be used is listed in `failures`, and the others go on.
+3. `IngestionPipeline` asks the `PluginRegistry` which processors (e.g., `MarkdownPlugin`) are enabled for the semantic types.
+4. `IngestionPipeline` creates an `IngestionBundle` for each of them, with only the URIs whose media type it takes, and calls its `.process_bundle(bundle)`.
+5. `MarkdownPlugin` uses `read_source` to fetch the text of each URI, and splits it into paragraphs.
+6. `MarkdownPlugin` stores the Source Pointer (URI) with `save_parent`, and each paragraph and its vector with `write_record`. Both write through the `StorageAdapter`.
 
 ### Retrieval Flow
 1. AI Client calls `mcp_call("semantic_search", {"query": "how do I configure AWS"})`.
 2. `MCPGateway` routes the tool call down to the registered `MarkdownPlugin`.
-3. `MarkdownPlugin` vectorizes the query and calls `StorageAdapter` to perform an ANN query in SQLite.
-4. `MarkdownPlugin` returns summarized snippets with their associated URIs to the AI Client.
+3. `MarkdownPlugin` vectorizes the query and calls `StorageAdapter` to perform a KNN query in the SQLite database of each tenant.
+4. `MarkdownPlugin` returns the paragraphs it found, as stored, with their associated URIs to the AI Client.
 5. AI Client determines it needs the full context, so it calls `mcp_call("get_full_document", {"uri": "file:///path/to/docs.md"})`.
-6. `MCPGateway` routes to `DocumentRetrievalPlugin`, which uses the `ResourceResolver` to fetch the real-time contents from the remote/local URI (or embedded DB if flagged for local storage) and returns it.
+6. `MCPGateway` routes to `DocumentRetrievalPlugin`, which answers only for a URI that something is stored under. It reads a file or web page that was ingested by reference live from its URI. Anything else comes from the DB: text that was sent in, a text that the plugin kept, and records that callers submitted.
 
 ## API Contracts
 
 **MCP Tools (Exposed by MarkdownPlugin):**
-- `semantic_search(query: str, limit: int = 5) -> List[SearchResult]`
-- `get_full_document(document_id: str) -> str`
+- `semantic_search(query?: str, limit: int = 5, plugins?, record_types?, metadata_filters?, tenant_ids?) -> List[SearchResult]`. Without a query, it ranks the records by their score.
+
+**MCP Tools (Exposed by DocumentRetrievalPlugin):**
+- `get_full_document(uri: str, tenant_id: str = "default") -> List[str]`, one text for each thing stored under the URI.
+- `get_document_segments` and `retrieve_documents`: see `src/team_mind_mcp/retrieval.py`.
 
 ## Trade-offs & Decisions
 
@@ -74,6 +77,6 @@ Implementation tasks in recommended order:
 
 ### Task 5: Document Retrieval Plugin
 - Implement the dedicated retrieval plugin.
-- Setup `ResourceResolver` to abstract fetching from DB vs local file vs network URI.
+- Set up fetching from DB vs local file vs network URI.
 - Expose the full document fetch tool.
 - *Stories:* STORY-005

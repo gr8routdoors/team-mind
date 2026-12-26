@@ -39,7 +39,7 @@ caller → submit_structured(records=[{record_type, payload, uri, reliability_hi
        → return per-record results (written doc_id | errors)
 ```
 
-No new subscription mechanism, no plugin write-hook, **no separate validation step** — validation lives inside `write_record`. Rejection is **strict per record** (an invalid record returns structured errors and writes nothing) and **best-effort across the batch** (valid records still land, whether a sibling was malformed, invalid, or failed while being stored; an item that lacks a field required by the tool's input schema is refused by the MCP layer, with its whole call) — matching `ingest_documents`. `submit_structured` is a thin external caller of `write_record`; the pipeline logic above is nearly all of it.
+No new subscription mechanism, no plugin write-hook, **no separate validation step** — validation lives inside `write_record`. Rejection is **strict per record** (an invalid record returns structured errors and writes nothing) and **best-effort across the batch** (valid records still land, whether a sibling was malformed, invalid, or failed while being stored) — matching `ingest_documents`. `submit_structured` is a thin external caller of `write_record`; the pipeline logic above is nearly all of it.
 
 ## The canonical write path (plugin toolkit)
 
@@ -52,14 +52,16 @@ def write_record(
     *, spec: RecordTypeSpec, reliability_hint: float | None = None,
     context: IngestionContext | None = None, parent_id: int | None = None,
     semantic_type: str | None = None, media_type: str | None = None,
-    plugin_version: str | None = None,
+    plugin_version: str | None = None, vector: list[float] | None = None,
 ) -> int:
     """Canonical record write. Owns, in order:
        - VALIDATION: validate_record(payload, spec.schema) ALWAYS; REJECT on failure (nothing written).
                      The single validation choke point — every record type declares a schema.
-       - embedding: derive text from spec.embed_source (if declared) and embed; else no vector
+       - embedding: derive text from spec.embed_source (if declared) and embed; else no vector.
+                    A `vector` that the caller made from that text beforehand is stored instead.
        - content_hash over the payload
        - reliability seeding ladder: reliability_hint -> spec.default_reliability -> 0.0  (SPEC-007)
+         (one outside 0.0 to 1.0 is refused and nothing is written)
        - idempotency: update the row with the same (uri, plugin, record_type), else insert.
          `context` only picks among matching rows. An update keeps doc_id and the weight row.
        - store the payload 1:1 as the metadata sub-document: save_payload / update_payload
@@ -70,15 +72,15 @@ def write_record(
     """
 ```
 
-**Validation is universal, for free.** Because `write_record` is the one write path, *every* record — pushed externally via `submit_structured` **or** written by a plugin refining raw input — is validated against its record type's published schema. Every record type has an enforced schema, so no path can write garbage, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no weight row: the plugin validates its payload with `validate_record` and stores it with `save_parent`. Both the framework (push) and any plugin (raw/meta) call `write_record` — a single, evolvable, self-validating write contract.
+**Validation is universal, for free.** Because everything that ships writes through `write_record`, *every* record — pushed externally via `submit_structured` **or** written by a plugin refining raw input — is validated against its record type's published schema. Every record type has a schema, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no weight row: the plugin validates its payload with `validate_record` and stores it with `save_parent`. The storage methods below `write_record` validate nothing, so a plugin that calls `save_payload` itself bypasses the check. Both the framework (push) and any plugin (raw/meta) call `write_record` — a single, evolvable, self-validating write contract.
 
-**Enforcement is mandatory — no opt-out.** Every record type declares a JSON Schema and every write is validated. We are pre-release with no published plugins, so there is no legacy to grandfather; and MongoDB's `$jsonSchema` will enforce at the store anyway, so enforcing at the framework now avoids a jarring change for future adopters. Registration **rejects a record type whose schema is missing, empty, invalid, or not `"type": "object"` at its root** (a bare property map is legal JSON Schema that validates nothing). The existing MarkdownPlugin is brought into compliance as part of this spec (real schemas; `metadata` aligned to payload-only). `submittable` is a *separate* axis — it controls only external push exposure, not whether validation happens.
+**Enforcement is mandatory — no opt-out.** Every record type declares a JSON Schema and every `write_record` call validates against it. We are pre-release with no published plugins, so there is no legacy to grandfather; and MongoDB's `$jsonSchema` will enforce at the store anyway, so enforcing at the framework now avoids a jarring change for future adopters. Registration **rejects a record type whose schema is missing, empty, invalid, or not `"type": "object"` at its root** (a bare property map is legal JSON Schema that validates nothing). The existing MarkdownPlugin is brought into compliance as part of this spec (real schemas; `metadata` aligned to payload-only). `submittable` is a *separate* axis — it controls only external push exposure, not whether validation happens.
 
 ## Embedding on the push path
 
 The record type declares an optional **embed source** — the field path(s) whose text is vectorized:
 
-- `spec.embed_source` set → `write_record` embeds that text; the record is vector-searchable.
+- `spec.embed_source` set → `write_record` embeds that text; the record is vector-searchable. On the push path the pipeline embeds it beforehand in a thread and passes the `vector`, so that the server can answer others meanwhile.
 - `spec.embed_source` absent → no vector; the record is a metadata-only document, still findable via SPEC-010 metadata search.
 
 This keeps the framework able to write directly (no plugin logic needed). Push→parent/segment fan-out is **out of scope for v1** — a pushed record is one stored record.
@@ -103,9 +105,10 @@ This keeps the framework able to write directly (no plugin logic needed). Push�
             "record_type":     { "type": "string", "description": "The refined record type (routing key)." },
             "payload":         { "type": "object", "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document." },
             "uri":             { "type": "string", "description": "Identity key for idempotency / updates." },
-            "reliability_hint":{ "type": "number", "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding." }
+            "reliability_hint":{ "type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding." }
           },
-          "required": ["record_type", "payload", "uri"]
+          "required": ["record_type", "payload", "uri"],
+          "additionalProperties": false
         }
       },
       "tenant_id": { "type": "string", "description": "Tenant for the batch (default: 'default')." }
@@ -114,6 +117,8 @@ This keeps the framework able to write directly (no plugin logic needed). Push�
   }
 }
 ```
+
+The schema above tells callers what to send. The gateway enforces it on the call as a whole, but leaves the items of `records` (and of `uris` and `documents` in `ingest_documents`) to be judged one by one, so a malformed item does not refuse its siblings. An option that the schema doesn't name, such as a misspelled one, is refused at both levels.
 
 **Batch, matching `ingest_documents`.** Each record is validated and written independently; the response is a **per-record result** list (written `doc_id`, or the errors for a record that was not written). A single record is a one-element list.
 
@@ -129,7 +134,7 @@ Two batch semantics, decided and fixed (for ADR-011):
 class RecordTypeSpec:
     name: str
     description: str
-    schema: dict = field(default_factory=dict)     # MANDATORY JSON Schema — enforced on every write
+    schema: dict = field(default_factory=dict)     # MANDATORY JSON Schema — enforced by write_record
     plugin: str = ""
     decay_half_life_days: float | None = None
     default_reliability: float | None = None        # existing — middle rung of the reliability ladder
@@ -137,7 +142,7 @@ class RecordTypeSpec:
     embed_source: list[str] | None = None            # NEW — field path(s) to vectorize; None = metadata-only
 ```
 
-`schema` is a **mandatory** JSON Schema, enforced on **every** write regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema for every record type, and envelope-field declarations for `submittable` ones. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
+`schema` is a **mandatory** JSON Schema, enforced on **every** `write_record` call regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema and a `default_reliability` outside 0.0 to 1.0 for every record type. For `submittable` ones it also rejects envelope-field declarations. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
 
 ### Validator
 
@@ -150,7 +155,7 @@ A single function, called **inside `write_record`** — not a separate pipeline 
 
 ## Raw content by-value (one story, folded in)
 
-A small adjacent capability: let a caller supply text inline instead of a URL. `ingest_documents` takes a `documents` array beside `uris`, whose items may carry `{uri, content, media_type}`; when `content` is present the processor uses it directly (no fetch), else it fetches by reference as before. `media_type` is required when `content` is present. One `uri` with two different sources is rejected, and an inline item that no enabled processor accepts is reported as not stored. Everything downstream — decode, interpret, write — is unchanged and stays **in the plugin** (decoding uses standard Python libraries; there is no framework decoder). This is roughly a few lines threaded through the bundle, hence a story here rather than its own spec.
+A small adjacent capability: let a caller supply text inline instead of a URL. `ingest_documents` takes a `documents` array beside `uris`, whose items may carry `{uri, content, media_type}`; when `content` is present the processor uses it directly (no fetch), else it fetches by reference as before. `media_type` is required when `content` is present. One `uri` with two different sources is rejected, and an item that no enabled processor accepts is reported as not stored. Each item is judged by itself, so a rejected one is named in the reply with the reason and does not stop the others. The caller may hold the only other copy, so the pipeline keeps inline text whole, under `_sent_text` in the metadata of the document that the processor stored, until a newer text or the source's own content takes its place, and `get_full_document` returns it from there. Everything downstream — decode, interpret, write — is unchanged and stays **in the plugin** (decoding uses standard Python libraries; there is no framework decoder). This is roughly a few lines threaded through the bundle, hence a story here rather than its own spec.
 
 ## Reliability seeding (SPEC-007 passthrough)
 
@@ -163,7 +168,7 @@ The resolved value is passed as `initial_score` on insert, seeding `doc_weights.
 ## Storage & Serialization — `metadata` is 1:1 with the payload
 
 - **Envelope fields** — `uri`, `id`, `record_type`, `plugin`, `content_hash`, `plugin_version`, `semantic_type`, `media_type`, `parent_id` (+ vector, weights) — live on the **containing record** (columns today, Mongo top-level fields later).
-- **`metadata`** is the **sub-document**, stored **1:1 with the validated payload** (`json.dumps` into the `metadata` column; a nested sub-document in Mongo).
+- **`metadata`** is the **sub-document**, stored **1:1 with the validated payload** (`json.dumps` into the `metadata` column; a nested sub-document in Mongo). One key can come on top of the payload: `_sent_text`, which the pipeline adds when a document's text was sent by value.
 
 A record type's **JSON Schema describes exactly the `metadata` sub-document**. At Mongo scale it can be translated to a `$jsonSchema` validator (ADR-011 §1 lists what has to be translated). No storage-schema change; the only binary in the store remains the embedding vector.
 

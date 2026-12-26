@@ -12,7 +12,7 @@ import pytest
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.server import RecordTypeSpec
 from team_mind_mcp.ingestion import IngestionContext
-from team_mind_mcp.embedding import mock_embed
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.toolkit import write_record, RecordValidationError
 
 
@@ -45,7 +45,7 @@ def _embedding(adapter: StorageAdapter, doc_id: int) -> bytes | None:
 
 
 def _packed(text: str) -> bytes:
-    vector = mock_embed(text)
+    vector = embed_text(text)
     return struct.pack(f"{len(vector)}f", *vector)
 
 
@@ -97,12 +97,59 @@ def test_ac001_valid_payload_written_with_vector_and_metadata_1to1(storage):
     # And a vector was computed from the summary field (doc is vector-retrievable)
     assert _count(storage, "vec_documents") == 1
     results = storage.retrieve_by_vector_similarity(
-        mock_embed(payload["summary"]), limit=5
+        embed_text(payload["summary"]), limit=5
     )
     assert doc_id in [r["id"] for r in results]
 
     # And a weight row was created
     assert _count(storage, "doc_weights") == 1
+
+
+@pytest.mark.parametrize(
+    "hint, default, named",
+    [
+        (-0.1, None, "reliability_hint"),
+        (1.1, 0.5, "reliability_hint"),
+        (float("nan"), None, "reliability_hint"),
+        (None, 50, "default_reliability"),
+    ],
+)
+def test_a_reliability_outside_the_range_writes_nothing(storage, hint, default, named):
+    # Given a payload that fits its record type
+    payload = {"summary": "a sound fact"}
+
+    # When it is written with a hint or a default that is out of range
+    with pytest.raises(ValueError, match=f"{named} has to be a number from 0.0 to 1.0"):
+        write_record(
+            storage,
+            "fact",
+            payload,
+            "uri://fact",
+            "default",
+            spec=_embed_spec(default_reliability=default),
+            reliability_hint=hint,
+        )
+
+    # Then nothing was written
+    assert _count(storage, "documents") == 0
+
+
+@pytest.mark.parametrize("hint", [0, 1])
+def test_the_ends_of_the_reliability_range_are_accepted(storage, hint):
+    # Given a payload that fits its record type
+    # When it is written with the lowest or the highest hint
+    doc_id = write_record(
+        storage,
+        "fact",
+        {"summary": "a sound fact"},
+        "uri://fact",
+        "default",
+        spec=_embed_spec(),
+        reliability_hint=hint,
+    )
+
+    # Then the hint is its starting score
+    assert _usage_score(storage, doc_id) == hint
 
 
 # AC-002: Invalid payload writes nothing
@@ -569,3 +616,23 @@ def test_update_metadata_keeps_the_vector_by_default(storage):
 
     # Then the vector is still there
     assert _embedding(storage, doc_id) == _packed("a")
+
+
+def test_a_vector_made_beforehand_is_stored_as_it_is(storage, monkeypatch):
+    # Given a plugin that already made the vector, and a model that is gone
+    vector = embed_text("Made in a batch.")
+    monkeypatch.setenv("TEAM_MIND_MODEL_DIR", "/nowhere")
+
+    # When it writes the record with that vector
+    doc_id = write_record(
+        storage,
+        "fact",
+        {"summary": "Made in a batch."},
+        "x://1",
+        "default",
+        spec=_embed_spec(),
+        vector=vector,
+    )
+
+    # Then the vector is stored, and nothing was embedded again
+    assert _embedding(storage, doc_id) == struct.pack("768f", *vector)

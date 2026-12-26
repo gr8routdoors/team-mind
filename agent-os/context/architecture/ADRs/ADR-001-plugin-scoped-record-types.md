@@ -22,21 +22,21 @@ The immediate trigger was designing a travel agent plugin that needs to store us
 
 ## Decision
 
-We introduce **doctypes** — plugin-scoped document type declarations that serve as data contracts between plugins.
+We introduce **record types** — plugin-scoped document type declarations that serve as data contracts between plugins.
 
 ### Core design:
 
-1. **`DoctypeSpec` dataclass** — Each plugin declares the document types it produces via a `doctypes` property, including a name, description, and advisory JSON schema.
+1. **`RecordTypeSpec` dataclass** — Each plugin declares the document types it produces via a `record_types` property, including a name, description, and advisory JSON schema.
 
-2. **Plugin-scoped namespacing** — Doctypes are namespaced as `{plugin}:{doctype}` (e.g., `markdown_plugin:markdown_chunk`). There are no global/shared doctype names.
+2. **Plugin-scoped namespacing** — Record types are namespaced as `{plugin}:{record_type}` (e.g., `markdown_plugin:markdown_chunk`). There are no global/shared record type names.
 
-3. **First-class storage columns** — `plugin` and `doctype` become indexed columns on the `documents` table (promoted from buried-in-metadata to queryable columns).
+3. **First-class storage columns** — `plugin` and `record_type` become indexed columns on the `documents` table (promoted from buried-in-metadata to queryable columns).
 
-4. **List-based filtering everywhere** — Every surface that accepts a plugin or doctype filter accepts a `list[str]`. This applies uniformly from `StorageAdapter.retrieve_by_vector_similarity()` through `PluginRegistry` catalog methods to MCP tools (`semantic_search`, `list_doctypes`). Single-value filtering is just a list of one.
+4. **List-based filtering everywhere** — Every surface that accepts a plugin or record type filter accepts a `list[str]`. This applies from `StorageAdapter.retrieve_by_vector_similarity()` to the MCP tools (`semantic_search`, `list_record_types`). The lookups on `PluginRegistry` are not filters, and take one name. Single-value filtering is just a list of one.
 
-5. **Discovery MCP tool** — A `list_doctypes` tool exposes the doctype catalog to connected AI clients, enabling self-describing knowledge bases.
+5. **Discovery MCP tool** — A `list_record_types` tool exposes the record type catalog to connected AI clients, enabling self-describing knowledge bases.
 
-6. **Advisory schemas** — Doctype schemas describe the expected shape of metadata but are not enforced on write. Enforcement is deferred to the Librarian pipeline (Phase 2).
+6. **Advisory schemas** — Record type schemas describe the expected shape of metadata but are not enforced on write. Enforcement is deferred to the Librarian pipeline (Phase 2).
 
 ## Alternatives Considered
 
@@ -49,9 +49,9 @@ Each plugin would own its own SQLite table(s).
 - The StorageAdapter API would become plugin-aware (leaky abstraction).
 - Adding a new plugin would mean DDL changes, not just data.
 
-### 2. Global/shared doctype names (no plugin namespacing)
+### 2. Global/shared record type names (no plugin namespacing)
 
-Any plugin could emit documents with doctype `"user_interest"` and consumers would query by doctype alone.
+Any plugin could emit documents with record type `"user_interest"` and consumers would query by record type alone.
 
 **Rejected because:**
 - At scale, uncoordinated teams would collide on names.
@@ -67,7 +67,7 @@ Validate metadata against the declared JSON schema before saving.
 - The Librarian (Phase 2) is the natural place for validation — it already sits in the ingestion pipeline as a quality gate.
 - Advisory schemas give consumers enough to work with without blocking producers.
 
-### 4. Single-value filters on MCP tools (pass one plugin or doctype)
+### 4. Single-value filters on MCP tools (pass one plugin or record type)
 
 MCP tools would accept a single string filter, not lists.
 
@@ -80,17 +80,17 @@ MCP tools would accept a single string filter, not lists.
 
 ### Positive
 
-- **Cross-plugin data access** becomes a first-class capability. Tool plugins can query by doctype across all plugins without coupling to specific implementations.
-- **Self-describing knowledge base.** AI agents can call `list_doctypes` to discover what data exists and adapt their queries accordingly.
+- **Cross-plugin data access** becomes a first-class capability. Tool plugins can query by record type across all plugins without coupling to specific implementations.
+- **Self-describing knowledge base.** AI agents can call `list_record_types` to discover what data exists and adapt their queries accordingly.
 - **Clean ownership model.** Every document row has an explicit owner (`plugin` column). No ambiguity about who produced what.
-- **Efficient queries.** Indexed `plugin`/`doctype` columns with `IN` clauses are fast in SQLite. Composite index on `(plugin, doctype)` covers the common combined filter case.
-- **Backward compatible.** The `doctypes` property is optional — existing plugins that don't declare doctypes continue to work.
+- **Efficient queries.** Indexed `plugin`/`record_type` columns with `IN` clauses are fast in SQLite. Composite index on `(plugin, record_type)` covers the common combined filter case.
+- **Backward compatible.** The `record_types` property is optional — existing plugins that don't declare record types continue to work.
 
 ### Negative
 
-- **Breaking change to `save_payload`.** The signature gains required `plugin` and `doctype` parameters. All existing callers (MarkdownPlugin) must be updated. Mitigated by the small surface area (currently one plugin writes to storage).
+- **Breaking change to `save_payload`.** The signature gains required `plugin` and `record_type` parameters. All existing callers (MarkdownPlugin) must be updated. Mitigated by the small surface area (currently one plugin writes to storage).
 - **Advisory schemas may mislead.** Consumers might assume metadata matches the declared schema when it doesn't. Mitigated by documenting schemas as advisory and planning enforcement for Phase 2.
-- **Schema evolution not addressed.** If a plugin changes its doctype schema across versions, existing documents don't match the new schema. Deferred — this is a versioning problem for a future ADR.
+- **Schema evolution not addressed.** If a plugin changes its record type schema across versions, existing documents don't match the new schema. Deferred — this is a versioning problem for a future ADR.
 
 ### Neutral
 
@@ -103,7 +103,7 @@ See SPEC-002 for full stories and acceptance criteria. Key files affected:
 
 | File | Change |
 |------|--------|
-| `server.py` | `DoctypeSpec` dataclass, `doctypes` property on base classes, catalog methods on `PluginRegistry` |
-| `storage.py` | `plugin`/`doctype` columns, indexes, updated `save_payload` and `retrieve_by_vector_similarity` signatures |
-| `markdown.py` | Declare `markdown_chunk` doctype, pass plugin/doctype on save, accept filters on `semantic_search` |
-| New: `discovery.py` | `DoctypeDiscoveryPlugin` exposing `list_doctypes` MCP tool |
+| `server.py` | `RecordTypeSpec` dataclass, `record_types` property on base classes, catalog methods on `PluginRegistry` |
+| `storage.py` | `plugin`/`record_type` columns, indexes, updated `save_payload` and `retrieve_by_vector_similarity` signatures |
+| `markdown.py` | Declare `markdown_chunk` record type, pass plugin/record type on save, accept filters on `semantic_search` |
+| New: `discovery.py` | `DoctypeDiscoveryPlugin` exposing `list_record_types` MCP tool |

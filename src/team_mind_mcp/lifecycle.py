@@ -1,6 +1,11 @@
+import contextlib
 import importlib
+import inspect
 import json
 import logging
+from typing import Any
+
+from jsonschema import Draft202012Validator
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import (
     ToolProvider,
@@ -12,6 +17,19 @@ from team_mind_mcp.server import (
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 logger = logging.getLogger(__name__)
+
+# The options of register_plugin that say what a processor receives.
+_TYPE_OPTIONS = ("semantic_types", "supported_media_types")
+_LIST_OF_NAMES = {"type": "array", "items": {"type": "string"}}
+_EVENT_FILTER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "plugins": _LIST_OF_NAMES,
+        "record_types": _LIST_OF_NAMES,
+        "semantic_types": _LIST_OF_NAMES,
+    },
+    "additionalProperties": False,
+}
 
 
 class PluginLoader:
@@ -45,32 +63,7 @@ class PluginLoader:
                 f"Class '{class_name}' not found in module '{module_name}'."
             )
 
-        # Try to instantiate with storage, then config, then no args
-        try:
-            if storage is not None and config is not None:
-                return cls(storage=storage, **config)
-            elif storage is not None:
-                return cls(storage)
-            elif config is not None:
-                return cls(**config)
-            else:
-                return cls()
-        except TypeError:
-            # Fallback: try with no args
-            return cls()
-
-    @staticmethod
-    def apply_event_filter(plugin, event_filter_json: dict | None) -> None:
-        """Apply a serialized EventFilter to an observer plugin."""
-        if event_filter_json is None or not isinstance(plugin, IngestObserver):
-            return
-        ef = EventFilter(
-            plugins=event_filter_json.get("plugins"),
-            record_types=event_filter_json.get("record_types"),
-            semantic_types=event_filter_json.get("semantic_types"),
-        )
-        # Store the filter on the instance for observers that use default property
-        plugin._event_filter_override = ef
+        return _instantiate(cls, storage, config or {})
 
     @staticmethod
     def get_plugin_type(plugin) -> str:
@@ -83,6 +76,31 @@ class PluginLoader:
         if isinstance(plugin, IngestObserver):
             types.append("ingest_observer")
         return ",".join(types) if types else "unknown"
+
+
+def _stored_event_filter(plugin_name: str, stored: dict | None) -> EventFilter | None:
+    """The filter that was given when a plugin was added, or None if there is none.
+
+    A filter stored by an earlier version may hold anything. One that can't be
+    understood counts as none, because it could otherwise let every event through.
+    """
+    if stored is None:
+        return None
+    # SPEC-009 renamed doctypes to record types.
+    renamed = {
+        "record_types" if name == "doctypes" else name: value
+        for name, value in stored.items()
+        if value is not None
+    }
+    if Draft202012Validator(_EVENT_FILTER_SCHEMA).is_valid(renamed):
+        return EventFilter(**renamed)
+    logger.warning(
+        "The stored event filter of plugin '%s' is not used, because it can't be "
+        "understood: %s",
+        plugin_name,
+        stored,
+    )
+    return None
 
 
 class LifecyclePlugin(ToolProvider):
@@ -100,7 +118,11 @@ class LifecyclePlugin(ToolProvider):
         return [
             Tool(
                 name="register_plugin",
-                description="Dynamically register a new plugin from a Python module path.",
+                description=(
+                    "Dynamically register a new plugin from a Python module path. "
+                    "Call it again for a registered plugin with other semantic_types "
+                    "or supported_media_types to change those. Give the same config."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -113,8 +135,14 @@ class LifecyclePlugin(ToolProvider):
                             "description": "Optional plugin-specific configuration.",
                         },
                         "event_filter": {
-                            "type": "object",
-                            "description": "Optional event subscription filter with 'plugins' and/or 'record_types' lists.",
+                            **_EVENT_FILTER_SCHEMA,
+                            "description": (
+                                "For an observer: hear only of records from "
+                                "these plugins, of these record types, with any "
+                                "of these semantic types. A field that is left out "
+                                "lets everything through. Takes the place of the "
+                                "filter that the plugin declares."
+                            ),
                         },
                         "semantic_types": {
                             "type": "array",
@@ -124,7 +152,12 @@ class LifecyclePlugin(ToolProvider):
                         "supported_media_types": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Override the media types this plugin accepts (optional; plugin declares via property).",
+                            "minItems": 1,
+                            "description": (
+                                "For a processor: receive only files of these media "
+                                "types, in place of those the plugin declares. "
+                                "'text/*' stands for every text type."
+                            ),
                         },
                     },
                     "required": ["module_path"],
@@ -132,7 +165,10 @@ class LifecyclePlugin(ToolProvider):
             ),
             Tool(
                 name="unregister_plugin",
-                description="Unregister a dynamically loaded plugin by name.",
+                description=(
+                    "Unregister a plugin by name. Its data stays. A core plugin is "
+                    "back after a restart."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -146,7 +182,10 @@ class LifecyclePlugin(ToolProvider):
             ),
             Tool(
                 name="list_plugins",
-                description="List all registered plugins and their status.",
+                description=(
+                    "List all registered plugins and their status. One that processes "
+                    "documents is enabled once it has semantic types to receive."
+                ),
                 inputSchema={"type": "object", "properties": {}},
             ),
         ]
@@ -173,19 +212,34 @@ class LifecyclePlugin(ToolProvider):
         # Load and instantiate
         plugin = PluginLoader.load(module_path, storage=self.storage, config=config)
 
-        # Check for duplicate
+        if event_filter is not None and not isinstance(plugin, IngestObserver):
+            raise ValueError(
+                f"Plugin '{plugin.name}' is not an observer, so it takes no "
+                "event_filter."
+            )
+        for option in _TYPE_OPTIONS:
+            if option in arguments and not isinstance(plugin, IngestProcessor):
+                raise ValueError(
+                    f"Plugin '{plugin.name}' processes no files, so it takes no "
+                    f"{option}."
+                )
+
         if (
             plugin.name in self.registry._tool_providers
             or any(p.name == plugin.name for p in self.registry._ingest_processors)
             or any(o.name == plugin.name for o in self.registry._ingest_observers)
         ):
-            raise ValueError(f"Plugin '{plugin.name}' is already registered.")
-
-        # Apply event filter if observer
-        PluginLoader.apply_event_filter(plugin, event_filter)
+            return self._change_types(plugin, arguments)
 
         # Register
-        self.registry.register(plugin, semantic_types=semantic_types)
+        self.registry.register(
+            plugin,
+            semantic_types=semantic_types,
+            supported_media_types=supported_media_types,
+            event_filter=(
+                EventFilter(**event_filter) if event_filter is not None else None
+            ),
+        )
 
         # Persist
         plugin_type = PluginLoader.get_plugin_type(plugin)
@@ -212,6 +266,51 @@ class LifecyclePlugin(ToolProvider):
         }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
+    def _change_types(self, plugin: Any, arguments: dict) -> list[TextContent]:
+        """Give a registered processor the types it is registered with now.
+
+        Options that are left out stay as they are. The config counts as left out
+        when it is empty.
+
+        Raises:
+            ValueError: If there is nothing to change, or something else to change.
+        """
+        registered = f"Plugin '{plugin.name}' is already registered."
+        records = self.storage.get_enabled_plugin_records()
+        record = next((r for r in records if r["plugin_name"] == plugin.name), None)
+        if record is None or record["module_path"] != arguments["module_path"]:
+            raise ValueError(registered)
+        changed = {
+            option
+            for option in ("config", "event_filter", *_TYPE_OPTIONS)
+            if option in arguments and arguments[option] != record[option]
+        }
+        if not arguments.get("config"):
+            changed.discard("config")
+        if not changed:
+            raise ValueError(registered)
+        fixed = sorted(changed.difference(_TYPE_OPTIONS))
+        if fixed:
+            raise ValueError(
+                f"{registered} To change its {' and '.join(fixed)}, unregister it "
+                "first. Its data stays."
+            )
+
+        types = {
+            option: arguments.get(option, record[option]) for option in _TYPE_OPTIONS
+        }
+        self.storage.save_plugin_record(
+            plugin_name=plugin.name,
+            plugin_type=record["plugin_type"],
+            module_path=record["module_path"],
+            config=record["config"],
+            event_filter_json=record["event_filter"],
+            **types,
+        )
+        self.registry.set_processor_types(plugin.name, **types)
+        result = {"status": "updated", "plugin_name": plugin.name, **types}
+        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
     async def _unregister(self, arguments: dict) -> list[TextContent]:
         plugin_name = arguments.get("plugin_name")
         if not plugin_name:
@@ -227,6 +326,13 @@ class LifecyclePlugin(ToolProvider):
         }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
+    def _status(self, plugin: Any) -> dict[str, Any]:
+        """Whether the plugin is enabled, and what a processor is enabled for."""
+        if not isinstance(plugin, IngestProcessor):
+            return {"enabled": True}
+        semantic_types = self.registry.get_semantic_types(plugin)
+        return {"enabled": bool(semantic_types), "semantic_types": semantic_types}
+
     async def _list(self) -> list[TextContent]:
         plugins = []
 
@@ -239,6 +345,7 @@ class LifecyclePlugin(ToolProvider):
                     "name": pname,
                     "plugin_type": PluginLoader.get_plugin_type(provider),
                     "tools": tools,
+                    **self._status(provider),
                     "source": "runtime",
                 }
             )
@@ -251,6 +358,7 @@ class LifecyclePlugin(ToolProvider):
                         "name": proc.name,
                         "plugin_type": PluginLoader.get_plugin_type(proc),
                         "tools": [],
+                        **self._status(proc),
                         "source": "runtime",
                     }
                 )
@@ -258,12 +366,13 @@ class LifecyclePlugin(ToolProvider):
 
         for obs in self.registry._ingest_observers:
             if obs.name not in seen:
-                ef = obs.event_filter
+                ef = self.registry.get_event_filter(obs)
                 plugins.append(
                     {
                         "name": obs.name,
                         "plugin_type": PluginLoader.get_plugin_type(obs),
                         "tools": [],
+                        **self._status(obs),
                         "event_filter": {
                             "plugins": ef.plugins,
                             "record_types": ef.record_types,
@@ -277,6 +386,60 @@ class LifecyclePlugin(ToolProvider):
                 seen.add(obs.name)
 
         return [TextContent(type="text", text=json.dumps(plugins, indent=2))]
+
+
+def _storage_arguments(
+    signature: inspect.Signature, config: dict, storage: TenantStorageManager
+) -> tuple[tuple, dict]:
+    """How a plugin's constructor takes the storage: by position, by name or not at all.
+
+    The storage goes to the parameter ``storage``. If there is none, it goes to the
+    first parameter, unless that is optional or is in the config. A class that takes
+    any keyword then gets it as ``storage``, because it may pass that on.
+    """
+    parameters = signature.parameters.values()
+    kinds = {parameter.kind for parameter in parameters}
+    first = next(iter(parameters), None)
+    by_name = (), {"storage": storage}
+    if "storage" in signature.parameters:
+        return by_name
+    if first and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD):
+        if first.default is first.empty and first.name not in config:
+            return (storage,), {}
+    if inspect.Parameter.VAR_KEYWORD in kinds:
+        return by_name
+    if inspect.Parameter.VAR_POSITIONAL in kinds:
+        return (storage,), {}
+    return (), {}
+
+
+def _instantiate(cls: type, storage: TenantStorageManager | None, config: dict) -> Any:
+    """Create a plugin with its config, and with the storage if it takes that.
+
+    Raises:
+        ValueError: If the class doesn't take this config, or needs more.
+    """
+    if "storage" in config:
+        raise ValueError("A config can't have 'storage': Team Mind provides that.")
+    signature = inspect.signature(cls)
+    args, keywords = (), {}
+    if storage is not None:
+        args, keywords = _storage_arguments(signature, config, storage)
+    try:
+        signature.bind(*args, **keywords, **config)
+    except TypeError as error:
+        raise ValueError(
+            f"The config of {cls.__name__} doesn't fit ({error}): it was given "
+            f"{sorted(config) or 'none'}, and the class takes {signature}."
+        ) from error
+    try:
+        return cls(*args, **keywords, **config)
+    except TypeError:
+        if keywords and "storage" not in signature.parameters:
+            # It takes any keyword, but may pass them to a class without a storage.
+            with contextlib.suppress(TypeError):
+                return cls(**config)
+        raise
 
 
 def load_persisted_plugins(
@@ -298,8 +461,14 @@ def load_persisted_plugins(
                 storage=storage,
                 config=record.get("config"),
             )
-            PluginLoader.apply_event_filter(plugin, record.get("event_filter"))
-            registry.register(plugin, semantic_types=record.get("semantic_types"))
+            registry.register(
+                plugin,
+                semantic_types=record.get("semantic_types"),
+                supported_media_types=record.get("supported_media_types"),
+                event_filter=_stored_event_filter(
+                    record["plugin_name"], record.get("event_filter")
+                ),
+            )
             loaded += 1
             logger.info(f"Loaded persisted plugin: {record['plugin_name']}")
         except Exception as e:

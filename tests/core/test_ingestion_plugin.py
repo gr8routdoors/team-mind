@@ -35,4 +35,5 @@ async def test_mcp_ingestion_tool_call():
 
     # ResourceResolver skips missing files but doesn't crash the plugin tool response here
     assert len(response) == 1
-    assert "Failed to queue any items or no valid URIs found." in response[0].text
+    assert "Nothing was stored." in response[0].text
+    assert "missing.md" in response[0].text

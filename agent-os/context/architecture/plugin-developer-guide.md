@@ -28,14 +28,15 @@ You don't build these — they're shared infrastructure:
 - **The `documents` table** — A per-tenant table with columns: `id`, `uri`, `plugin`, `record_type`, `metadata` (JSON), plus `content_hash`, `plugin_version`, `semantic_type`, `media_type`, and `parent_id`. Your plugin writes rows tagged with your plugin name and record type. Other plugins can read your data by querying your record type.
 - **The `vec_documents` table** — Vector embeddings linked to document rows. Used for semantic (KNN) search.
 - **The `doc_weights` table** — Per-document relevance scores, decay configuration, and tombstone flag. Platform-managed.
+- **The `feedback_log` table** — Every feedback call, with its reason. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
-- **The `IngestionPipeline`** — Two-phase pipeline: broadcasts bundles to processors (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
+- **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
 - **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.storage`. Tools ask it for an adapter (see below).
 - **Cross-plugin queries** — Any plugin can query by `plugins` and/or `record_types` lists. If your data is useful to others, they can discover it via `list_record_types` and query it via `semantic_search`.
 
 ### Tenant Transparency
 
-**Plugins are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.storage` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.storage` — the pipeline and `TenantStorageManager` handle all tenant routing.
+**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.storage` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.storage` — the pipeline and `TenantStorageManager` handle all tenant routing.
 
 Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.storage` and nothing else.
 
@@ -52,7 +53,9 @@ class MyToolPlugin(ToolProvider):
         ...
 ```
 
-`get_adapter` raises `ValueError` for a tenant that does not exist. In the query examples below, `storage` is such an adapter.
+Get the adapter again after every `await`: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
+
+`get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
 
 ## Plugin Interfaces
 
@@ -127,6 +130,15 @@ class MyPlugin(ToolProvider):
         raise ValueError(f"Unknown tool: {name}")
 ```
 
+The gateway checks each call against your tool's `inputSchema`, and refuses one that doesn't fit before `call_tool` runs. An option that the schema doesn't name is refused too, so that a caller hears about a typo. If your tool takes options that it can't name, set `"additionalProperties": True` in the schema. The gateway can only tell for a schema that lists all its options under `properties`: one without `properties`, or with a keyword like `oneOf`, `allOf` or `$ref` beside it, is used as you wrote it.
+
+The check covers the items of a list too, so one bad item refuses the whole call. If your tool takes a batch and should answer for each item by itself, name that argument beside the tool's name, and check its items in `call_tool`:
+
+```python
+class MyPlugin(ToolProvider):
+    lists_judged_by_item = {"add_records": {"records"}}
+```
+
 ### IngestProcessor — Process incoming documents
 
 Processors receive raw URIs, do the heavy lifting (parsing, chunking, embedding), write to storage, and return `IngestionEvent` objects describing what they wrote.
@@ -180,16 +192,19 @@ class MyIngestionPlugin(IngestProcessor):
             if uri in bundle.contents:
                 content = bundle.contents[uri]
             else:
-                content = self._fetch(uri)
+                try:
+                    content = self._fetch(uri)
+                except (OSError, ValueError) as error:
+                    bundle.failures[uri] = str(error)  # The caller is told why.
+                    continue
             processed_uris.append(uri)
 
             # Pointer mode: store what search needs; the full content stays at
             # the source. For embedded mode, also carry the content itself:
             #   payload["local_payload"] = content
-            # Inline content has no source to go back to, so embed it.
+            # Inline content has no source to go back to, so the pipeline adds
+            # that for you.
             payload = {"summary": content[:200]}
-            if uri in bundle.contents:
-                payload["local_payload"] = content
 
             # Write through the canonical path. write_record validates the payload
             # against the schema, embeds embed_source, hashes, seeds reliability
@@ -272,7 +287,7 @@ When documents are ingested, the pipeline runs in two phases:
 
 ```
 Phase 1 — Processing (parallel):
-  Raw URIs → IngestionBundle → broadcast to all IngestProcessors
+  Raw URIs → IngestionBundle → routed to the matching IngestProcessors
   → Each processor writes documents, returns IngestionEvents
 
 Phase 2 — Observation (parallel, after Phase 1 completes):
@@ -280,7 +295,19 @@ Phase 2 — Observation (parallel, after Phase 1 completes):
   → Each observer reacts to what was written
 ```
 
-**Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor is different: if one raises, the whole ingestion call fails and no observer runs, although records already written stay.
+Records pushed with `submit_structured` skip the processors. The pipeline checks and stores them itself, and phase 2 is the same:
+
+```
+Phase 1 — Writing:
+  Records → each one checked against the schema of its record type
+  → Each valid one stored under the plugin that owns the record type
+
+Phase 2 — Observation: as above
+```
+
+**Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor that raises is logged too, and the caller is told which plugin failed and why. What the other processors stored still counts and still reaches the observers, but the failed one's events are lost, although records it had already written stay.
+
+**The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read or store, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough. Otherwise one that couldn't read it, or that raised, counts before one that had nothing to store.
 
 ## Storage: How Your Data Lives in the Database
 
@@ -306,9 +333,10 @@ The `documents` table is shared, but your data is yours:
 **Key points:**
 - The `plugin` column marks ownership. `write_record` takes it from `spec.plugin`, so set that to your plugin's `name`. The lower-level storage methods take it as `plugin=`.
 - The `record_type` column is whatever you declared in your `record_types` property. One plugin can have multiple record types.
-- The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is exactly the validated payload, 1:1.
+- The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is the validated payload, 1:1. The pipeline adds one key, `_sent_text`, to a document whose text was sent by value.
 - The `uri` column identifies the record. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).
 - **A record's identity is `(uri, plugin, record_type)`.** `write_record` keeps one record per identity: a second write to the same three updates the first. When one source yields several records of one type, give each its own URI (`file:///d.md#chunk-0`, `file:///d.md#chunk-1`).
+- **File URIs reach your processor percent-escaped**, as `Path.as_uri()` writes them (`file:///my%20notes.md`), also when they come with inline content. A caller may leave spaces and accents as they are, but has to write a `#`, `?` or `%` in a name as `%23`, `%3F` or `%25`. To open a file URI, use `path_from_uri` from `team_mind_mcp.file_uris`, not the text after `file://`.
 
 ## Querying Data (Yours or Other Plugins')
 
@@ -346,7 +374,9 @@ results = storage.retrieve_by_vector_similarity(
 #     AND json_extract(metadata, '$.league') = 'nfl'
 ```
 
-Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only).
+Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only). A value matches only a field of the same type, so `"3"` doesn't find the number 3.
+
+Callers can use the same filters in `semantic_search` and `retrieve_documents`. A `semantic_search` without a `query` ranks the records by their score.
 
 **Optional vector query:** `retrieve_by_vector_similarity` always needs a vector. To rank without one, call `retrieve_by_weight`, which takes the same filters, queries the `documents` table directly without a KNN join and ranks results by composite weight score (`usage_score * decay`) descending. All metadata, plugin, and record_type filters still apply.
 
@@ -359,7 +389,7 @@ This distinction determines what you should put in first-class columns vs. what 
 | **Purpose** | Framework routing, identity, system behavior | Domain-specific attributes for query-time filtering |
 | **Who controls** | Framework / pipeline | Your plugin |
 | **Examples** | `plugin`, `record_type`, `semantic_type`, `media_type` | `interest_category`, `league`, `destination`, `price_range` |
-| **How to filter** | Dedicated WHERE clause (fast, indexed) | `json_extract` (per-query) |
+| **How to filter** | `plugins` and `record_types` arguments (fast, indexed); there is no search filter on the other two | `json_extract` (per-query) |
 
 **The rule:** If the framework/pipeline needs it to make routing or identity decisions, it's a column. If only your plugin's consumers need it at query time for filtering, it belongs in `metadata`.
 
@@ -370,10 +400,12 @@ SPEC-008 (ADR-007) introduces three distinct type concepts. If you're building a
 | Type | What it answers | Set by | Example |
 |------|----------------|--------|---------|
 | **Semantic type** | "What does this data *mean*?" | Ingestion caller | `architecture_docs`, `payment_service` |
-| **Media type** | "How is this data *encoded*?" | Plugin (auto-detected) | `text/markdown`, `text/x-java` |
+| **Media type** | "How is this data *encoded*?" | File extension, or the caller for text sent by value | `text/markdown`, `text/x-java` |
 | **Record type** | "What did the plugin *produce*?" | Plugin, at write time | `markdown_chunk`, `code_signature` |
 
 Previously called `doctype`, record type is the plugin-scoped output concept. Semantic type and media type are new columns on `documents` added in SPEC-008.
+
+The first two are independent: one semantic type can hold several media types. `payment_service` might be given `design.md` (`text/markdown`), `Payment.java` (`text/x-java`) and `rates.json` (`application/json`). Each processor registered for `payment_service` gets only the items whose media type it supports.
 
 Keep these distinct when you author record types. **`record_type` is not `semantic_type`.** A `semantic_type` labels what raw *input* means and can fan out to many record types (`meeting` → `meeting_metrics` + `architecture_strawman`). A `record_type` is what your plugin *produced*. The structured-push path below routes purely by `record_type` — the caller has already refined the input, so there is no input-semantic fan-out to resolve.
 
@@ -382,7 +414,7 @@ Keep these distinct when you author record types. **`record_type` is not `semant
 As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two rules now hold for **every** record type you declare — submittable or not:
 
 1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
-2. **It is enforced on every write.** Every write goes through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output.
+2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The lower-level storage methods, such as `save_payload`, validate nothing.
 
 The schema describes the **`metadata` sub-document (the payload) 1:1** — nothing else. Envelope fields live on the containing record and **must not** appear as schema properties:
 
@@ -425,6 +457,7 @@ try:
         semantic_type=",".join(bundle.semantic_types) or None,  # envelope fields, raw path only
         media_type=media_type,
         plugin_version=self.version,    # pass it, or every re-ingest looks like a version change
+        vector=None,                    # optional — see "Embedding many records at once"
     )
 except RecordValidationError as exc:
     # Payload failed the record type's JSON Schema — nothing was written.
@@ -440,7 +473,7 @@ What `write_record` does, in order: **(1) validate** the payload against `spec.s
 |---|---|---|
 | payload, `content_hash`, vector | written | replaced (the vector is added or removed if `embed_source` was) |
 | `plugin_version`, `semantic_type`, `media_type`, `parent_id` | written; if omitted, `"0.0.0"`, empty, empty, `NULL` | replaced if passed, otherwise unchanged |
-| reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays |
+| reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays (one out of range is still refused) |
 | `decay_half_life_days` | copied from the spec | unchanged |
 
 > Parents are the one exception: a SPEC-011 parent (via `save_parent`) has no vector and no weight row, so it is not written through `write_record`. Validate the parent payload explicitly with `validate_record(payload, spec.schema)` (as MarkdownPlugin does), then call `save_parent`. Segments go through `write_record` as normal.
@@ -465,6 +498,25 @@ RecordTypeSpec(
 - `embed_source` set → the record gets a vector and is findable via `semantic_search`.
 - `embed_source` omitted (`None`) → no vector; the record is metadata-only, still findable via SPEC-010 metadata search.
 - List the `embed_source` fields in the schema's `required`. A field missing from a payload is skipped, and if all of them are missing the record is embedded as empty text, which matches nothing useful.
+- The model reads the first 384 tokens of a text, which is about 250 English words. Whatever comes after them doesn't count in a search, so split longer texts into several records.
+
+### Embedding many records at once
+
+Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile, and inside `storage.transaction()` it also keeps other programs from writing. A plugin that stores many records does it beforehand, in the background, and hands the vectors over:
+
+```python
+from team_mind_mcp.embedding import embed_in_background
+from team_mind_mcp.toolkit import text_to_embed
+
+texts = [text_to_embed(payload, spec) or "" for payload in payloads]
+vectors = await embed_in_background(texts)  # one vector for each text, in order
+for uri, payload, vector in zip(uris, payloads, vectors):
+    write_record(bundle.storage, spec.name, payload, uri, bundle.tenant_id, spec=spec, vector=vector)
+```
+
+`text_to_embed` returns the text that `embed_source` names, or `None` without an `embed_source`. A `vector` is ignored for such a record type.
+
+The text of a stored record has to be all that its vector depends on, because `team-mind-mcp reindex` makes the vectors again from the stored records. It does that only for the record types of plugins that are registered at the time.
 
 ## Authoring a Submittable Record Type (Structured Push)
 
@@ -545,10 +597,12 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 
 - `content` is a string, so this carries text. Binary formats still need a reference.
 - When `content` is present the pipeline uses it directly — **no fetch** — and `media_type` is **required** (an inline URI has no extension to infer from). The `uri` is still the identity key. Case and parameters in `media_type` are ignored (`Text/Markdown; charset=utf-8` counts as `text/markdown`).
-- If no enabled processor accepts an inline item, nothing is stored and the reply names it.
-- One `uri` given twice with different sources (two contents, or a content and a reference) is an error. Listing the same reference twice ingests it once.
+- If no enabled processor accepts an item, nothing is stored and the reply names it.
+- One `uri` given twice with different sources (two contents, or a content and a reference) is rejected. Listing the same reference twice ingests it once.
+- Each item is judged by itself. One that is malformed, rejected or cannot be read, such as a missing file, is named in the reply with the reason, and the rest of the batch goes ahead. The call itself doesn't count as an error, even when no item could be used, so read the reply.
 - Omit `content` and the item is fetched by reference as before.
 - Inline content is threaded to your processor via `bundle.contents[uri]` (and the declared media type via `bundle.declared_media_types[uri]`). **Decoding stays in your plugin** — there is no framework decoder or intermediate representation; use standard Python libraries.
+- The caller may hold the only other copy, so the pipeline keeps inline text for you. After your processor runs, it adds the text to the record you stored under the item's URI, or to the oldest if there are several, under the reserved metadata key `_sent_text`. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, so leave out of your events any URI that you skipped or couldn't read. If you give the record a `local_payload`, that is kept instead.
 
 ```python
 async def process_bundle(self, bundle):
@@ -572,7 +626,7 @@ Registered plugins exist in one of two states:
 
 **Key rule: no semantic types = no processing.** A registered plugin with no semantic type associations is available but idle. This is intentional — newly installed plugins don't automatically process all content. An admin must explicitly enable processing for specific semantic types.
 
-`["*"]` is a wildcard that opts the plugin into processing all semantic types (respecting media type filtering). It must be explicitly configured — it is not the default.
+`["*"]` is a wildcard that opts the plugin into processing all semantic types (respecting media type filtering). It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides.
 
 ## Declaring Your Media Type Capabilities
 
@@ -585,7 +639,7 @@ class MyPlugin(IngestProcessor):
         return ["text/markdown", "text/plain"]
 ```
 
-Even in wildcard mode, your plugin only receives URIs matching these media types. Media type is auto-detected from file extension or can be explicitly hinted by the ingestion caller.
+Even in wildcard mode, your plugin only receives URIs matching these media types. The media type comes from the file extension. For text sent by value, the caller declares it.
 
 ## Registering Your Plugin
 
@@ -616,10 +670,34 @@ register_plugin(
 
 # Register as available-only (no ingestion routing yet):
 register_plugin(module_path="my_plugins.travel.TravelPlugin")
+
+# Register a processor for some file types only:
+register_plugin(
+    module_path="my_plugins.travel.TravelPlugin",
+    semantic_types=["*"],
+    supported_media_types=["text/csv"]
+)
+
+# Register an observer for some events only:
+register_plugin(
+    module_path="my_plugins.audit.AuditPlugin",
+    event_filter={"record_types": ["booking"]}
+)
+
+# Pass settings to the plugin's constructor:
+register_plugin(
+    module_path="my_plugins.travel.PriceWatchPlugin",   # __init__(self, currency)
+    config={"currency": "EUR"}
+)
 ```
 
+The constructor gets each entry of `config` by name, and the `TenantStorageManager` as `storage`. Without a parameter of that name, the first one gets it, unless that is optional or in the config. Otherwise, a constructor with `**options` gets it as `storage`, if it can use that. A config that the constructor doesn't take is an error, and the plugin isn't registered. A plugin that was registered before and doesn't take its stored config is left out at the next start, with a warning in the log.
+
+`supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. `"text/*"` stands for every text type. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
+
 Dynamically registered plugins:
-- Are persisted to the `registered_plugins` table — they survive restarts
+- Are persisted to the `registered_plugins` table — they survive restarts, and take part when you run `team-mind-mcp ingest`
+- Can be given other `semantic_types` or `supported_media_types` by calling `register_plugin` again, with the same `config` if they have one. The change counts from the next ingestion on, and what is left out stays as it is. To change anything else, unregister the plugin first.
 - Can be unregistered via `unregister_plugin(plugin_name)`
 - Can be listed via `list_plugins()`
 
@@ -631,7 +709,7 @@ Dynamically registered plugins:
 
 ### Event subscriptions for observers
 
-By default, observers receive **all** ingestion events (fire hose). To subscribe to specific events only, override the `event_filter` property. SPEC-008 adds `semantic_types` filtering so observers can react to domain-level events:
+By default, observers receive **all** ingestion events (fire hose). To subscribe to specific events only, override the `event_filter` property, or give an `event_filter` when you register the plugin. SPEC-008 adds `semantic_types` filtering so observers can react to domain-level events:
 
 ```python
 from team_mind_mcp.server import IngestObserver, EventFilter
@@ -675,6 +753,8 @@ When a document is first saved, its `usage_score` in `doc_weights` is seeded to 
 | **1. Ingest hint** | Ingestion caller | `reliability_hint` parameter on the `ingest_documents` tool, on each `submit_structured` record, or the `ingest --reliability` CLI flag |
 | **2. Plugin default** | `RecordTypeSpec.default_reliability` | Declared on the record type at plugin definition time |
 | **3. Platform default** | `0.0` | Used when neither of the above is provided |
+
+A reliability is a number from 0.0 to 1.0. A hint outside that range is refused and nothing is written, and a plugin that declares such a default is not registered.
 
 You do not resolve these layers yourself — **the canonical `write_record` resolves the ladder** (`reliability_hint` → `spec.default_reliability` → `0.0`) and seeds `usage_score`. Declare `default_reliability` on the record type (Layer 2) and pass the caller's `bundle.reliability_hint` (Layer 1) through to `write_record`.
 
@@ -742,7 +822,7 @@ class MyPlugin(IngestProcessor):
 
 ### What `initial_score` does
 
-`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, so the seed holds until the first feedback signal, which replaces it. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
+`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, and the first feedback signal is added to it: a seed of 0.8 and a signal of +3 give 3.8. From then on the seed counts for less with every signal. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
 
 - `initial_score=0.0` (default) — no bias; ranking is purely by vector distance.
 - `initial_score=0.8` — document gets a moderate quality head start in rankings.
@@ -791,8 +871,8 @@ The platform automatically manages relevance weighting for all plugins. You don'
 
 ### What you get for free
 
-- **Usage-based ranking**: When an AI agent or human calls `provide_feedback(doc_id, signal)`, the platform updates the document's score. Higher-scored documents rank higher in search results.
-- **Composite scoring**: Search results are ranked by `final_rank = vector_distance - (usage_score * weight_influence * decay_factor)`, not just vector distance alone.
+- **Usage-based ranking**: When an AI agent or human calls `provide_feedback(doc_id, signal, tenant_id)`, the platform updates the document's score. Higher-scored documents rank higher in search results.
+- **Composite scoring**: Search results are ranked by `final_rank = vector_distance - (usage_score * weight_influence * decay_factor)`, not just vector distance alone. The nearest records are ranked this way, 4 for each one returned. Filters and tombstones apply before the nearest are picked, so a search returns fewer than `limit` records only when fewer match.
 - **Tombstoning**: Bad documents can be flagged out of all search results without being deleted.
 
 ### What you control: Decay policy
@@ -823,7 +903,7 @@ RecordTypeSpec(
 
 | What | Who does it | How |
 |------|-------------|-----|
-| Feedback signals | AI agents / humans via `provide_feedback` MCP tool | `signal` from -5 (strongly demote) to +5 (strongly promote) |
+| Feedback signals | AI agents / humans via `provide_feedback` MCP tool | `signal` from -5 (strongly demote) to +5 (strongly promote); 0 with `tombstone` leaves the score alone |
 | Score accumulation | Platform | Signals are **averaged**: each new signal is folded into the running average proportionally |
 | Decay | Platform, at query time | `effective_score = usage_score * 0.5^(days_old / half_life)` |
 | Tombstone | AI agents / humans via `provide_feedback(tombstone=true)` | Document excluded from all search results, reversible |
@@ -839,7 +919,7 @@ Each document except a segment parent gets one row in `doc_weights` (auto-create
 ```
 doc_weights
 ├── doc_id          → FK to documents
-├── usage_score     → Running average of feedback signals (holds the reliability seed until the first signal replaces it)
+├── usage_score     → Running average of feedback signals (starts at the reliability seed, to which the first signal is added)
 ├── signal_count    → Number of signals received (for averaging math)
 ├── created_at      → When the doc was ingested
 ├── last_accessed   → Last feedback timestamp
@@ -849,9 +929,26 @@ doc_weights
 
 There is **one row per document**, not one row per feedback event. The running average is maintained via `signal_count` — no compaction or aggregation needed at scale.
 
+### The `feedback_log` table
+
+Each `provide_feedback` call is also kept by itself, so that you can see later why a record was promoted, demoted or hidden. The score never reads this table.
+
+```
+feedback_log
+├── doc_id          → The rated record, or the one that took over its feedback
+├── uri             → URI of the whole document, also when a segment was rated
+├── plugin, record_type → Of the rated record
+├── signal          → As given, -5 to +5
+├── tombstone       → 1 hid the record, 0 showed it again, NULL neither
+├── reason          → As given (nullable)
+└── created_at      → When the feedback was given
+```
+
+The `list_feedback(uri, tenant_id)` tool returns the entries of a document and its segments, newest first. An entry outlives its record, so feedback on deleted text is listed too.
+
 ### Idempotent ingestion (content hashing & plugin versioning)
 
-When the pipeline broadcasts a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. It tells your processor what is already stored under **that exact URI**: `is_update`, `previous_doc_ids`, `previous_content_hash`, `previous_plugin_version`, and `plugin_version_changed`. The platform can't tell whether the content changed, because only your plugin reads it, so `content_changed` is `None`: comparing is your job.
+When the pipeline hands your processor a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. It tells your processor what is already stored under **that exact URI**: `is_update`, `previous_doc_ids`, `previous_content_hash`, `previous_plugin_version`, and `plugin_version_changed`. The platform can't tell whether the content changed, because only your plugin reads it, so `content_changed` is `None`: comparing is your job.
 
 What to do depends on how many records a source yields.
 
@@ -871,7 +968,7 @@ for uri in bundle.uris:
     )
 ```
 
-**Several records per source:** use a parent with segments (see [Working with Segments](#working-with-segments-spec-011)). The parent row sits at the source's own URI, so its context finds it, and it holds a hash of the raw source. That is what lets you skip unchanged sources. This is what MarkdownPlugin does:
+**Several records per source:** use a parent with segments (see [Working with Segments](#working-with-segments-spec-011)). The parent row sits at the source's own URI, so its context finds it, and it holds a hash of the raw source. That is what lets you skip unchanged sources. For a plugin that reads without `await`:
 
 ```python
 from team_mind_mcp.embedding import content_hash
@@ -885,14 +982,19 @@ for uri in bundle.uris:
         if ctx.previous_content_hash == source_hash and not ctx.plugin_version_changed:
             continue  # Nothing changed — skip re-embedding
 
+    # One step: until the new version is stored whole, the old one stays.
+    with bundle.storage.transaction():
         # The number of segments may differ, so wipe and start fresh.
         # Deleting the parent deletes its segments too.
         bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
-
-    # save_parent(plugin_version=self.version, ...), then one write_record per
-    # segment, then store source_hash on the parent. The order matters: see
-    # "Creating parents and segments".
+        # Then save_parent(...) and one write_record per segment: see
+        # "Creating parents and segments". To keep the ratings, see
+        # "Keeping feedback when segments are replaced".
 ```
+
+> **If your plugin awaits while it reads,** another ingestion of the same source can finish in the meantime, and the context no longer tells the truth. After the last `await`, look up what is stored with `bundle.storage.lookup_existing_docs(uri, self.name, "document_source")` and decide by the `content_hash` and `plugin_version` of those rows. MarkdownPlugin does this, because it waits for web pages. Another program, such as the command line, can store the source at any moment. To avoid replacing it with the same thing, look once more inside the `transaction()`, where nobody else can write.
+
+> **Give others a turn.** While your transaction runs, no other program can write. After each source that you read yourself, `await bundle.storage.let_others_write()`. It pauses only when a large batch has been writing for a while. Handle the texts in `bundle.contents` last and without an `await`: the pipeline keeps each whole text once `process_bundle` returns, and a newer text that arrives in between would be mixed up with the older one.
 
 > **Which hash is it?** For a parent, `previous_content_hash` is whatever you stored on it, so a hash of the raw source works. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the raw source.
 
@@ -931,17 +1033,22 @@ doc_id = write_record(
 )
 ```
 
-**Wipe and re-ingest** (fresh start, scores included) when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments):
+**Wipe and re-ingest** when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments), all in one `transaction()`:
 ```python
-deleted = bundle.storage.delete_by_uri(
-    uri="file:///doc.md",
-    plugin=self.name,
-    record_type="document_source",   # the parent; its segments go with it
-)
-# New segments start from the reliability seed, not from the old scores.
+with bundle.storage.transaction():
+    bundle.storage.delete_by_uri(
+        uri="file:///doc.md",
+        plugin=self.name,
+        record_type="document_source",   # the parent; its segments go with it
+    )
+    ...  # New segments start from the reliability seed, not from the old scores.
 ```
 
-`delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together.
+This also forgets the ratings, and brings back what a user has hidden. If your users would be surprised by that, see [Keeping feedback when segments are replaced](#keeping-feedback-when-segments-are-replaced).
+
+If anything inside the block raises, or the process stops, none of it happened and the old version is still there. Read, parse and `await` before the block, never inside it: other work would run in the meantime, and its writes would become part of your step.
+
+`delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together. The `feedback_log` entries stay.
 
 **Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use wipe-and-replace.
 
@@ -959,10 +1066,12 @@ new_score = old_score + (signal - old_score) / new_count
 This means:
 - After 100 signals of +5, the average is 5.0
 - One person comes along and gives -5 → average becomes ≈ 4.9 (barely moves)
-- The score naturally stays bounded to [-5, +5] (the signal range) with no artificial clamping
+- An average of signals always stays within [-5, +5] (the signal range)
 - Every signal gets proportional weight — early signals and late signals are treated fairly
 
 The `doc_weights` table tracks `signal_count` alongside `usage_score` to maintain the running average.
+
+The first signal is added to a record's reliability seed: `new_score = seed + signal`. After `n` signals the score is their average plus `seed / n`. So of two records with the same feedback, the one with the higher seed never ranks lower, and the seed fades as signals arrive. The sum is held within [-5, +5] too, so a first signal of +5 already reaches the top and leaves nothing of the seed.
 
 ### URIs for embedded content
 
@@ -976,13 +1085,48 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 "api://weather/2026-03-25"
 ```
 
-The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` returns `local_payload` if the record has one. For a stored record without it, whose URI can't be fetched (`service://billing`, `mem://note/42`), it returns the stored record, with its segments, as JSON. For a stored `file:` or `http(s):` URI it reads the live source, and returns an error if that is gone.
+The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other.
 
-> **Tenants:** the bundled read tools (`semantic_search`, `retrieve_documents`, `get_full_document`) read the default tenant only. Records written to another tenant can be read through `TenantStorageManager`, but not yet through a bundled tool.
+Several things can be stored under one URI, and the reply holds all of them, each in a content block of its own:
+
+- **The document's text** comes first, once. It is the text that was last sent in with `ingest_documents`, or else the live source of a `file:` or `http(s):` URI. It answers for every record that a registered `IngestProcessor` stored from the URI (any record type that isn't `submittable`) without keeping a text of its own.
+  - A text that was sent in is whole, so it includes passages that have been tombstoned since, as a live source does.
+  - The live source isn't read if every plugin that ingested it keeps a `local_payload`. If the source is gone, the call returns an error, or says so beside what is left. A `file:` URI with a `#fragment` names a part of a file, so it isn't read.
+- **Every other record** follows. It gives its `local_payload`, or else the whole record with its segments, as JSON. If your processor writes a `submittable` type, give its records a `local_payload`.
+
+Texts that are the same come back once. A `file:` URI also finds what is stored under its escaped spelling (`%20` for a space), and that comes first. A tombstoned record is left out while anything else is stored there.
+
+When there is no text to send back for a document (`service://billing`), its records come back as JSON too.
+
+A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents answers in the same way.
+
+`semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
+
+> **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so the live source is read. Send the text in again to store it.
+
+#### Reading across tenants
+
+`semantic_search` and `retrieve_documents` look in every tenant, or only in the ones that `tenant_ids` lists. A tenant that doesn't exist holds nothing, so naming one is not an error. Each result has a `tenant_id`.
+
+An `id` and a `uri` are unique only within a tenant, so pass a result's `tenant_id` on to `get_full_document`, `get_document_segments`, `provide_feedback` or `list_feedback`. The two feedback tools require it, because the same `id` can be another document in another tenant. The other two use the default tenant when none is given.
+
+If your own tool searches, do the same with `TenantStorageManager.query_across_tenants`:
+
+```python
+results = self._tenants.query_across_tenants(
+    lambda storage: storage.retrieve_by_weight(limit=limit),
+    sort_key="weight_rank",      # or "final_rank" for retrieve_by_vector_similarity
+    sort_descending=True,        # False for "final_rank", where lower is better
+    tenant_ids=arguments.get("tenant_ids"),
+    limit=limit,
+)
+```
+
+A tenant whose data can't be read is left out with a warning in the log, if another tenant has results. If nothing was found and a tenant couldn't be read, the call is an error.
 
 ### Chunks are a plugin concept, not a core concept
 
-The platform has no concept of "chunks." Every row in the `documents` table is just a document — the platform doesn't know or care whether a row represents a whole file, a paragraph, a sentence, or a function signature. If your plugin splits a source file into 10 chunks, that's 10 document rows. If another plugin stores one row per file, that's fine too. The platform treats all rows identically.
+How to split a source is your plugin's business. The platform doesn't know or care whether a row in the `documents` table represents a whole file, a paragraph, a sentence, or a function signature. What it does know is which rows belong together: a plugin that splits a source stores a parent row and links the pieces to it as segments. The parent has no vector and no weight, deleting it deletes its segments, and the segments can be read as a group. See [Working with Segments](#working-with-segments-spec-011).
 
 ## Working with Segments (SPEC-011)
 
@@ -1021,26 +1165,29 @@ sequenceDiagram
     participant DB as Per-Tenant SQLite
 
     Note over Plugin: validate_record(parent_payload, spec.schema)
-    Plugin->>Storage: save_parent(uri, record_type, metadata)
+    Note over Plugin: embed_in_background(chunks)
+    Note over Plugin: transaction() begins
+    Plugin->>Storage: save_parent(uri, record_type, metadata, content_hash=source_hash)
     Storage->>DB: INSERT into documents (no vector, no weight)
     DB-->>Storage: parent_id
     Storage-->>Plugin: parent_id
 
     loop For each chunk (in order)
         Plugin->>Storage: write_record(uri#chunk-N, payload, spec, parent_id=...)
-        Note over Storage: validate + embed + hash + seed
+        Note over Storage: validate + hash + seed
         Storage->>DB: INSERT documents + vec_documents + doc_weights
         DB-->>Storage: segment_id
         Storage-->>Plugin: segment_id
     end
 
-    Plugin->>Storage: update_metadata(parent_id, ..., content_hash=source_hash)
+    Note over Plugin: transaction() ends, and everything is stored at once
     Plugin-->>Plugin: Emit IngestionEvent per record_type
 ```
 
 ### Creating parents and segments
 
 ```python
+from team_mind_mcp.embedding import embed_in_background
 from team_mind_mcp.toolkit import validate_record, write_record, RecordValidationError
 
 source_spec = next(rt for rt in self.record_types if rt.name == "document_source")
@@ -1054,45 +1201,82 @@ parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
 errors = validate_record(parent_payload, source_spec.schema)
 if errors:
     raise RecordValidationError("document_source", errors)
-parent_id = bundle.storage.save_parent(
-    uri=uri,
-    plugin=self.name,
-    record_type="document_source",
-    metadata=parent_payload,           # no content_hash yet: see the last step
-    plugin_version=self.version,
-)
 
-# SEGMENTS — normal records: go through write_record (validate + embed via
-# embed_source + hash + reliability + weight row). No raw save_payload.
-for i, chunk in enumerate(chunks):
-    write_record(
-        bundle.storage, "document_chunk",
-        {"chunk": chunk},
-        f"{uri}#chunk-{i}", bundle.tenant_id,
-        spec=chunk_spec,               # declares embed_source=["chunk"]
-        parent_id=parent_id,           # links segment to parent
-        reliability_hint=bundle.reliability_hint,
+# Embed before the transaction, which would keep other programs from writing.
+vectors = await embed_in_background(chunks)
+
+with bundle.storage.transaction():
+    parent_id = bundle.storage.save_parent(
+        uri=uri,
+        plugin=self.name,
+        record_type="document_source",
+        metadata=parent_payload,
+        content_hash=source_hash,      # of the raw source, for change detection
         plugin_version=self.version,
     )
 
-# DONE — store the hash of the raw source, for change detection.
-bundle.storage.update_metadata(parent_id, parent_payload, content_hash=source_hash)
+    # SEGMENTS — normal records: go through write_record (validate + store the
+    # vector + hash + reliability + weight row). No raw save_payload.
+    segment_ids = [
+        write_record(
+            bundle.storage, "document_chunk",
+            {"chunk": chunk},
+            f"{uri}#chunk-{i}", bundle.tenant_id,
+            spec=chunk_spec,           # declares embed_source=["chunk"]
+            parent_id=parent_id,       # links segment to parent
+            reliability_hint=bundle.reliability_hint,
+            plugin_version=self.version,
+            vector=vector,
+        )
+        for i, (chunk, vector) in enumerate(zip(chunks, vectors))
+    ]
 ```
 
-> **Store the parent's hash last.** It marks the source as done. If you pass it to `save_parent` and a segment then fails or the process stops, the next ingestion sees an unchanged source and skips it, so the missing content never arrives. Without a hash, the next ingestion starts the source again.
+> **Write a source in one `transaction()`.** The parent's hash marks the source as done. If a segment failed after the parent was stored, the next ingestion would see an unchanged source and skip it, so the missing content would never arrive. In one transaction, the parent and all its segments are stored together or not at all.
 
-`save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first, so no path stores an unvalidated payload. Every other write goes through `write_record`.
+`save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first. `save_parent` doesn't check it, so don't leave that call out. Every other write goes through `write_record`.
 
 ### Wipe-and-replace with segments
 
 When re-ingesting an existing source, delete by the parent's URI — the platform cascades the deletion to all child segments:
 
 ```python
-# Target the parent — cascade delete handles children
-bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+with bundle.storage.transaction():
+    # Target the parent — cascade delete handles children
+    bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+    # Then as normal: create a new parent, then new segments.
 ```
 
-After deletion, re-ingest as normal: create a new parent, then new segments.
+### Keeping feedback when segments are replaced
+
+The new segments are new records, so they would start without the ratings of the old ones, and hidden text would come back. Read the feedback before you delete the old segments, find each old piece in the new version with `match_pieces`, and give its feedback to the new segment:
+
+```python
+from team_mind_mcp.revisions import match_pieces
+
+with bundle.storage.transaction():
+    old_segments = bundle.storage.read_segment_feedback(
+        uri, plugin=self.name, record_type="document_source"
+    )
+    bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
+    # Create the parent and its segments as shown above, one for each of chunks.
+    ...
+
+    old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
+    for segment_id, match in zip(segment_ids, match_pieces(old_chunks, chunks)):
+        if match is not None and old_segments[match]["feedback"]:
+            bundle.storage.restore_feedback(segment_id, old_segments[match]["feedback"])
+```
+
+`match_pieces` finds a piece with the same text wherever it moved to. An edited one is the old piece that it has the most words in common with, if that is at least half of them. A piece that was rewritten further counts as new. When a piece was split, its feedback goes to the part that shares the most words with it.
+
+Removing a piece and adding a similar one looks the same as an edit, for example when the line about one endpoint gives way to a line about another. The new piece then takes over the feedback, and is hidden if the old one was.
+
+A segment that was never rated or hidden has no feedback to keep, so it takes the starting score of the new ingestion. The age that decay counts from starts again for every new segment.
+
+`restore_feedback` also makes the old segment's `feedback_log` entries point to the new one, also when that belongs to a document with another URI. The entries of a segment without a match keep its old `doc_id`.
+
+MarkdownPlugin does this for its paragraphs.
 
 ### Backward compatibility
 
@@ -1100,22 +1284,22 @@ After deletion, re-ingest as normal: create a new parent, then new segments.
 
 ### Segment navigation
 
-Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and all sibling segments for broader context. It is a storage method, not an MCP tool: expose it through a tool of your own if clients should navigate that way.
+Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and its segments for broader context, without the tombstoned ones. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
 
 ```mermaid
 sequenceDiagram
     participant Client as AI Client
     participant Search as semantic_search
-    participant Plugin as Your plugin's tool
+    participant Tool as get_document_segments
     participant Storage as StorageAdapter
 
     Client->>Search: semantic_search(query="hiking trails")
-    Search-->>Client: [{id: 57, parent_id: 42, uri: "...#chunk-2", ...}]
+    Search-->>Client: [{id: 57, parent_id: 42, tenant_id: "user-123", uri: "...#chunk-2", ...}]
 
     Note over Client: parent_id is non-null — this is a segment
 
-    Client->>Plugin: your tool, with id 57
-    Plugin->>Storage: get_document_with_segments(57)
+    Client->>Tool: get_document_segments(uri="...#chunk-2", tenant_id="user-123")
+    Tool->>Storage: get_document_with_segments(42)
     Storage-->>Client: {parent: {id: 42, uri, metadata, aggregate_score}, segments: [{id: 55, ...}, {id: 56, ...}, {id: 57, ...}]}
 
     Note over Client: Full context: parent metadata + all siblings in insertion order

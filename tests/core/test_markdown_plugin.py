@@ -2,15 +2,18 @@
 STORY-004: Markdown Vector Plugin
 """
 
+import threading
+
 import pytest
+from team_mind_mcp import embedding
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.ingestion import IngestionBundle
-from team_mind_mcp.server import MCPGateway
+from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.server import MCPGateway, PluginRegistry
 
 
 @pytest.mark.asyncio
-async def test_markdown_semantic_ingestion(tmp_path):
+async def test_markdown_semantic_ingestion(tmp_path, tenants):
     """
     AC-001: Markdown Semantic Ingestion
     """
@@ -19,7 +22,7 @@ async def test_markdown_semantic_ingestion(tmp_path):
     storage.initialize()
 
     # Given the MarkdownPlugin is active
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Create a dummy markdown file
     md_file = tmp_path / "test.md"
@@ -50,7 +53,7 @@ async def test_markdown_semantic_ingestion(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_tool_registration(tmp_path):
+async def test_markdown_tool_registration(tmp_path, tenants):
     """
     AC-002: Tool Registration
     """
@@ -62,7 +65,7 @@ async def test_markdown_tool_registration(tmp_path):
     gateway = MCPGateway()
 
     # When the MarkdownPlugin initializes
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     gateway.registry.register(plugin, semantic_types=["*"])
 
     # Then it successfully registers the semantic_search tool
@@ -74,7 +77,7 @@ async def test_markdown_tool_registration(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_processes_only_passed_uris(tmp_path):
+async def test_markdown_processes_only_passed_uris(tmp_path, tenants):
     """
     AC-003 (updated): Media type filtering is done by the pipeline before the plugin.
     The plugin processes all URIs it receives. This test verifies the pipeline-level
@@ -83,7 +86,7 @@ async def test_markdown_processes_only_passed_uris(tmp_path):
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Given a bundle containing only notes.md (pipeline already filtered out image.png)
     notes_file = tmp_path / "notes.md"
@@ -104,3 +107,54 @@ async def test_markdown_processes_only_passed_uris(tmp_path):
     assert rows[1][0] == f"{notes_file.as_uri()}#chunk-0"
 
     storage.close()
+
+
+@pytest.mark.asyncio
+async def test_an_image_next_to_a_note_is_left_alone(tmp_path, tenants):
+    """
+    AC-003: a note and a file of another type, ingested together
+    """
+    # Given a folder with a note and an image
+    (tmp_path / "notes").mkdir()
+    note = tmp_path / "notes" / "notes.md"
+    note.write_text("Hello markdown")
+    image = tmp_path / "notes" / "image.png"
+    image.write_bytes(b"\x89PNG")
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+
+    # When both are ingested
+    pipeline = IngestionPipeline(registry, tenant_manager=tenants)
+    bundle = await pipeline.ingest([note.as_uri(), image.as_uri()])
+
+    # Then only the note is stored, and the caller can tell which file was not
+    storage = tenants.get_adapter("default")
+    uris = {row[0] for row in storage._conn.execute("SELECT uri FROM documents")}
+    assert uris == {note.as_uri(), f"{note.as_uri()}#chunk-0"}
+    assert image.as_uri() in bundle.unaccepted
+
+
+@pytest.mark.asyncio
+async def test_a_long_document_is_embedded_in_the_background(tenants, monkeypatch):
+    # Given a document with many paragraphs
+    text = "\n\n".join(f"Paragraph {number}." for number in range(200))
+    embed_texts, calls = embedding.embed_texts, []
+
+    def embed(texts):
+        calls.append((threading.current_thread(), len(texts)))
+        return embed_texts(texts)
+
+    monkeypatch.setattr(embedding, "embed_texts", embed)
+
+    # When it is ingested
+    storage = tenants.get_adapter("default")
+    bundle = IngestionBundle(
+        uris=["notes://long"], contents={"notes://long": text}, storage=storage
+    )
+    await MarkdownPlugin(tenants).process_bundle(bundle)
+
+    # Then other work can go on meanwhile, and stop it before the end
+    threads, sizes = zip(*calls, strict=True)
+    assert threading.current_thread() not in threads
+    assert sum(sizes) == 200
+    assert max(sizes) < 200

@@ -30,7 +30,7 @@ Unregistering a plugin:
 - Removes it from the processor and observer broadcast lists
 - Does NOT delete its data from the database — documents and weights persist
 
-Registration requires the plugin to be loadable — either already imported in the Python environment or discoverable via a plugin path/entry point mechanism.
+Registration requires the plugin to be loadable: its module path must be importable in the server's Python environment.
 
 ### 2. Filtered Event Subscriptions (Topic-Based + Fire Hose)
 
@@ -43,7 +43,7 @@ class AuditPlugin(IngestObserver):
         """Return None for fire hose (all events). Return EventFilter to subscribe to specific topics."""
         return EventFilter(
             plugins=["java_plugin"],
-            doctypes=["code_signature"]
+            record_types=["code_signature"]
         )
 ```
 
@@ -51,19 +51,21 @@ class AuditPlugin(IngestObserver):
 - `event_filter` returns `None` (the default) → observer gets every event (fire hose)
 - `event_filter` returns an `EventFilter` → observer only gets matching events
 
-This is backward compatible — existing observers that don't override `event_filter` continue to receive everything.
+This is backward compatible — existing observers that don't override `event_filter` continue to receive everything. A filter given at registration takes the place of the plugin's own.
 
 The pipeline applies filters during Phase 2 broadcast:
 ```python
 for observer in registry.get_ingest_observers():
-    filtered_events = apply_filter(observer.event_filter, all_events)
-    if filtered_events:
+    event_filter = registry.get_event_filter(observer)  # from registration, or the plugin's own
+    if event_filter is None:
+        await observer.on_ingest_complete(all_events)
+    elif filtered_events := apply_filter(event_filter, all_events):
         await observer.on_ingest_complete(filtered_events)
 ```
 
 ### 3. Plugin State Persistence
 
-A `registered_plugins` table stores the plugin roster and configuration:
+A `registered_plugins` table in `system.sqlite` stores the plugin roster and configuration:
 
 ```sql
 CREATE TABLE registered_plugins (
@@ -71,8 +73,10 @@ CREATE TABLE registered_plugins (
     plugin_type TEXT NOT NULL,           -- 'tool_provider', 'ingest_processor', 'ingest_observer', or combinations
     module_path TEXT NOT NULL,           -- Python import path for the plugin class
     config JSON,                         -- Plugin-specific configuration
-    event_filter JSON,                   -- Serialized EventFilter (null = fire hose)
-    enabled INTEGER DEFAULT 1,           -- Soft enable/disable without unregistering
+    event_filter JSON,                   -- Serialized EventFilter (null = the plugin's own event_filter)
+    semantic_types JSON,                 -- Semantic types that the plugin processes
+    supported_media_types JSON,          -- Overrides the plugin's own media types
+    enabled INTEGER DEFAULT 1,           -- 0 after unregister_plugin; such a plugin is not loaded on startup
     registered_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 ```
@@ -90,13 +94,14 @@ This means the system comes back up in the same state after a restart.
 ```python
 @dataclass
 class EventFilter:
-    plugins: list[str] | None = None    # Filter by source plugin names
-    doctypes: list[str] | None = None   # Filter by doctype names
+    plugins: list[str] | None = None         # Filter by source plugin names
+    record_types: list[str] | None = None    # Filter by record type names
+    semantic_types: list[str] | None = None  # Filter by the input's semantic types
 ```
 
-- Both `None` = fire hose (match everything)
+- All `None` = fire hose (match everything)
 - One set = filter on that dimension
-- Both set = intersection (must match both)
+- Several set = intersection (must match each)
 
 Same semantics as our existing query filters — consistent across the system.
 
@@ -138,10 +143,10 @@ Automatically discover plugins by scanning a `plugins/` directory.
 ### Negative
 
 - **Dynamic loading complexity.** Importing plugins by module path at runtime introduces potential for import errors, missing dependencies, and class loading issues. Mitigated by validation on registration.
-- **Unregister edge cases.** Unregistering a plugin while it's mid-ingestion requires careful handling. Simplest approach: queue the unregister for after the current ingestion cycle completes.
+- **Unregister edge cases.** Unregistering a plugin while it's mid-ingestion takes effect at once: its tools are gone and it gets nothing new, while the processing it has already started runs to its end.
 - **State divergence risk.** If someone edits the `registered_plugins` table directly, the runtime state and persisted state may diverge. Mitigated by always using the API/tools, not raw SQL.
 
 ### Neutral
 
-- Core plugins (Markdown, Retrieval, Ingestion, Discovery, Feedback) remain hardcoded in `cli.py`. The persistence table is for dynamically-added plugins only.
+- Core plugins (Markdown, Retrieval, Ingestion, Discovery, Feedback, Lifecycle, Tenant) remain hardcoded in `cli.py`. The persistence table is for dynamically-added plugins only.
 - The `EventFilter` model mirrors the existing filter patterns in `StorageAdapter` and `DoctypeDiscoveryPlugin` — consistent API design.

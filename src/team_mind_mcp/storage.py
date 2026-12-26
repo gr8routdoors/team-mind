@@ -1,19 +1,65 @@
+import asyncio
+import json
 import re
 import sqlite3
-import json
 import struct
+import time
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import sqlite_vec
 
+from team_mind_mcp.embedding import VECTORS_VERSION
+
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+# The metadata key for a text that was sent in with its document. Reserved for
+# the pipeline; a plugin that keeps a text itself uses ``local_payload``.
+SENT_TEXT = "_sent_text"
+
+# Another program, such as the command line, may be writing a large document.
+_SECONDS_TO_WAIT_FOR_LOCK = 10
+
+# A program that waits to write looks every 0.1 seconds whether it can.
+_SECONDS_BEFORE_A_PAUSE = 0.2
+_SECONDS_OF_A_PAUSE = 0.12
+
+
+def _metadata_condition(key: str, value: str | float | bool) -> tuple[str, list]:
+    """The SQL condition, and its parameters, for a metadata field to be a value.
+
+    SQLite has no booleans and reads a list as text, so the type is compared too.
+
+    Raises:
+        ValueError: The key can't be used in a filter.
+    """
+    if not _SAFE_METADATA_KEY_RE.match(key):
+        raise ValueError(
+            f"Invalid metadata filter key {key!r}: "
+            "only alphanumeric characters and underscores are allowed"
+        )
+    field_type = f"json_type(d.metadata, '$.{key}')"
+    if isinstance(value, bool):
+        return f"{field_type} = ?", ["true" if value else "false"]
+    types = "('text')" if isinstance(value, str) else "('integer', 'real')"
+    is_equal = f"json_extract(d.metadata, '$.{key}') = ?"
+    return f"({field_type} IN {types} AND {is_equal})", [value]
 
 
 class StorageAdapter:
     """Embedded SQLite storage for tracking documents and vector embeddings."""
 
-    # Over-fetch multiplier for KNN queries with post-filters.
-    # sqlite-vec performs KNN before JOIN/WHERE, so we fetch more
-    # candidates and filter in Python to compensate.
+    # How many of the nearest records are ranked for each one returned, so that
+    # a score can lift a record over nearer ones.
     KNN_OVERFETCH_MULTIPLIER = 4
+
+    # The most neighbors that sqlite-vec finds in one search.
+    MAX_NEIGHBORS = 4096
+
+    # The range of a feedback signal, which is also the range of a score.
+    MIN_SIGNAL = -5.0
+    MAX_SIGNAL = 5.0
 
     # How much usage_score influences ranking relative to vector distance.
     WEIGHT_INFLUENCE = 0.1
@@ -21,9 +67,14 @@ class StorageAdapter:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self._conn = None
+        self._in_step = False
+        self._seconds_written = 0.0
 
     def _get_connection(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=_SECONDS_TO_WAIT_FOR_LOCK)
+        # Otherwise a transaction that outgrows SQLite's cache locks out every other
+        # program that wants to read, until it ends.
+        conn.execute("PRAGMA cache_spill = OFF")
         conn.enable_load_extension(True)
         try:
             sqlite_vec.load(conn)
@@ -150,83 +201,85 @@ class StorageAdapter:
                 ON doc_weights(tombstoned)
             """)
 
-    # --- Plugin persistence CRUD ---
+            # No reference to documents: an entry outlives the record it is about.
+            self._conn.execute("""
+                CREATE TABLE IF NOT EXISTS feedback_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    doc_id INTEGER NOT NULL,
+                    uri TEXT NOT NULL,
+                    plugin TEXT NOT NULL,
+                    record_type TEXT NOT NULL,
+                    signal INTEGER NOT NULL,
+                    tombstone INTEGER,
+                    reason TEXT,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                )
+            """)
+            self._conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_feedback_log_doc_id
+                ON feedback_log(doc_id)
+            """)
+            self._conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_feedback_log_uri
+                ON feedback_log(uri)
+            """)
+            if self.has_outdated_vectors() and not self.count_vectors():
+                self.mark_vectors_current()
 
-    def save_plugin_record(
-        self,
-        plugin_name: str,
-        plugin_type: str,
-        module_path: str,
-        config: dict | None = None,
-        event_filter_json: dict | None = None,
-        semantic_types: list[str] | None = None,
-        supported_media_types: list[str] | None = None,
-    ) -> None:
-        """Persist a dynamically registered plugin."""
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Make the writes inside the block one step: all of them, or none.
+
+        Every write method uses this, and a block inside another one belongs to
+        it. If the inner block raises, only its own writes are undone.
+
+        Don't ``await`` inside the block. Other work would run in the meantime,
+        and its writes would become part of this step.
+        """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
-        with self._conn:
-            self._conn.execute(
-                "INSERT OR REPLACE INTO registered_plugins "
-                "(plugin_name, plugin_type, module_path, config, event_filter, "
-                "semantic_types, supported_media_types) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    plugin_name,
-                    plugin_type,
-                    module_path,
-                    json.dumps(config) if config else None,
-                    json.dumps(event_filter_json) if event_filter_json else None,
-                    json.dumps(semantic_types) if semantic_types is not None else None,
-                    json.dumps(supported_media_types)
-                    if supported_media_types is not None
-                    else None,
-                ),
-            )
 
-    def get_enabled_plugin_records(self) -> list[dict]:
-        """Retrieve all enabled plugin records for startup recovery."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        cursor = self._conn.execute(
-            "SELECT plugin_name, plugin_type, module_path, config, event_filter, "
-            "semantic_types, supported_media_types "
-            "FROM registered_plugins WHERE enabled = 1"
-        )
-        return [
-            {
-                "plugin_name": row[0],
-                "plugin_type": row[1],
-                "module_path": row[2],
-                "config": json.loads(row[3]) if row[3] else None,
-                "event_filter": json.loads(row[4]) if row[4] else None,
-                "semantic_types": json.loads(row[5]) if row[5] else None,
-                "supported_media_types": json.loads(row[6]) if row[6] else None,
-            }
-            for row in cursor.fetchall()
-        ]
+        if not self._in_step:
+            with self._conn:
+                # Taking the write lock at once makes another program's write wait
+                # its turn, where a later upgrade of the lock could fail.
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._in_step = True
+                started = time.monotonic()
+                try:
+                    yield
+                    self._require_open_step()
+                finally:
+                    self._in_step = False
+                    self._seconds_written += time.monotonic() - started
+            return
 
-    def disable_plugin_record(self, plugin_name: str) -> bool:
-        """Mark a plugin as disabled. Returns True if found."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        with self._conn:
-            cursor = self._conn.execute(
-                "UPDATE registered_plugins SET enabled = 0 WHERE plugin_name = ?",
-                (plugin_name,),
-            )
-            return cursor.rowcount > 0
+        self._require_open_step()
+        self._conn.execute("SAVEPOINT inner_step")
+        try:
+            yield
+        except BaseException:
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK TO inner_step")
+                self._conn.execute("RELEASE inner_step")
+            raise
+        self._conn.execute("RELEASE inner_step")
 
-    def delete_plugin_record(self, plugin_name: str) -> bool:
-        """Remove a plugin record entirely. Returns True if found."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        with self._conn:
-            cursor = self._conn.execute(
-                "DELETE FROM registered_plugins WHERE plugin_name = ?",
-                (plugin_name,),
-            )
-            return cursor.rowcount > 0
+    async def let_others_write(self) -> None:
+        """Give other work a turn; call it after each source of a large batch.
+
+        Transactions that follow each other without a break would leave another
+        program no moment to write, so this pauses once enough time went into them.
+        """
+        pause = self._seconds_written >= _SECONDS_BEFORE_A_PAUSE
+        if pause:
+            self._seconds_written = 0.0
+        await asyncio.sleep(_SECONDS_OF_A_PAUSE if pause else 0)
+
+    def _require_open_step(self) -> None:
+        """Refuse to go on once SQLite has undone the step, as a full disk makes it."""
+        if not self._conn.in_transaction:
+            raise sqlite3.OperationalError("an earlier error undid this whole step")
 
     def save_parent(
         self,
@@ -246,7 +299,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
                 "plugin_version, semantic_type, media_type, parent_id) "
@@ -290,7 +343,7 @@ class StorageAdapter:
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -392,7 +445,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             self._update_document_row(
                 doc_id,
                 metadata,
@@ -403,22 +456,94 @@ class StorageAdapter:
                 parent_id=parent_id,
             )
 
-            # The row may have no vector yet, when its record type only gained
-            # an embed_source after it was written.
-            vec_bytes = struct.pack(f"{len(vector)}f", *vector)
-            has_vector = self._conn.execute(
-                "SELECT 1 FROM vec_documents WHERE id = ?", (doc_id,)
+            self._set_vector(doc_id, vector)
+
+    def _set_vector(self, doc_id: int, vector: list[float]) -> None:
+        """Replace a row's vector inside the caller's transaction.
+
+        The row may have none yet, when its record type only gained an
+        ``embed_source`` after it was written.
+        """
+        vec_bytes = struct.pack(f"{len(vector)}f", *vector)
+        has_vector = self._conn.execute(
+            "SELECT 1 FROM vec_documents WHERE id = ?", (doc_id,)
+        ).fetchone()
+        if has_vector:
+            self._conn.execute(
+                "UPDATE vec_documents SET embedding = ? WHERE id = ?",
+                (vec_bytes, doc_id),
+            )
+        else:
+            self._conn.execute(
+                "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
+                (doc_id, vec_bytes),
+            )
+
+    def has_outdated_vectors(self) -> bool:
+        """Whether some vectors may be from an older version, which can't be searched.
+
+        SQLite's ``user_version``, a number that each database file has for its
+        program to use, holds the ``VECTORS_VERSION`` of the vectors.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        [version] = self._conn.execute("PRAGMA user_version").fetchone()
+        return version != VECTORS_VERSION
+
+    def mark_vectors_current(self) -> None:
+        """Note that every vector is of the current ``VECTORS_VERSION``."""
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        self._conn.execute(f"PRAGMA user_version = {VECTORS_VERSION:d}")
+
+    def count_vectors(self) -> Counter[str]:
+        """Count the records that have a vector by record type (``plugin:type``)."""
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        return Counter(
+            dict(
+                self._conn.execute(
+                    "SELECT d.plugin || ':' || d.record_type, COUNT(*) "
+                    "FROM vec_documents v JOIN documents d ON d.id = v.id GROUP BY 1"
+                )
+            )
+        )
+
+    def read_records(
+        self, plugin: str, record_type: str, *, after_id: int, limit: int
+    ) -> list[dict]:
+        """Read the ``id`` and ``metadata`` of the next records of a type, by id.
+
+        Parents aren't among them, since they only hold their segments.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        rows = self._conn.execute(
+            "SELECT d.id, d.metadata FROM documents d "
+            "JOIN doc_weights w ON w.doc_id = d.id "
+            "WHERE d.plugin = ? AND d.record_type = ? AND d.id > ? "
+            "ORDER BY d.id LIMIT ?",
+            (plugin, record_type, after_id, limit),
+        )
+        return [
+            {"id": doc_id, "metadata": json.loads(metadata) if metadata else {}}
+            for doc_id, metadata in rows
+        ]
+
+    def replace_vector(self, doc_id: int, metadata: dict, vector: list[float]) -> None:
+        """Replace a record's vector, unless the record has changed or gone.
+
+        Args:
+            doc_id: The record's id.
+            metadata: The metadata that the vector was made from.
+            vector: The new vector.
+        """
+        with self.transaction():
+            row = self._conn.execute(
+                "SELECT metadata FROM documents WHERE id = ?", (doc_id,)
             ).fetchone()
-            if has_vector:
-                self._conn.execute(
-                    "UPDATE vec_documents SET embedding = ? WHERE id = ?",
-                    (vec_bytes, doc_id),
-                )
-            else:
-                self._conn.execute(
-                    "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
-                    (doc_id, vec_bytes),
-                )
+            if row and (json.loads(row[0]) if row[0] else {}) == metadata:
+                self._set_vector(doc_id, vector)
 
     def save_metadata_record(
         self,
@@ -450,7 +575,7 @@ class StorageAdapter:
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
-        with self._conn:
+        with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
                 "plugin_version, semantic_type, media_type, parent_id) "
@@ -498,7 +623,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             self._update_document_row(
                 doc_id,
                 metadata,
@@ -529,7 +654,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             # Find all matching doc IDs
             cursor = self._conn.execute(
                 "SELECT id FROM documents WHERE uri = ? AND plugin = ? AND record_type = ?",
@@ -580,7 +705,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             # Check if the document exists
             row = self._conn.execute(
                 "SELECT id FROM documents WHERE id = ?", (doc_id,)
@@ -646,6 +771,7 @@ class StorageAdapter:
         doc_id: int,
         signal: int,
         tombstone: bool | None = None,
+        reason: str | None = None,
     ) -> dict:
         """Apply a feedback signal using cumulative moving average.
 
@@ -655,11 +781,23 @@ class StorageAdapter:
 
         This naturally bounds usage_score to [-5, +5] (the signal range)
         and gives each signal proportional weight.
+
+        A starting score (``initial_score``) counts too: the first signal is
+        added to it. The averaging then makes it matter less with each signal:
+        after n signals, their average plus 1/n of the starting score. The first
+        sum is held within the signal range as well, which can cut the starting
+        score off.
+
+        A signal of 0 given together with ``tombstone`` is no rating: the record is
+        hidden or shown again, and its score stays as it is.
+
+        Each call is also kept by itself, with its ``reason``; see
+        :meth:`read_feedback_log`.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        with self._conn:
+        with self.transaction():
             row = self._conn.execute(
                 "SELECT doc_id, usage_score, signal_count, tombstoned FROM doc_weights WHERE doc_id = ?",
                 (doc_id,),
@@ -670,7 +808,13 @@ class StorageAdapter:
             old_score = row[1]
             old_count = row[2]
             new_count = old_count + 1
-            new_score = old_score + (signal - old_score) / new_count
+            if signal == 0 and tombstone is not None:
+                new_score, new_count = old_score, old_count
+            elif old_count == 0:
+                new_score = old_score + signal
+            else:
+                new_score = old_score + (signal - old_score) / new_count
+            new_score = max(self.MIN_SIGNAL, min(self.MAX_SIGNAL, new_score))
 
             if tombstone is not None:
                 self._conn.execute(
@@ -689,6 +833,8 @@ class StorageAdapter:
                     (new_score, new_count, doc_id),
                 )
 
+            self._log_feedback(doc_id, signal, tombstone, reason)
+
             updated = self._conn.execute(
                 "SELECT usage_score, signal_count, tombstoned, last_accessed FROM doc_weights WHERE doc_id = ?",
                 (doc_id,),
@@ -702,26 +848,200 @@ class StorageAdapter:
                 "last_accessed": updated[3],
             }
 
+    def _log_feedback(
+        self, doc_id: int, signal: int, tombstone: bool | None, reason: str | None
+    ) -> None:
+        """Keep one feedback call, under the URI of the whole document.
+
+        The URI of a segment can change with every edit of its document.
+        """
+        self._conn.execute(
+            """
+            INSERT INTO feedback_log
+                (doc_id, uri, plugin, record_type, signal, tombstone, reason)
+            SELECT d.id, COALESCE(p.uri, d.uri), d.plugin, d.record_type, ?, ?, ?
+            FROM documents d
+            LEFT JOIN documents p ON p.id = d.parent_id
+            WHERE d.id = ?
+            """,
+            (signal, tombstone, reason or None, doc_id),
+        )
+
+    def read_feedback_log(self, uris: list[str], limit: int) -> list[dict]:
+        """List the feedback given on a document and its segments, newest first.
+
+        Feedback on a record that has been removed since is listed too.
+
+        Args:
+            uris: The URI of a document, or of a segment that it has now, in each
+                spelling that it may be stored under.
+            limit: The most entries to return.
+
+        Returns:
+            For each feedback call: ``doc_id``, ``uri`` (the whole document's),
+            ``plugin``, ``record_type``, ``signal``, ``tombstone`` (None if the
+            call didn't hide or show the record), ``reason`` (None if there was
+            none) and ``created_at``.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        spellings = ", ".join("?" for _ in uris)
+        rows = self._conn.execute(
+            f"""
+            SELECT doc_id, uri, plugin, record_type, signal, tombstone, reason,
+                   created_at
+            FROM feedback_log
+            WHERE uri IN ({spellings}) OR uri IN (
+                SELECT p.uri
+                FROM documents d
+                JOIN documents p ON p.id = d.parent_id
+                WHERE d.uri IN ({spellings})
+            )
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (*uris, *uris, limit),
+        )
+        return [
+            {
+                "doc_id": doc_id,
+                "uri": document_uri,
+                "plugin": plugin,
+                "record_type": record_type,
+                "signal": signal,
+                "tombstone": None if tombstone is None else bool(tombstone),
+                "reason": reason,
+                "created_at": created_at,
+            }
+            for (
+                doc_id,
+                document_uri,
+                plugin,
+                record_type,
+                signal,
+                tombstone,
+                reason,
+                created_at,
+            ) in rows
+        ]
+
+    def read_segment_feedback(
+        self, uri: str, plugin: str, record_type: str
+    ) -> list[dict]:
+        """List a source's segments with their feedback, hidden ones included.
+
+        For a plugin that is about to replace them; see :meth:`restore_feedback`.
+
+        Args:
+            uri: The URI of the parent document.
+            plugin: The plugin that stored it.
+            record_type: The record type of the parent document.
+
+        Returns:
+            Each segment's ``metadata`` and ``feedback``, in order. The feedback of
+            a segment that was never rated or hidden is None.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        rows = self._conn.execute(
+            """
+            SELECT s.id, s.metadata, w.usage_score, w.signal_count, w.tombstoned,
+                   w.last_accessed
+            FROM documents s
+            JOIN documents p ON s.parent_id = p.id
+            JOIN doc_weights w ON w.doc_id = s.id
+            WHERE p.uri = ? AND p.plugin = ? AND p.record_type = ?
+            ORDER BY s.id
+            """,
+            (uri, plugin, record_type),
+        )
+        return [
+            {
+                "metadata": json.loads(metadata) if metadata else {},
+                "feedback": {
+                    "doc_id": segment_id,
+                    "usage_score": score,
+                    "signal_count": signals,
+                    "tombstoned": bool(hidden),
+                    "last_accessed": last_accessed,
+                }
+                # Older versions stored ratings without counting them.
+                if last_accessed
+                else None,
+            }
+            for segment_id, metadata, score, signals, hidden, last_accessed in rows
+        ]
+
+    def restore_feedback(self, doc_id: int, feedback: dict) -> None:
+        """Give a record the feedback that :meth:`read_segment_feedback` returned.
+
+        It replaces the record's starting score, which is already part of it. What
+        was logged about the old record is from now on about this one.
+
+        Raises:
+            ValueError: No record with that id has a weight.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        with self.transaction():
+            updated = self._conn.execute(
+                """
+                UPDATE doc_weights
+                SET usage_score = :usage_score, signal_count = :signal_count,
+                    tombstoned = :tombstoned, last_accessed = :last_accessed
+                WHERE doc_id = :doc_id
+                """,
+                {**feedback, "doc_id": doc_id},
+            )
+            if not updated.rowcount:
+                raise ValueError(f"No weight entry for doc_id={doc_id}")
+            self._conn.execute(
+                """
+                UPDATE feedback_log
+                SET (doc_id, uri) = (
+                    SELECT d.id, COALESCE(p.uri, d.uri)
+                    FROM documents d
+                    LEFT JOIN documents p ON p.id = d.parent_id
+                    WHERE d.id = ?
+                )
+                WHERE doc_id = ?
+                """,
+                (doc_id, feedback["doc_id"]),
+            )
+
     def retrieve_by_vector_similarity(
         self,
         target_vector: list[float],
         limit: int = 5,
         plugins: list[str] | None = None,
         record_types: list[str] | None = None,
-        metadata_filters: dict[str, str] | None = None,
+        metadata_filters: dict[str, str | float | bool] | None = None,
     ) -> list[dict]:
         """Retrieves documents by KNN similarity with composite scoring.
 
-        Combines vector distance with usage-based weighting and time decay.
-        Tombstoned documents are always excluded. When no weights exist,
-        results are ranked by pure vector distance (equivalent to no weighting).
+        The nearest records that pass the filters are found first, a few times as
+        many as asked for. Those are ranked by vector distance combined with
+        usage-based weighting and time decay. Tombstoned documents are always
+        excluded. When no weights exist, results are ranked by pure vector
+        distance (equivalent to no weighting).
 
-        metadata_filters: optional dict of key-value pairs. Each pair becomes
-        a json_extract condition (AND semantics). NULL metadata rows are
-        excluded when any filter is provided.
+        metadata_filters: optional dict of key-value pairs. A record needs all
+        of these fields, with values of the same type that are equal. NULL
+        metadata rows are excluded when any filter is provided.
+
+        Raises:
+            ValueError: The limit is more than ``MAX_NEIGHBORS``.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
+        if limit > self.MAX_NEIGHBORS:
+            raise ValueError(
+                f"A search returns at most {self.MAX_NEIGHBORS} records, "
+                f"so its limit can't be {limit}."
+            )
 
         # Short-circuit: explicit empty list means "match nothing"
         if plugins is not None and len(plugins) == 0:
@@ -729,10 +1049,7 @@ class StorageAdapter:
         if record_types is not None and len(record_types) == 0:
             return []
 
-        has_filters = (
-            plugins is not None or record_types is not None or bool(metadata_filters)
-        )
-        fetch_k = limit * self.KNN_OVERFETCH_MULTIPLIER if has_filters else limit
+        fetch_k = min(limit * self.KNN_OVERFETCH_MULTIPLIER, self.MAX_NEIGHBORS)
 
         vec_bytes = struct.pack(f"{len(target_vector)}f", *target_vector)
 
@@ -750,17 +1067,10 @@ class StorageAdapter:
             where_clauses.append(f"d.record_type IN ({placeholders})")
             params.extend(record_types)
 
-        if metadata_filters:
-            for key, value in metadata_filters.items():
-                if not _SAFE_METADATA_KEY_RE.match(key):
-                    raise ValueError(
-                        f"Invalid metadata filter key {key!r}: "
-                        "only alphanumeric characters and underscores are allowed"
-                    )
-                where_clauses.append(f"json_extract(d.metadata, '$.{key}') = ?")
-                params.append(value)
-
-        extra_where = "AND " + " AND ".join(where_clauses)
+        for key, value in (metadata_filters or {}).items():
+            condition, condition_params = _metadata_condition(key, value)
+            where_clauses.append(condition)
+            params.extend(condition_params)
 
         wi = self.WEIGHT_INFLUENCE
         query = f"""
@@ -783,7 +1093,12 @@ class StorageAdapter:
             JOIN documents d ON v.id = d.id
             LEFT JOIN doc_weights w ON d.id = w.doc_id
             WHERE v.embedding MATCH ? AND k = ?
-            {extra_where}
+              AND v.id IN (
+                  SELECT d.id
+                  FROM documents d
+                  LEFT JOIN doc_weights w ON d.id = w.doc_id
+                  WHERE {" AND ".join(where_clauses)}
+              )
             ORDER BY final_rank ASC
             LIMIT ?
         """
@@ -813,16 +1128,17 @@ class StorageAdapter:
         limit: int = 5,
         plugins: list[str] | None = None,
         record_types: list[str] | None = None,
-        metadata_filters: dict[str, str] | None = None,
+        metadata_filters: dict[str, str | float | bool] | None = None,
     ) -> list[dict]:
         """Retrieves documents ranked by composite weight score (no vector required).
 
         Results are ranked by usage_score * decay descending. Tombstoned
-        documents are always excluded.
+        documents are always excluded, and so are parents, which only hold their
+        segments and have no weight of their own.
 
-        metadata_filters: optional dict of key-value pairs. Each pair becomes
-        a json_extract condition (AND semantics). NULL metadata rows are
-        excluded when any filter is provided.
+        metadata_filters: optional dict of key-value pairs. A record needs all
+        of these fields, with values of the same type that are equal. NULL
+        metadata rows are excluded when any filter is provided.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -846,23 +1162,18 @@ class StorageAdapter:
             where_clauses.append(f"d.record_type IN ({placeholders})")
             params.extend(record_types)
 
-        if metadata_filters:
-            for key, value in metadata_filters.items():
-                if not _SAFE_METADATA_KEY_RE.match(key):
-                    raise ValueError(
-                        f"Invalid metadata filter key {key!r}: "
-                        "only alphanumeric characters and underscores are allowed"
-                    )
-                where_clauses.append(f"json_extract(d.metadata, '$.{key}') = ?")
-                params.append(value)
+        for key, value in (metadata_filters or {}).items():
+            condition, condition_params = _metadata_condition(key, value)
+            where_clauses.append(condition)
+            params.extend(condition_params)
 
         where_sql = "WHERE " + " AND ".join(where_clauses)
         params.append(limit)
 
         query = f"""
             SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata,
-                   COALESCE(w.usage_score, 0.0) AS usage_score,
-                   (COALESCE(w.usage_score, 0.0)
+                   w.usage_score,
+                   (w.usage_score
                     * CASE
                         WHEN w.decay_half_life_days IS NOT NULL
                              AND w.decay_half_life_days > 0
@@ -874,7 +1185,7 @@ class StorageAdapter:
                    ) AS weight_rank,
                    d.parent_id
             FROM documents d
-            LEFT JOIN doc_weights w ON d.id = w.doc_id
+            JOIN doc_weights w ON d.id = w.doc_id
             {where_sql}
             ORDER BY weight_rank DESC
             LIMIT ?
@@ -898,21 +1209,105 @@ class StorageAdapter:
             )
         return results
 
+    def keep_sent_text(
+        self, uri: str, plugin: str, text: str | None, *, replace: bool = True
+    ) -> None:
+        """Make a text the whole content of what is stored under a URI.
+
+        A text that an earlier ingest kept under the URI is removed, whichever
+        plugin's record holds it. The new one goes on the oldest document that
+        the plugin stored there, under ``SENT_TEXT``, unless the plugin keeps a
+        ``local_payload`` of its own. Nothing changes if the plugin stored no
+        document under the URI.
+
+        Args:
+            uri: The URI that was ingested.
+            plugin: The plugin that ingested it.
+            text: The text that was sent in, or None if the plugin read the
+                content from its source.
+            replace: Whether a text that is already kept gives way to this one.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        if text is None and not self._has_sent_text(uri):
+            return  # Most sources: nothing to remove, so no write lock to wait for.
+        with self.transaction():
+            # Left to itself, SQLite reads every row of the plugin.
+            stored = self._conn.execute(
+                "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
+                "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
+                "WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
+                "ORDER BY id",
+                (uri, plugin),
+            ).fetchall()
+            if not stored:
+                return
+            if not replace and self._has_sent_text(uri):
+                return
+            self._conn.execute(
+                "UPDATE documents SET metadata = json_remove(metadata, ?) "
+                "WHERE uri = ? AND json_extract(metadata, ?) IS NOT ?",
+                (f"$.{SENT_TEXT}", uri, f"$.{SENT_TEXT}", text),
+            )
+            plugin_keeps_its_own = any(has_payload for _, has_payload in stored)
+            if text is None or plugin_keeps_its_own:
+                return
+            self._conn.execute(
+                "UPDATE documents "
+                "SET metadata = json_set(COALESCE(metadata, '{}'), ?, ?) "
+                "WHERE id = ?",
+                (f"$.{SENT_TEXT}", text, stored[0][0]),
+            )
+
+    def _has_sent_text(self, uri: str) -> bool:
+        """Whether any record under the URI holds a text that was sent in."""
+        row = self._conn.execute(
+            "SELECT 1 FROM documents "
+            "WHERE uri = ? AND json_extract(metadata, ?) IS NOT NULL",
+            (uri, f"$.{SENT_TEXT}"),
+        ).fetchone()
+        return row is not None
+
+    def find_root_documents(self, uri: str) -> list[int]:
+        """Return the ids of the documents stored under a URI, oldest first.
+
+        A segment's URI finds the document that the segment belongs to.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        rows = self._conn.execute(
+            "SELECT DISTINCT COALESCE(parent_id, id) AS root_id "
+            "FROM documents WHERE uri = ? ORDER BY root_id",
+            (uri,),
+        )
+        return [row[0] for row in rows]
+
     def get_document_with_segments(self, doc_id: int) -> dict:
         """Return a parent document with all its non-tombstoned child segments.
 
         If doc_id is a parent (has children), returns parent metadata + children.
         If doc_id is a segment (has parent_id), resolves root and returns siblings.
         If doc_id is standalone (no parent, no children), returns doc with empty segments.
+        The parent is returned even if it is tombstoned, and says so.
 
         Raises ValueError if doc_id does not exist.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
+        select_row = """
+            SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, d.parent_id,
+                   COALESCE(w.tombstoned, 0)
+            FROM documents d
+            LEFT JOIN doc_weights w ON d.id = w.doc_id
+            WHERE d.id = ?
+        """
+
         # Step 1: Fetch the requested document row
         row = self._conn.execute(
-            "SELECT id, uri, plugin, record_type, metadata, parent_id FROM documents WHERE id = ?",
+            select_row,
             (doc_id,),
         ).fetchone()
         if row is None:
@@ -931,7 +1326,7 @@ class StorageAdapter:
             root_row = row
         else:
             root_row = self._conn.execute(
-                "SELECT id, uri, plugin, record_type, metadata, parent_id FROM documents WHERE id = ?",
+                select_row,
                 (root_id,),
             ).fetchone()
             if root_row is None:
@@ -979,6 +1374,7 @@ class StorageAdapter:
             "metadata": json.loads(root_row[4]) if root_row[4] else {},
             "aggregate_score": aggregate_score,
             "segment_count": segment_count,
+            "tombstoned": bool(root_row[6]),
         }
 
         return {"parent": parent, "segments": segments}

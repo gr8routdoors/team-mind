@@ -1,16 +1,45 @@
 import asyncio
 import logging
-import pathlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import List, Any, Dict, TYPE_CHECKING
 from urllib.parse import urlparse
 
-from team_mind_mcp.media_types import filter_uris_by_media_type
+from team_mind_mcp.embedding import embed_text
+from team_mind_mcp.file_uris import canonical_uri, path_from_uri
+from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
+from team_mind_mcp.reliability import reliability_schema
 
 if TYPE_CHECKING:
     from team_mind_mcp.storage import StorageAdapter
 
 logger = logging.getLogger(__name__)
+
+# What a caller sends for each record that it submits.
+RECORD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "record_type": {
+            "type": "string",
+            "description": "The refined record type (routing key).",
+        },
+        "payload": {
+            "type": "object",
+            "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document.",
+        },
+        "uri": {
+            "type": "string",
+            "description": "Identity key for idempotency / updates.",
+        },
+        "reliability_hint": reliability_schema(
+            "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability "
+            "seeding."
+        ),
+    },
+    "required": ["record_type", "payload", "uri"],
+    "additionalProperties": False,
+}
 
 
 @dataclass
@@ -58,9 +87,21 @@ class IngestionBundle:
     # used for routing/filtering in place of the extension-based lookup.
     contents: Dict[str, str] = field(default_factory=dict)
     declared_media_types: Dict[str, str] = field(default_factory=dict)
-    # Inline items that no enabled processor accepted. The caller may hold the
-    # only copy of that content, so it has to hear that nothing was stored.
-    unprocessed_inline_uris: list[str] = field(default_factory=list)
+    # Items that could not be read, each with the reason. A processor adds to the
+    # failures of the bundle it is given, and goes on with the other items.
+    failures: dict[str, str] = field(default_factory=dict)
+    # The rest is filled in by the pipeline once the processors are done.
+    # Items that no enabled processor accepts, each with its media type.
+    unaccepted: dict[str, str] = field(default_factory=dict)
+    # Processors that raised, each with the error.
+    plugin_errors: dict[str, str] = field(default_factory=dict)
+    # Items that at least one processor stored something for.
+    stored_uris: list[str] = field(default_factory=list)
+    # Items that were read and gave a processor nothing new to store.
+    unchanged_uris: list[str] = field(default_factory=list)
+    # Items that a processor may have stored part of before it raised, and that no
+    # other processor stored.
+    uncertain_uris: list[str] = field(default_factory=list)
 
 
 class ResourceResolver:
@@ -72,7 +113,8 @@ class ResourceResolver:
 
         A URI reached more than once (listed twice, or listed next to its own
         directory) is returned once, at its first position, so that no processor
-        writes the same document twice in one call.
+        writes the same document twice in one call. File URIs come back in their
+        canonical spelling, so that two spellings of one path are one document.
 
         Args:
             uris: The URIs to resolve, in input order.
@@ -97,17 +139,38 @@ class ResourceResolver:
             if parsed.scheme != "file":
                 raise ValueError(f"Unsupported URI schema: {parsed.scheme} in {uri}")
 
-            path = pathlib.Path(parsed.path)
-            if not path.exists():
+            path = path_from_uri(uri)
+            # A relative path would be looked up in the server's own folder.
+            if not path.is_absolute() or not path.exists():
                 raise FileNotFoundError(f"URI path does not exist: {uri}")
 
             if path.is_file():
-                resolved.append(uri)
+                resolved.append(canonical_uri(uri))
             elif path.is_dir():
+                next(path.iterdir(), None)  # rglob hides that it can't be listed.
                 for file_path in path.rglob("*"):
                     if file_path.is_file():
                         resolved.append(file_path.as_uri())
         return list(dict.fromkeys(resolved))
+
+    @staticmethod
+    def resolve_each(
+        uris: List[str], inline_uris: set[str] | None = None
+    ) -> tuple[List[str], dict[str, str]]:
+        """Resolve every URI that can be, so one bad item costs only itself.
+
+        Returns:
+            The resolved URIs, as :meth:`resolve` gives them, and the reason for
+            each URI that could not be resolved.
+        """
+        resolved: list[str] = []
+        failures: dict[str, str] = {}
+        for uri in uris:
+            try:
+                resolved += ResourceResolver.resolve([uri], inline_uris)
+            except (ValueError, OSError) as error:
+                failures[uri] = str(error)
+        return list(dict.fromkeys(resolved)), failures
 
 
 class IngestionPipeline:
@@ -117,6 +180,7 @@ class IngestionPipeline:
         self.registry = registry
         self.storage = storage
         self.tenant_manager = tenant_manager
+        self._turn_to_write = asyncio.Lock()
 
     def _build_contexts(
         self,
@@ -172,16 +236,22 @@ class IngestionPipeline:
 
         return contexts
 
-    def _get_adapter_for_tenant(self, tenant_id: str) -> Any:
-        """Get the StorageAdapter for the given tenant, auto-creating if needed."""
+    @contextmanager
+    def _tenant_storage(self, tenant_id: str) -> Iterator[Any]:
+        """Lend the tenant's storage for as long as the work on it takes.
+
+        Creates the tenant if it doesn't exist.
+        """
         if self.tenant_manager is None:
-            return self.storage
+            yield self.storage
+            return
 
         try:
-            return self.tenant_manager.get_adapter(tenant_id)
+            self.tenant_manager.get_adapter(tenant_id)
         except ValueError:
             self.tenant_manager.create_tenant(tenant_id)
-            return self.tenant_manager.get_adapter(tenant_id)
+        with self.tenant_manager.keep_open(tenant_id) as adapter:
+            yield adapter
 
     async def ingest(
         self,
@@ -207,92 +277,159 @@ class IngestionPipeline:
                 URI, used for media-type filtering of inline items (which carry
                 no file extension to infer from).
 
-        Returns the bundle with collected events, or None if no valid URIs.
+        Returns the bundle with collected events, or None if there was nothing
+        to ingest. Items that could not be read are in its ``failures``.
         """
-        contents = contents or {}
-        declared_media_types = declared_media_types or {}
-        resolved_uris = ResourceResolver.resolve(uris, inline_uris=set(contents.keys()))
+        uris = [canonical_uri(uri) for uri in uris]
+        contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
+        declared_media_types = {
+            canonical_uri(uri): media_type
+            for uri, media_type in (declared_media_types or {}).items()
+        }
+        resolved_uris, failures = ResourceResolver.resolve_each(
+            uris, inline_uris=set(contents)
+        )
 
         if not resolved_uris:
-            return None  # No-Op
+            return IngestionBundle(uris=[], failures=failures) if failures else None
 
-        # Resolve the tenant-specific adapter (auto-creating the tenant if needed)
-        adapter = self._get_adapter_for_tenant(tenant_id)
-
-        bundle = IngestionBundle(
-            uris=resolved_uris,
-            semantic_types=semantic_types or [],
-            reliability_hint=reliability_hint,
-            tenant_id=tenant_id,
-            storage=adapter,
-            contents=contents,
-            declared_media_types=declared_media_types,
-        )
-
-        # Phase 1: Route to matching processors with per-processor bundle isolation.
-        # When semantic_types=None (unspecified), treat as [] — only wildcard processors.
-        # When semantic_types=[], only wildcard ["*"] processors receive the bundle.
-        # When semantic_types specified, route to matching + wildcard processors.
-        # Media type filtering always applies: processors only receive supported URIs.
-        processor_tasks = []
-        accepted_uris: set[str] = set()
-        processors = self.registry.get_processors_for_semantic_types(
-            semantic_types or []
-        )
-
-        for processor in processors:
-            filtered_uris = filter_uris_by_media_type(
-                resolved_uris,
-                processor.supported_media_types,
-                declared=declared_media_types,
-            )
-            if not filtered_uris:
-                continue
-            accepted_uris.update(filtered_uris)
-            record_type_names = [dt.name for dt in processor.record_types]
-            contexts = self._build_contexts(
-                filtered_uris,
-                processor.name,
-                processor.version,
-                record_type_names,
-                storage=adapter,
-            )
-            # Create a per-processor bundle with filtered URIs — no shared state.
-            # Inline content / declared media types are narrowed to this
-            # processor's filtered URIs so it only sees what it received.
-            proc_bundle = IngestionBundle(
-                uris=filtered_uris,
-                contexts=contexts,
-                semantic_types=bundle.semantic_types,
-                reliability_hint=bundle.reliability_hint,
+        with self._tenant_storage(tenant_id) as adapter:
+            bundle = IngestionBundle(
+                uris=resolved_uris,
+                semantic_types=semantic_types or [],
+                reliability_hint=reliability_hint,
                 tenant_id=tenant_id,
                 storage=adapter,
-                contents={u: contents[u] for u in filtered_uris if u in contents},
-                declared_media_types={
-                    u: declared_media_types[u]
-                    for u in filtered_uris
-                    if u in declared_media_types
-                },
+                contents=contents,
+                declared_media_types=declared_media_types,
+                failures=failures,
             )
-            processor_tasks.append(processor.process_bundle(proc_bundle))
 
-        bundle.unprocessed_inline_uris = [
-            uri for uri in resolved_uris if uri in contents and uri not in accepted_uris
-        ]
+            # Phase 1: Route to matching processors with per-processor bundle isolation.
+            # When semantic_types=None (unspecified), treat as [] — only wildcard processors.
+            # When semantic_types=[], only wildcard ["*"] processors receive the bundle.
+            # When semantic_types specified, route to matching + wildcard processors.
+            # Media type filtering always applies: processors only receive supported URIs.
+            deliveries: list[tuple[Any, IngestionBundle]] = []
+            processors = self.registry.get_processors_for_semantic_types(
+                semantic_types or []
+            )
 
-        all_events: List[IngestionEvent] = []
-        if processor_tasks:
-            results = await asyncio.gather(*processor_tasks)
-            for event_list in results:
-                if event_list:
-                    all_events.extend(event_list)
+            for processor in processors:
+                filtered_uris = filter_uris_by_media_type(
+                    resolved_uris,
+                    self.registry.get_media_types(processor),
+                    declared=declared_media_types,
+                )
+                if not filtered_uris:
+                    continue
+                record_type_names = [dt.name for dt in processor.record_types]
+                contexts = self._build_contexts(
+                    filtered_uris,
+                    processor.name,
+                    processor.version,
+                    record_type_names,
+                    storage=adapter,
+                )
+                # Create a per-processor bundle with filtered URIs — no shared state.
+                # Inline content / declared media types are narrowed to this
+                # processor's filtered URIs so it only sees what it received.
+                proc_bundle = IngestionBundle(
+                    uris=filtered_uris,
+                    contexts=contexts,
+                    semantic_types=bundle.semantic_types,
+                    reliability_hint=bundle.reliability_hint,
+                    tenant_id=tenant_id,
+                    storage=adapter,
+                    contents={u: contents[u] for u in filtered_uris if u in contents},
+                    declared_media_types={
+                        u: declared_media_types[u]
+                        for u in filtered_uris
+                        if u in declared_media_types
+                    },
+                )
+                deliveries.append((processor, proc_bundle))
 
-        bundle.events = all_events
+            accepted_uris = {uri for _, sent in deliveries for uri in sent.uris}
+            bundle.unaccepted = {
+                uri: declared_media_types.get(uri) or get_media_type(uri)
+                for uri in resolved_uris
+                if uri not in accepted_uris
+            }
+            await self._run_processors(deliveries, bundle)
 
-        # Phase 2: Broadcast collected events to observers (with filtering)
-        await self._broadcast_events(all_events)
+            # Phase 2: Broadcast collected events to observers (with filtering)
+            await self._broadcast_events(bundle.events)
 
-        return bundle
+            return bundle
+
+    async def _run_processor(
+        self, processor: Any, bundle: IngestionBundle
+    ) -> List[IngestionEvent]:
+        """Let one processor store its part, and keep the text that was sent in.
+
+        The caller may hold the only other copy of that text, so it is kept with
+        whatever the processor stored, even when the processor fails halfway. A
+        text sent in earlier is dropped once the processor reports that it stored
+        the URI's content from the source. No report can mean that the source
+        couldn't be read, and then the text may be the only copy.
+        """
+        storage = bundle.storage
+        try:
+            events = await processor.process_bundle(bundle)
+        except BaseException:
+            if storage is not None:
+                for uri, text in bundle.contents.items():
+                    storage.keep_sent_text(uri, processor.name, text, replace=False)
+            raise
+        if storage is not None:
+            for uri, text in bundle.contents.items():
+                if uri not in bundle.failures:
+                    storage.keep_sent_text(uri, processor.name, text)
+            reported = {uri for event in events or [] for uri in event.uris}
+            for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
+                storage.keep_sent_text(uri, processor.name, None)
+        return events
+
+    async def _run_processors(
+        self, deliveries: list[tuple[Any, IngestionBundle]], bundle: IngestionBundle
+    ) -> None:
+        """Hand each processor its bundle, and record the outcome on ``bundle``.
+
+        A processor that raises is logged and named in ``plugin_errors``. What
+        the others stored still counts, and still reaches the observers.
+        """
+        outcomes = await asyncio.gather(
+            *(self._run_processor(processor, sent) for processor, sent in deliveries),
+            return_exceptions=True,
+        )
+        stored: set[str] = set()
+        uncertain: set[str] = set()
+        for (processor, sent), outcome in zip(deliveries, outcomes):
+            bundle.failures.update(sent.failures)
+            if isinstance(outcome, Exception):
+                logger.error("Processor '%s' failed", processor.name, exc_info=outcome)
+                bundle.plugin_errors[processor.name] = (
+                    f"{type(outcome).__name__}: {outcome}"
+                )
+                uncertain.update(sent.uris)
+                continue
+            if isinstance(outcome, BaseException):
+                raise outcome
+            for event in outcome or []:
+                bundle.events.append(event)
+                stored.update(event.uris)
+
+        # One processor storing an item is enough. Otherwise one that could not
+        # read it, or that raised, matters more than one that had no use for it.
+        for uri in bundle.uris:
+            if uri in stored:
+                bundle.stored_uris.append(uri)
+                bundle.failures.pop(uri, None)
+            elif uri in uncertain and uri not in bundle.failures:
+                bundle.uncertain_uris.append(uri)
+            elif uri not in bundle.failures and uri not in bundle.unaccepted:
+                bundle.unchanged_uris.append(uri)
 
     async def _broadcast_events(self, events: List[IngestionEvent]) -> None:
         """Phase 2: broadcast collected events to observers, honoring each
@@ -310,7 +447,7 @@ class IngestionPipeline:
         observers = []
         observer_tasks = []
         for observer in self.registry.get_ingest_observers():
-            ef = observer.event_filter
+            ef = self.registry.get_event_filter(observer)
             if ef is None:
                 # Fire hose — send all events
                 filtered = events
@@ -329,7 +466,7 @@ class IngestionPipeline:
                     continue  # Skip observer entirely if nothing matches
 
             observers.append(observer)
-            observer_tasks.append(observer.on_ingest_complete(filtered))
+            observer_tasks.append(self._notify(observer, filtered))
 
         outcomes = await asyncio.gather(*observer_tasks, return_exceptions=True)
         for observer, outcome in zip(observers, outcomes):
@@ -341,6 +478,11 @@ class IngestionPipeline:
                 )
             elif isinstance(outcome, BaseException):
                 raise outcome
+
+    @staticmethod
+    async def _notify(observer: Any, events: List[IngestionEvent]) -> None:
+        """Tell one observer, so that even its call can only fail in its own task."""
+        await observer.on_ingest_complete(events)
 
     async def ingest_structured(
         self,
@@ -369,13 +511,19 @@ class IngestionPipeline:
         # The adapter is already tenant-scoped; write_record's tenant_id is the
         # same value, passed through for signature completeness (storage
         # tenancy is carried by the adapter, not re-resolved in write_record).
-        adapter = self._get_adapter_for_tenant(tenant_id)
-
         results: List[Dict[str, Any]] = []
         events: List[IngestionEvent] = []
 
-        for record in records:
-            event, errors = self._write_structured_record(record, adapter, tenant_id)
+        # One batch at a time, so that an older record can't replace a newer one
+        # whose text was embedded sooner.
+        async with self._turn_to_write:
+            with self._tenant_storage(tenant_id) as adapter:
+                written = [
+                    await self._write_structured_record(record, adapter, tenant_id)
+                    for record in records
+                ]
+
+        for record, (event, errors) in zip(records, written):
             # Records are external JSON, so even the shape is not guaranteed.
             fields = record if isinstance(record, dict) else {}
             result: Dict[str, Any] = {
@@ -393,7 +541,7 @@ class IngestionPipeline:
         await self._broadcast_events(events)
         return results
 
-    def _write_structured_record(
+    async def _write_structured_record(
         self, record: Any, adapter: Any, tenant_id: str
     ) -> tuple[IngestionEvent | None, list[str]]:
         """Write one pushed record; return its event, or None and its errors.
@@ -403,24 +551,30 @@ class IngestionPipeline:
         """
         # Imported lazily to avoid a circular import (toolkit imports this
         # module for IngestionContext / RecordTypeSpec).
-        from team_mind_mcp.toolkit import RecordValidationError, write_record
+        from team_mind_mcp.toolkit import (
+            RecordValidationError,
+            text_to_embed,
+            validate_record,
+            write_record,
+        )
 
-        if not isinstance(record, dict):
-            return None, ["A record must be a JSON object."]
-
-        record_type: Any = record.get("record_type")
-        payload: Any = record.get("payload")
-        uri: Any = record.get("uri")
-        if not isinstance(uri, str) or not uri:
+        errors = validate_record(record, RECORD_SCHEMA)
+        if errors:
+            return None, errors
+        uri, record_type = record["uri"], record["record_type"]
+        if not uri:
             return None, ["A record requires a non-empty 'uri'."]
-        if not isinstance(record_type, str) or not record_type:
-            return None, ["A record requires a non-empty 'record_type'."]
 
         spec = self.registry.get_submittable_spec(record_type)
         if spec is None:
             return None, [f"Record type '{record_type}' is not submittable."]
 
         try:
+            errors = validate_record(record["payload"], spec.schema)
+            if errors:
+                return None, errors
+            text = text_to_embed(record["payload"], spec)
+            vector = None if text is None else await asyncio.to_thread(embed_text, text)
             # Idempotency context (insert vs. update in place), reusing the
             # existing per-URI context builder against the tenant adapter.
             contexts = self._build_contexts(
@@ -429,12 +583,13 @@ class IngestionPipeline:
             doc_id = write_record(
                 adapter,
                 record_type,
-                payload,
+                record["payload"],
                 uri,
                 tenant_id,
                 spec=spec,
                 reliability_hint=record.get("reliability_hint"),
                 context=contexts[uri],
+                vector=vector,
             )
         except RecordValidationError as exc:
             return None, exc.errors

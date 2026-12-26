@@ -22,8 +22,9 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 
 **Out of scope:**
 - Any new functionality.
+- The class name `DoctypeDiscoveryPlugin`, which stays.
 - Changes to `registered_plugins` table (already uses `semantic_types` / `supported_media_types`, no doctype column).
-- Changes to the `SPEC-002` spec files (archived, describes the original doctype system as designed — leave as historical record).
+- Changes to the `SPEC-002` spec files (left as a historical record by this spec; its README and design were later brought up to date, and its acceptance criteria still use the old names).
 
 ## Context
 
@@ -36,7 +37,7 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 | Decision | Rationale |
 |----------|-----------|
 | `ALTER TABLE RENAME COLUMN` (SQLite 3.25+) | Runtime is SQLite 3.45.1 — no workaround needed. Simple, clean. |
-| No backward-compat alias | No deployed instances. Clean rename, no deprecation shim needed. |
+| No backward-compat alias | No deployed instances. Clean rename, no deprecation shim needed. Only stored data is migrated: the column, and the key `doctypes` of a stored event filter, which is read as `record_types`. |
 | `doctypes` → `record_types` (plural) | Follows established convention from Phase A: list fields are plural. |
 | `DoctypeSpec` → `RecordTypeSpec` | The spec describes what the plugin *recorded*, not the input. |
 | `list_doctypes` MCP tool → `list_record_types` | Public MCP tool name must match new terminology. |
@@ -45,10 +46,10 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 
 See `stories.yml` for current status.
 
-| ID | Story | Scope |
-|----|-------|-------|
-| STORY-001 | Core Types and Interfaces | `DoctypeSpec→RecordTypeSpec`, `IngestionEvent.doctype→record_type`, `EventFilter.doctypes→record_types`, `IngestProcessor.doctypes→record_types`, `PluginRegistry` internals |
-| STORY-002 | Storage Layer | SQL `documents.doctype→record_type`, index rename, all `StorageAdapter` method params |
-| STORY-003 | MCP Tools and Lifecycle | `discovery.py` tool rename, `lifecycle.py` EventFilter, `PluginRegistry` public methods |
-| STORY-004 | MarkdownPlugin | `DoctypeSpec→RecordTypeSpec`, `doctype=` kwargs to `record_type=` |
-| STORY-005 | Documentation | ADRs, plugin guides, system overview, roadmap, README |
+| ID | Story | Scope | Status |
+|----|-------|-------|--------|
+| STORY-001 | Core Types and Interfaces | `DoctypeSpec→RecordTypeSpec`, `IngestionEvent.doctype→record_type`, `EventFilter.doctypes→record_types`, `IngestProcessor.doctypes→record_types`, `PluginRegistry` internals | passing |
+| STORY-002 | Storage Layer | SQL `documents.doctype→record_type`, index rename, all `StorageAdapter` method params | passing |
+| STORY-003 | MCP Tools and Lifecycle | `discovery.py` tool rename, `lifecycle.py` EventFilter, `PluginRegistry` public methods | passing |
+| STORY-004 | MarkdownPlugin | `DoctypeSpec→RecordTypeSpec`, `doctype=` kwargs to `record_type=` | passing |
+| STORY-005 | Documentation | ADRs, plugin guides, system overview, roadmap, README | passing |

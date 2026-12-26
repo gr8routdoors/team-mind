@@ -3,9 +3,11 @@ SPEC-005: Idempotent Ingestion with Content Hashing
 Stories 001-005
 """
 
+import asyncio
 import hashlib
 import sqlite3
 import pytest
+from team_mind_mcp.embedding import content_hash
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
 from team_mind_mcp.ingestion import (
@@ -188,12 +190,12 @@ def test_plugin_declares_custom_version():
     assert proc.version == "2.1.0"
 
 
-def test_markdown_plugin_has_version(tmp_path):
+def test_markdown_plugin_has_version(tmp_path, tenants):
     """AC-003: Version Stored on Ingestion"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     assert plugin.version == "1.0.0"
     storage.close()
@@ -255,45 +257,22 @@ def test_context_built_for_existing_uri(tmp_path):
     storage.close()
 
 
-def test_version_changed_context(tmp_path):
-    """AC-005: Version Changed Context"""
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
-
-    storage.save_payload(
-        "file:///doc.md",
-        {},
-        [0.1] * 768,
-        plugin="p",
-        record_type="t",
-        content_hash="h",
-        plugin_version="1.0.0",
-    )
-
-    existing = storage.lookup_existing_docs("file:///doc.md", "p", "t")
-    prev_version = existing[0]["plugin_version"]
-
-    # Simulate version comparison
-    current_version = "2.0.0"
-    assert prev_version != current_version
-    storage.close()
-
-
 # --- STORY-004: Pipeline Provides Context ---
 
 
 class _ContextTrackingProcessor(IngestProcessor):
-    def __init__(self):
+    def __init__(self, name: str = "context_tracker", version: str = "1.0.0"):
+        self._name = name
+        self._version = version
         self.received_contexts: dict = {}
 
     @property
     def name(self) -> str:
-        return "context_tracker"
+        return self._name
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return self._version
 
     @property
     def record_types(self) -> list[RecordTypeSpec]:
@@ -364,6 +343,60 @@ async def test_context_flags_update_vs_new(tmp_path):
     assert proc.received_contexts[new_f.as_uri()].is_update is False
 
 
+async def _contexts_of_stored_page(tmp_path, stored_by: str, *processors):
+    """Ingest a page that version 1.0.0 of one plugin has stored before."""
+    page = tmp_path / "page.md"
+    page.write_text("content")
+    storage = StorageAdapter(str(tmp_path / "test.db"))
+    storage.initialize()
+    stored = storage.save_payload(
+        page.as_uri(),
+        {},
+        [0.1] * 768,
+        plugin=stored_by,
+        record_type="tracked_type",
+        content_hash="old",
+        plugin_version="1.0.0",
+    )
+    registry = PluginRegistry()
+    for processor in processors:
+        registry.register(processor, semantic_types=["*"])
+    await IngestionPipeline(registry, storage=storage).ingest([page.as_uri()])
+    storage.close()
+    return stored, [p.received_contexts[page.as_uri()] for p in processors]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("version", "changed"), [("1.0.0", False), ("2.0.0", True)])
+async def test_version_changed_context(tmp_path, version, changed):
+    """STORY-003 AC-005: Version Changed Context"""
+    # Given a page that version 1.0.0 of a plugin stored
+    # When this version of the plugin gets the page
+    processor = _ContextTrackingProcessor(version=version)
+    _, [context] = await _contexts_of_stored_page(tmp_path, processor.name, processor)
+
+    # Then its context says whether the version changed
+    assert context.plugin_version_changed is changed
+    assert context.previous_plugin_version == "1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_each_processor_gets_its_own_history(tmp_path):
+    """AC-003: Multiple Processors Get Independent Contexts"""
+    # Given a page that only one of two plugins has stored
+    knows = _ContextTrackingProcessor(name="knows")
+    new = _ContextTrackingProcessor(name="new")
+
+    # When both get the page
+    stored, [known, fresh] = await _contexts_of_stored_page(
+        tmp_path, "knows", knows, new
+    )
+
+    # Then the one sees its earlier record, and the other sees none
+    assert (known.is_update, known.previous_doc_ids) == (True, [stored])
+    assert (fresh.is_update, fresh.previous_doc_ids) == (False, [])
+
+
 @pytest.mark.asyncio
 async def test_no_existing_docs_means_fresh_context(tmp_path):
     """AC-004: No Existing Docs Means Fresh Context"""
@@ -390,13 +423,13 @@ async def test_no_existing_docs_means_fresh_context(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_skips_unchanged_content(tmp_path):
+async def test_markdown_skips_unchanged_content(tmp_path, tenants):
     """AC-001: Skips Unchanged Content"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -424,13 +457,13 @@ async def test_markdown_skips_unchanged_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_replaces_changed_content(tmp_path):
+async def test_markdown_replaces_changed_content(tmp_path, tenants):
     """AC-002: Replaces Changed Content"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -466,7 +499,7 @@ async def test_markdown_replaces_changed_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_reprocesses_on_version_change(tmp_path):
+async def test_markdown_reprocesses_on_version_change(tmp_path, tenants):
     """AC-003: Re-processes on Version Change"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
@@ -487,7 +520,7 @@ async def test_markdown_reprocesses_on_version_change(tmp_path):
     )
 
     # Now ingest with current MarkdownPlugin (version 1.0.0)
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -508,13 +541,13 @@ async def test_markdown_reprocesses_on_version_change(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path):
+async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path, tenants):
     """AC-004: Fresh Ingest Works Normally"""
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
 
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
     registry = PluginRegistry()
     registry.register(plugin, semantic_types=["*"])
     pipeline = IngestionPipeline(registry, storage=storage)
@@ -535,3 +568,32 @@ async def test_markdown_fresh_ingest_stores_hash_and_version(tmp_path):
     assert row[0] is not None  # content_hash set
     assert row[1] == "1.0.0"  # plugin version set
     storage.close()
+
+
+@pytest.mark.asyncio
+async def test_a_page_asked_for_twice_at_once_is_stored_once_as_it_is_now(
+    tmp_path, monkeypatch, tenants
+):
+    # Given a page that changes, and whose old text takes longer to arrive
+    storage = StorageAdapter(str(tmp_path / "test.sqlite"))
+    storage.initialize()
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+    pipeline = IngestionPipeline(registry, storage)
+    versions = iter([("The keys are under the mat.", 0.1), ("The keys are lost.", 0)])
+
+    async def read_page(uri, **_):
+        text, seconds = next(versions)
+        await asyncio.sleep(seconds)
+        return text
+
+    monkeypatch.setattr("team_mind_mcp.markdown.read_source", read_page)
+
+    # When it is ingested twice at the same time
+    page = "https://example.com/keys.md"
+    await asyncio.gather(pipeline.ingest([page]), pipeline.ingest([page]))
+
+    # Then it is stored once, with the newer text
+    stored = storage.lookup_existing_docs(page, "markdown_plugin", "markdown_source")
+    hashes = [document["content_hash"] for document in stored]
+    assert hashes == [content_hash("The keys are lost.")]

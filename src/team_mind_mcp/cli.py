@@ -1,17 +1,22 @@
 import argparse
 import os
+import shlex
+import sqlite3
 import sys
+
 import anyio
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from team_mind_mcp.tenant_manager import TenantStorageManager
-from team_mind_mcp.server import MCPGateway
+from team_mind_mcp.tenant_ids import InvalidTenantIdError
+from team_mind_mcp.server import MCPGateway, PluginRegistry
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
+from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
@@ -52,24 +57,52 @@ def get_default_db_path() -> Path:
     return default_dir / "database.sqlite"
 
 
+def _data_folder(db_path: Path) -> Path:
+    """The folder that holds a database, which consists of several files.
+
+    ``database.sqlite``, the default name, stands for the folder that it is in. Any
+    other path is the folder itself, so that databases can be side by side.
+    """
+    return db_path.parent if db_path.name == "database.sqlite" else db_path
+
+
+def _where_earlier_data_is(db_path: Path) -> str:
+    """How to open data that an older version may have put next to this path.
+
+    Older versions kept it there whatever the last part of the path was. Empty if
+    there is none.
+    """
+    default = db_path.parent / "database.sqlite"
+    if db_path == default or not (db_path.parent / "system.sqlite").exists():
+        return ""
+    return (
+        f" If you expected your earlier data, use --db-path {shlex.quote(str(default))}"
+    )
+
+
+def _open_database(db_path: Path) -> TenantStorageManager:
+    """Open a database, or create it if it isn't there yet."""
+    folder = _data_folder(db_path)
+    if not (folder / "system.sqlite").exists():
+        hint = _where_earlier_data_is(db_path)
+        print(f"Creating a new database in {folder}.{hint}", file=sys.stderr)
+    tenant_manager = TenantStorageManager(str(folder))
+    tenant_manager.initialize()
+    return tenant_manager
+
+
 async def run_server(db_path: Path) -> int:
     """Initializes the database, registers plugins, and starts the MCP stdio loop."""
-    print(f"Team Mind MCP Server initializing... (DB: {db_path.parent})", file=sys.stderr)
-
-    # Initialize TenantStorageManager — primary storage interface
-    tenant_manager = TenantStorageManager(str(db_path.parent))
-    tenant_manager.initialize()
-
-    # Default tenant adapter for non-tenant-aware plugins
-    default_storage = tenant_manager.get_adapter("default")
+    print(f"Team Mind MCP Server initializing... (DB: {db_path})", file=sys.stderr)
+    tenant_manager = _open_database(db_path)
 
     # Initialize Gateway and Registry
     gateway = MCPGateway()
 
     # Register core plugins
     config = load_cli_config()
-    markdown_plugin = MarkdownPlugin(default_storage)
-    retrieval_plugin = DocumentRetrievalPlugin(default_storage)
+    markdown_plugin = MarkdownPlugin(tenant_manager)
+    retrieval_plugin = DocumentRetrievalPlugin(tenant_manager, gateway.registry)
     ingestion_plugin = IngestionPlugin(gateway.registry, tenant_manager=tenant_manager)
 
     discovery_plugin = DoctypeDiscoveryPlugin(gateway.registry)
@@ -100,44 +133,76 @@ async def run_server(db_path: Path) -> int:
     return 0
 
 
+def _register_ingesting_plugins(tenant_manager: TenantStorageManager) -> PluginRegistry:
+    """Set up the plugins that store documents, for a command that needs them."""
+    registry = MCPGateway().registry
+    semantic_types = load_cli_config().get("markdown_plugin", {}).get("semantic_types")
+    registry.register(MarkdownPlugin(tenant_manager), semantic_types=semantic_types)
+    load_persisted_plugins(tenant_manager, registry)
+    return registry
+
+
+def run_reindex(db_path: Path) -> int:
+    """Rebuild what search uses, from the records that are stored."""
+    from team_mind_mcp.embedding import ModelNotAvailableError
+    from team_mind_mcp.reindex import reindex
+
+    tenant_manager = _open_database(db_path)
+    registry = _register_ingesting_plugins(tenant_manager)
+    print("Rebuilding the search index...", file=sys.stderr)
+    try:
+        rebuilt, skipped = reindex(tenant_manager, registry)
+    except ModelNotAvailableError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except sqlite3.OperationalError as error:
+        print(
+            f"The rebuild stopped: {error}. If another program uses the database, "
+            "close it. Then run this again.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Records rebuilt: {rebuilt}.", file=sys.stderr)
+    for record_type, count in sorted(skipped.items()):
+        print(
+            f"Left as they were: {count} of the type {record_type}, because no "
+            "registered plugin says which text to search them by.",
+            file=sys.stderr,
+        )
+    return 0
+
+
 async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     """Executes the offline ingestion pipeline against targets."""
     tenant_id = getattr(args, "tenant_id", "default") or "default"
     print(f"Ingesting targets into {db_path} (tenant: {tenant_id})...", file=sys.stderr)
 
-    # Initialize TenantStorageManager
-    tenant_manager = TenantStorageManager(str(db_path.parent))
-    tenant_manager.initialize()
+    tenant_manager = _open_database(db_path)
 
     # Needs Plugins initialized so pipeline has somewhere to send data
-    config = load_cli_config()
-    gateway = MCPGateway()
-    default_storage = tenant_manager.get_adapter("default")
-    markdown_semantic_types = config.get("markdown_plugin", {}).get("semantic_types")
-    gateway.registry.register(
-        MarkdownPlugin(default_storage), semantic_types=markdown_semantic_types
-    )
+    registry = _register_ingesting_plugins(tenant_manager)
 
     from team_mind_mcp.ingestion import IngestionPipeline
+    from team_mind_mcp.ingestion_report import describe_ingestion
 
-    pipeline = IngestionPipeline(gateway.registry, tenant_manager=tenant_manager)
+    pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 
-    # Flatten targets if recursive
+    # List the files in each folder
     final_uris = []
 
     for t in args.targets:
         target_path = Path(t).resolve()
+        name = Path(t).name
+        if name != ".." and _is_excluded(Path(name), args.exclude):
+            continue
         if target_path.is_dir():
-            if args.recursive:
-                # Walk the directory
-                for file_path in target_path.rglob("*"):
-                    if file_path.is_file():
-                        final_uris.append(file_path.as_uri())
-            else:
-                print(
-                    f"Skipping directory {target_path} since --recursive is off",
-                    file=sys.stderr,
-                )
+            found = target_path.rglob("*") if args.recursive else target_path.iterdir()
+            final_uris.extend(
+                path.as_uri()
+                for path in found
+                if path.is_file()
+                and not _is_excluded(path.relative_to(target_path), args.exclude)
+            )
         elif target_path.is_file():
             final_uris.append(target_path.as_uri())
         elif t.startswith("http://") or t.startswith("https://"):
@@ -147,21 +212,58 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     print(f"Resolved {len(final_uris)} URIs.", file=sys.stderr)
     if not final_uris:
+        print("There is nothing to ingest.", file=sys.stderr)
         return 1
 
-    bundle = await pipeline.ingest(
-        final_uris,
-        semantic_types=args.semantic_types,
-        reliability_hint=getattr(args, "reliability_hint", None),
-        tenant_id=tenant_id,
-    )
-    if bundle:
-        print(
-            f"Successfully broadcasted {len(bundle.uris)} items to plugins.",
-            file=sys.stderr,
+    try:
+        bundle = await pipeline.ingest(
+            final_uris,
+            semantic_types=args.semantic_types,
+            reliability_hint=getattr(args, "reliability_hint", None),
+            tenant_id=tenant_id,
         )
-        return 0
-    return 1
+    except InvalidTenantIdError as error:
+        print(error, file=sys.stderr)
+        return 2
+    print(describe_ingestion(bundle), file=sys.stderr)
+    if bundle is None or bundle.failures or bundle.plugin_errors:
+        return 1
+    return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
+
+
+def _is_excluded(path: Path, patterns: list[PurePath]) -> bool:
+    """Whether a file is left out, by its path within the folder that was named.
+
+    A pattern can stand for the file or for a folder that it is in. One with several
+    parts is compared with the whole path, and any other with the name alone.
+    """
+    root = PurePath("/")
+    file_and_folders = [root / path, *(root / path).parents][:-1]
+    return any(
+        each.match(str(root / pattern if len(pattern.parts) > 1 else pattern))
+        for pattern in patterns
+        for each in file_and_folders
+    )
+
+
+def _exclude_pattern(text: str) -> PurePath:
+    """Read a value of ``--exclude``."""
+    pattern = PurePath(text)
+    if not pattern.name or ".." in pattern.parts:
+        raise argparse.ArgumentTypeError(f"'{text}' names no file or folder")
+    if "**" in pattern.parts:
+        raise argparse.ArgumentTypeError(
+            f"'**' can't be used in '{text}'; a name alone matches in every folder"
+        )
+    return pattern
+
+
+def _reliability(text: str) -> float:
+    """Read the value of ``--reliability``."""
+    try:
+        return require_reliability(float(text), "a reliability")
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
 def main() -> int:
@@ -171,7 +273,10 @@ def main() -> int:
     parser.add_argument(
         "--db-path",
         type=str,
-        help="Path to the SQLite database (overrides TEAM_MIND_DB_PATH env var)",
+        help=(
+            "Where the database is, or is to be created "
+            "(overrides TEAM_MIND_DB_PATH env var)"
+        ),
         default=None,
     )
 
@@ -179,6 +284,12 @@ def main() -> int:
 
     # Start Command
     subparsers.add_parser("start", help="Start the MCP stdio server")
+
+    # Reindex Command
+    subparsers.add_parser(
+        "reindex",
+        help="Rebuild the search index from the stored records, after an update",
+    )
 
     # Ingest Command
     ingest_parser = subparsers.add_parser(
@@ -189,12 +300,20 @@ def main() -> int:
     )
     ingest_parser.add_argument(
         "--recursive",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
-        help="Recursively walk directories",
+        help="Ingest the files in subfolders too",
     )
     ingest_parser.add_argument(
-        "--exclude", type=str, action="append", help="Glob patterns to exclude"
+        "--exclude",
+        type=_exclude_pattern,
+        action="append",
+        default=[],
+        metavar="PATTERN",
+        help=(
+            "Leave out the files and folders whose name, or path within the target, "
+            "matches this pattern, such as 'draft-*'. Repeatable."
+        ),
     )
     ingest_parser.add_argument(
         "--semantic-type",
@@ -206,7 +325,7 @@ def main() -> int:
     ingest_parser.add_argument(
         "--reliability",
         dest="reliability_hint",
-        type=float,
+        type=_reliability,
         default=None,
         help="Reliability hint (0.0–1.0) for the ingested content.",
     )
@@ -230,11 +349,17 @@ def main() -> int:
         if args.db_path
         else get_default_db_path()
     )
+    folder = _data_folder(db_path)
+    if folder.is_file():
+        hint = _where_earlier_data_is(db_path)
+        parser.error(f"{folder} is a file, but a Team Mind database is a folder.{hint}")
 
     if args.command == "start":
         return anyio.run(run_server, db_path)
     elif args.command == "ingest":
         return anyio.run(run_ingest, db_path, args)
+    elif args.command == "reindex":
+        return run_reindex(db_path)
 
     return 1
 

@@ -94,6 +94,57 @@ def test_mixed_signals_average(tmp_path):
     adapter.close()
 
 
+@pytest.mark.parametrize(
+    "seed, signals, expected",
+    [
+        (0.8, [3], 3.8),  # Added to the first signal
+        (0.8, [3, 3, 3, 3], 3.2),  # and fading as more arrive
+        (0.8, [-5, 5], 0.4),
+        (0.8, [5], 5.0),  # Never past the highest signal
+        (0.0, [3], 3.0),
+    ],
+)
+def test_a_starting_score_counts_alongside_the_signals(
+    tmp_path, seed, signals, expected
+):
+    # Given a record with a starting score
+    adapter = StorageAdapter(str(tmp_path / "test.db"))
+    adapter.initialize()
+    doc_id = adapter.save_payload(
+        "uri", {}, [0.1] * 768, plugin="p", record_type="t", initial_score=seed
+    )
+
+    # When it is rated
+    for signal in signals:
+        rated = adapter.update_weight(doc_id, signal=signal)
+
+    # Then the score is the average, and only the ratings are counted
+    assert rated["usage_score"] == pytest.approx(expected)
+    assert rated["signal_count"] == len(signals)
+    adapter.close()
+
+
+@pytest.mark.parametrize("signals", [[-5], [0], [1], [5], [5, 1], [-5, 5, 3]])
+def test_equal_feedback_never_puts_a_reliable_record_behind(tmp_path, signals):
+    # Given a record with a starting score and one without
+    adapter = StorageAdapter(str(tmp_path / "test.db"))
+    adapter.initialize()
+    reliable, unknown = (
+        adapter.save_payload(
+            uri, {}, [0.1] * 768, plugin="p", record_type="t", initial_score=seed
+        )
+        for uri, seed in (("uri-a", 0.8), ("uri-b", 0.0))
+    )
+
+    # When both get the same feedback
+    # Then the reliable one is never the lower of the two
+    for signal in signals:
+        higher = adapter.update_weight(reliable, signal=signal)["usage_score"]
+        lower = adapter.update_weight(unknown, signal=signal)["usage_score"]
+        assert higher >= lower
+    adapter.close()
+
+
 # --- update_payload ---
 
 

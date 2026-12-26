@@ -82,7 +82,7 @@ metadata_filters = {
 **Integration with existing search:**
 - `semantic_search` gains an optional `metadata_filters: dict` parameter.
 - Metadata filters are applied as additional WHERE clauses alongside existing `plugin` and `record_type` filters.
-- When metadata filters are present, the KNN over-fetch multiplier increases to compensate for additional post-filtering.
+- All filters pick the candidates before KNN, so the search needs no larger over-fetch when metadata filters are present.
 - Vector query (`query` parameter) becomes optional — when omitted, results are ranked by weight/decay score alone (pure metadata query). This enables structured retrieval without requiring semantic similarity.
 
 **Why extend `semantic_search` rather than a new tool:**
@@ -118,10 +118,10 @@ With metadata becoming searchable, it's important to clarify what belongs as a f
 | | First-class columns | Metadata fields |
 |---|---|---|
 | **Purpose** | Framework routing, identity, and system behavior | Domain-specific attributes for query-time filtering |
-| **When used** | Ingestion-time routing + query-time filtering | Query-time filtering only |
+| **When used** | Ingestion-time routing + query-time filtering (`plugin` and `record_type`; tenants choose the database) | Query-time filtering only |
 | **Who controls** | Framework / pipeline | Plugins / domain logic |
-| **Examples** | `tenant_id`, `plugin`, `record_type`, `semantic_type`, `media_type` | `interest_category`, `league`, `destination`, `price_range` |
-| **Indexed** | Dedicated B-tree indexes | `json_extract` (potentially generated column indexes for hot paths) |
+| **Examples** | `plugin`, `record_type`, `semantic_type`, `media_type` | `interest_category`, `league`, `destination`, `price_range` |
+| **Indexed** | Dedicated B-tree indexes (none on `media_type`) | `json_extract` (potentially generated column indexes for hot paths) |
 
 **The rule:** If the framework/pipeline needs it to make routing or identity decisions, it's a column. If only consumers need it at query time, it's metadata.
 
@@ -162,7 +162,7 @@ The following decisions from ADR-008 are **amended**:
 | Composite key `(uri, plugin, record_type, tenant_id)` | **Reverts to `(uri, plugin, record_type)`.** | Tenant scoping is file-level, not key-level. |
 | `tenant_id` on `save_payload`, `delete_by_uri`, `lookup_existing_docs` | **Removed from StorageAdapter signatures.** `TenantStorageManager` routes to the correct database. | StorageAdapter operates on one database and doesn't know about tenants. |
 | `tenant_ids` filter on `retrieve_by_vector_similarity` | **Removed.** Cross-tenant queries use scatter-gather across databases. | KNN within a shard is always correct; cross-shard is merge-and-sort. |
-| KNN over-fetch multiplier adjustment for tenant filters | **No longer needed.** Existing 4x constant is adequate at per-tenant data scale. | The extreme selectivity problem doesn't exist within a shard. |
+| KNN over-fetch multiplier adjustment for tenant filters | **No longer needed.** Filters pick the candidates before KNN. | The extreme selectivity problem doesn't exist within a shard. |
 
 The following decisions from ADR-008 are **unchanged**:
 
@@ -237,7 +237,7 @@ Introduce a formal segments table to solve the micro-document pattern alongside 
 ### Negative
 
 - **Every caller must specify tenant_id.** Even single-tenant deployments pass `"default"` (though the MCP tool layer defaults this). This is a trade-off for API clarity.
-- ~~**KNN over-fetch increases.** More filters (metadata + tenant) mean more candidates are discarded post-KNN. The over-fetch multiplier must increase to compensate, using more memory during queries.~~ *Superseded by ADR-010: KNN operates within a per-tenant shard, so the existing 4x over-fetch constant is adequate. Tenant filtering is structural (file-level), not post-filter.*
+- ~~**KNN over-fetch increases.** More filters (metadata + tenant) mean more candidates are discarded post-KNN. The over-fetch multiplier must increase to compensate, using more memory during queries.~~ *Superseded by ADR-010: KNN operates within a per-tenant shard, and the remaining filters pick the candidates before KNN, so nothing is discarded afterwards. Tenant filtering is structural (file-level).*
 - **json_extract performance.** Without generated column indexes, metadata filtering scans JSON blobs. Acceptable for current scale; may need optimization at higher volumes.
 - **Micro-document row explosion.** Applications that store fine-grained facts will generate more rows. Tenant-based sharding mitigates this, but cross-tenant aggregation queries will be slower.
 

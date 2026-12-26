@@ -10,7 +10,7 @@ from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle
 
 
-def test_markdown_plugin_declares_record_type(tmp_path):
+def test_markdown_plugin_declares_record_type(tmp_path, tenants):
     """
     AC-001: MarkdownPlugin Declares Doctype
     """
@@ -19,7 +19,7 @@ def test_markdown_plugin_declares_record_type(tmp_path):
     storage.initialize()
 
     # Given the MarkdownPlugin class
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # When its doctypes property is accessed
     specs = plugin.record_types
@@ -41,14 +41,14 @@ def test_markdown_plugin_declares_record_type(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_markdown_plugin_passes_plugin_and_record_type_on_save(tmp_path):
+async def test_markdown_plugin_passes_plugin_and_record_type_on_save(tmp_path, tenants):
     """
     AC-002: MarkdownPlugin Passes Plugin and Doctype on Save
     """
     db_path = tmp_path / "test.db"
     storage = StorageAdapter(str(db_path))
     storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    plugin = MarkdownPlugin(tenants)
 
     # Given the MarkdownPlugin is processing a markdown bundle
     md_file = tmp_path / "test.md"
@@ -73,14 +73,12 @@ async def test_markdown_plugin_passes_plugin_and_record_type_on_save(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_semantic_search_accepts_filters(tmp_path):
+async def test_semantic_search_accepts_filters(tmp_path, tenants):
     """
     AC-003 & AC-004: Semantic Search Accepts Plugin and Doctype Filters (multi-value)
     """
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    storage = tenants.get_adapter("default")
+    plugin = MarkdownPlugin(tenants)
 
     # Ingest some markdown
     md_file = tmp_path / "test.md"
@@ -119,20 +117,18 @@ async def test_semantic_search_accepts_filters(tmp_path):
     )
     results_multi = json.loads(response_multi[0].text)
     plugins_found = {r["plugin"] for r in results_multi}
-    assert "markdown_plugin" in plugins_found
+    assert plugins_found == {"markdown_plugin", "other_plugin"}
 
     storage.close()
 
 
 @pytest.mark.asyncio
-async def test_response_metadata_includes_plugin_and_doctype(tmp_path):
+async def test_response_metadata_includes_plugin_and_doctype(tmp_path, tenants):
     """
     AC-005: Response Metadata Includes Plugin and Doctype
     """
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
-    plugin = MarkdownPlugin(storage)
+    storage = tenants.get_adapter("default")
+    plugin = MarkdownPlugin(tenants)
 
     md_file = tmp_path / "test.md"
     md_file.write_text("Sample content for testing.")

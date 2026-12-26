@@ -289,14 +289,14 @@ def test_ac006_embed_source_is_optional():
 # ---------------------------------------------------------------------------
 
 
-def test_story005_ac004_markdown_registers_with_non_empty_schemas():
+def test_story005_ac004_markdown_registers_with_non_empty_schemas(tenants):
     """AC-004: MarkdownPlugin registers because both record types declare
     non-empty schemas (neither is submittable)."""
     from team_mind_mcp.markdown import MarkdownPlugin
 
     # Given the real MarkdownPlugin, whose record types are non-submittable
     registry = PluginRegistry()
-    plugin = MarkdownPlugin(storage=None)
+    plugin = MarkdownPlugin(tenants)
     assert all(not rt.submittable for rt in plugin.record_types)
     assert all(rt.schema for rt in plugin.record_types)
 
@@ -370,6 +370,26 @@ def test_schema_that_cannot_validate_a_payload_is_rejected(schema, submittable):
     # Then registration raises, naming the record type and the plugin
     with pytest.raises(ValueError, match="note.*bad_schema_plugin"):
         registry.register(plugin)
+
+    # And the plugin left no partial state behind
+    assert registry.get_record_type_catalog() == []
+
+
+@pytest.mark.parametrize("reliability", [-0.1, 1.1, float("nan"), "0.9", True])
+def test_a_default_reliability_outside_the_range_is_rejected(reliability):
+    # Given a record type that declares a starting score out of range
+    registry = PluginRegistry()
+    note = RecordTypeSpec(
+        name="note",
+        description="A note",
+        schema={"type": "object"},
+        default_reliability=reliability,
+    )
+
+    # When the plugin is registered
+    # Then registration raises, naming the record type and what is wrong with it
+    with pytest.raises(ValueError, match="note.*default_reliability"):
+        registry.register(_RecordTypePlugin("eager_plugin", [note]))
 
     # And the plugin left no partial state behind
     assert registry.get_record_type_catalog() == []

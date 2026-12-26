@@ -13,7 +13,7 @@ The roadmap identifies three intelligence mechanisms: usage-based ranking, infor
 
 ### Key design tension
 
-Weighting could be implemented per-plugin (each plugin builds its own scoring) or in the platform (one system for all plugins). Per-plugin weighting forces every plugin author to reinvent scoring logic. Platform weighting risks being too rigid for diverse doctypes (code vs. meeting notes vs. user preferences all age differently).
+Weighting could be implemented per-plugin (each plugin builds its own scoring) or in the platform (one system for all plugins). Per-plugin weighting forces every plugin author to reinvent scoring logic. Platform weighting risks being too rigid for diverse record types (code vs. meeting notes vs. user preferences all age differently).
 
 ### Granularity insight
 
@@ -21,7 +21,7 @@ Our `documents` table already stores data at the **chunk** level, not the source
 
 ## Decision
 
-Relevance weighting is a **platform concern** managed by the core engine. Plugins influence it through two channels: **usage signals** (feedback from AI agents and humans) and **decay policy** (declared per-doctype).
+Relevance weighting is a **platform concern** managed by the core engine. Plugins influence it through two channels: **usage signals** (feedback from AI agents and humans) and **decay policy** (declared per record type).
 
 ### 1. Weighted Signal Model (not binary +1/-1)
 
@@ -37,7 +37,7 @@ Feedback signals carry a magnitude, not just a direction:
 
 Tombstoning does not delete the row (preserves audit trail) but effectively removes it from search results via a boolean flag.
 
-AI agents provide feedback via a `provide_feedback(doc_id, signal, reason?)` MCP tool. The platform records the signal and updates the weight. Plugins don't implement this — it's a core tool that works across all doctypes.
+AI agents provide feedback via a `provide_feedback(doc_id, signal, tenant_id, reason?, tombstone?)` MCP tool. The platform records the signal and updates the weight. Plugins don't implement this — it's a core tool that works across all record types.
 
 **Score accumulation uses cumulative moving average, not simple addition.** Each new signal is averaged proportionally into the existing score:
 
@@ -46,26 +46,26 @@ new_count = old_count + 1
 new_score = old_score + (signal - old_score) / new_count
 ```
 
-This naturally bounds `usage_score` to the signal range [-5, +5] without artificial clamping. A document with 5000 ratings of +5 followed by one -5 ends up at ≈ 4.998 — the single outlier has proportionally minimal impact. The `doc_weights` table tracks `signal_count` to maintain the running average.
+An average of signals naturally stays within the signal range [-5, +5]. A document with 5000 ratings of +5 followed by one -5 ends up at ≈ 4.998 — the single outlier has proportionally minimal impact. The `doc_weights` table tracks `signal_count` to maintain the running average. The first signal is added to the score that a document starts with (ADR-006), so that score fades with each signal instead of being lost. That sum alone could leave the range, and is held within it.
 
-### 2. Decay Policy via DoctypeSpec
+### 2. Decay Policy via RecordTypeSpec
 
-Plugins declare how their data ages by extending DoctypeSpec:
+Plugins declare how their data ages on their `RecordTypeSpec`:
 
 ```python
-DoctypeSpec(
+RecordTypeSpec(
     name="meeting_notes",
     decay_half_life_days=30,    # loses half its boost every 30 days
-    ...
+    ...                         # description and schema
 )
 
-DoctypeSpec(
+RecordTypeSpec(
     name="code_signature",
     decay_half_life_days=None,  # no decay — code doesn't age
     ...
 )
 
-DoctypeSpec(
+RecordTypeSpec(
     name="user_preference",
     decay_half_life_days=90,    # preferences shift slowly
     ...
@@ -82,10 +82,11 @@ Weights live in their own table, not on the `documents` row:
 CREATE TABLE doc_weights (
     doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
     usage_score REAL DEFAULT 0.0,
-    last_accessed TEXT,              -- ISO timestamp
-    created_at TEXT NOT NULL,        -- ISO timestamp
+    signal_count INTEGER DEFAULT 0, -- number of signals in the average
+    last_accessed TEXT,             -- UTC time of the last feedback
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
     tombstoned INTEGER DEFAULT 0,   -- boolean flag
-    decay_half_life_days REAL       -- copied from doctype at creation, nullable
+    decay_half_life_days REAL       -- copied from the record type at creation, nullable
 );
 ```
 
@@ -93,7 +94,26 @@ CREATE TABLE doc_weights (
 - Decouples weighting from document storage — plugins that don't care about weights aren't affected.
 - Enables weight operations (feedback, decay recalculation) without touching the documents table.
 - Can be indexed and queried independently.
-- Weight rows are created lazily (on first feedback or at ingestion time).
+- A weight row is created with its record. Only a segment parent (ADR-009) has none.
+
+A second table keeps each feedback call by itself, with the reason if one was given:
+
+```sql
+CREATE TABLE feedback_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id INTEGER NOT NULL,        -- the rated record, or the one that took over its feedback
+    uri TEXT NOT NULL,              -- of the whole document, also for a segment
+    plugin TEXT NOT NULL,           -- of the rated record
+    record_type TEXT NOT NULL,      -- of the rated record
+    signal INTEGER NOT NULL,
+    tombstone INTEGER,              -- 1 hid the record, 0 showed it again, NULL neither
+    reason TEXT,                    -- nullable
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+
+- The score never reads it. It is there to show later why a record was promoted, demoted or hidden.
+- It has no foreign key, so an entry outlives its record. When a re-ingested document gives its old feedback to a new segment, the entries follow with it.
 
 ### 4. Composite Scoring at Query Time
 
@@ -108,19 +128,25 @@ Where:
 - `usage_score` = accumulated feedback signals
 - `age_decay` = `usage_score * (0.5 ^ (days_since_creation / half_life))` if decay is configured
 
-**Open question (spike required):** Whether this can be computed in SQL via a JOIN with `doc_weights`, or whether it requires Python post-processing after the KNN fetch. sqlite-vec's `MATCH` operator may not compose with arbitrary scoring JOINs. The spike (SPEC-004, STORY-001) will validate this.
+This is computed in SQL, with a JOIN on `doc_weights` around the KNN `MATCH`. The spike in SPEC-004, STORY-001 showed that sqlite-vec allows it.
 
 ### 5. Feedback MCP Tool
 
 A new core tool, not plugin-specific:
 
 ```
-provide_feedback(doc_id: int, signal: int, reason?: str)
+provide_feedback(doc_id: int, signal: int, tenant_id: str, reason?: str, tombstone?: bool)
 ```
 
-- `signal` ranges from -5 to +5 (0 is not meaningful)
-- `reason` is optional freeform text (useful for audit/debugging)
-- Tombstoning is a special case: `provide_feedback(doc_id, signal=0, tombstone=true)`
+- `signal` ranges from -5 to +5 (0 is a neutral rating, averaged in like the others)
+- `reason` is optional freeform text; it is kept with the signal in `feedback_log`
+- Tombstoning is a special case: `provide_feedback(doc_id, signal=0, tenant_id, tombstone=true)`. A 0 given together with `tombstone` is no rating, so the score stays as it is
+
+A second tool reads the feedback on a document and its segments, newest first:
+
+```
+list_feedback(uri: str, tenant_id: str, limit?: int)
+```
 
 ## Alternatives Considered
 
@@ -157,7 +183,7 @@ Sum all signals directly (`score += signal`) and clamp to a range like [-50, +50
 
 **Rejected because:**
 - Unfair to outliers: 5000 signals of +5 then one -5 drops the score to 45 — the single negative voice has disproportionate impact.
-- Cumulative moving average is fairer: the same scenario gives ≈ 4.998, and naturally bounds to [-5, +5] without artificial clamping.
+- Cumulative moving average is fairer: the same scenario gives ≈ 4.998, and an average naturally stays within [-5, +5].
 
 ### 4. Delete instead of tombstone
 
@@ -173,19 +199,19 @@ Remove bad documents entirely.
 ### Positive
 
 - **Zero plugin work for basic weighting.** Every plugin gets usage-based ranking for free via the platform.
-- **Doctype-aware decay.** Code doesn't age like meeting notes — plugins declare this once in their DoctypeSpec.
+- **Decay per record type.** Code doesn't age like meeting notes — plugins declare this once in their `RecordTypeSpec`.
 - **Rich signal model.** The magnitude-based feedback captures more nuance than binary voting.
 - **Clean separation.** Weights table is independent of documents — can evolve or be dropped without migration risk.
-- **Audit-friendly.** Tombstoned documents are still in the database; feedback signals with optional reasons provide an audit trail.
+- **Audit-friendly.** Tombstoned documents are still in the database. Every signal is kept with its reason.
 
 ### Negative
 
-- **Scoring composability risk.** sqlite-vec may not support efficient composite scoring in SQL. Spike required to validate. Worst case: Python-side re-ranking after KNN fetch (functional but less efficient).
+- **Scoring depends on sqlite-vec.** The composite score is computed in SQL around its KNN query. A store that can't do this would need re-ranking in Python after the fetch.
 - **Weight staleness.** If decay is computed at query time, old weights don't need periodic recalculation — but if an admin wants to see "what's the current effective score of document X?" they need to compute it on the fly.
-- **Lazy weight creation.** Documents without feedback signals have no row in `doc_weights`. Query logic must handle this (LEFT JOIN or COALESCE).
+- **Parents without a weight row.** Segment parents have no row in `doc_weights`. Query logic must handle this (LEFT JOIN or COALESCE).
 
 ### Neutral
 
-- The `provide_feedback` tool adds one more tool to the MCP catalog. Lightweight.
-- DoctypeSpec gains one optional field (`decay_half_life_days`). Backward compatible.
+- `provide_feedback` and `list_feedback` add two more tools to the MCP catalog. Lightweight.
+- `RecordTypeSpec` gains one optional field (`decay_half_life_days`). Backward compatible.
 - **SPEC-011 (Document Segments):** The insight that "the unit of weighting is the row" established here is now formalized by ADR-009. Segments (child rows) each have their own `doc_weights` entry and are independently rated. Parent documents have no weight row — their effective score is computed at query time as the average of their non-tombstoned children's scores. This extends the decay and feedback model without changing it: all weight operations still target individual rows. See [ADR-009: Document Segments](ADR-009-document-segments.md).

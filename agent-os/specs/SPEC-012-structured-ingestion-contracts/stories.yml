@@ -14,7 +14,8 @@ stories:
     # Carried to STORY-005 (guard hardening): close intra-batch duplicate-submittable
     # hole; name the plugin in missing-schema/envelope-field error messages.
     status: passing
-    verified_by: "2026-08-02 spec-compliance + code-quality review (commit 07a4e62)"
+    verified_by:
+      - tests/core/test_submittable_registration.py
 
   STORY-002:
     name: Canonical validated write path (write_record toolkit)
@@ -27,7 +28,10 @@ stories:
     # (tenant is resolved via the storage adapter upstream) — reconcile when
     # ingest_structured passes the tenant-scoped adapter.
     status: passing
-    verified_by: "2026-08-02 spec-compliance + code-quality review (commit aa09c55)"
+    verified_by:
+      - tests/core/test_write_record.py
+      - tests/e2e/test_structured.py
+      - tests/core/test_save_metadata_record.py
 
   STORY-003:
     name: submit_structured endpoint and ingest_structured pipeline
@@ -35,10 +39,11 @@ stories:
       A batch MCP tool that validates and writes each record via write_record,
       strict per record and best-effort across the batch, returns per-record
       results, emits IngestionEvents, and lets existing observers fire.
-    # Minor (future hardening): best-effort loop catches RecordValidationError only;
-    # a storage/embedding failure on one record aborts the batch. Acceptable for v1.
     status: passing
-    verified_by: "2026-08-02 spec-compliance + code-quality review (commit 1873606)"
+    verified_by:
+      - tests/e2e/test_structured.py
+      - tests/core/test_submit_structured.py
+      - tests/e2e/test_plugins.py
 
   STORY-004:
     name: Discovery of submittable contracts
@@ -46,7 +51,9 @@ stories:
       list_record_types surfaces every record type with its schema and flags
       which are submittable, so external callers know what they may push.
     status: passing
-    verified_by: "2026-08-02 spec-compliance + code-quality review (commit 14bf9ba)"
+    verified_by:
+      - tests/core/test_discovery_plugin.py
+      - tests/e2e/test_plugins.py
 
   STORY-005:
     name: MarkdownPlugin compliance
@@ -56,10 +63,11 @@ stories:
       preserving SPEC-011 parent/segment behavior. Also extended the
       mandatory-schema guard to ALL record types (envelope/single-declarer
       checks stay submittable-only).
-    # Minor follow-up: markdown process_bundle mutates a transient spec's .plugin;
-    # prefer an explicit plugin= param on write_record if that code is next touched.
     status: passing
-    verified_by: "2026-08-02 spec-compliance + code-quality review (commit 3f27209)"
+    verified_by:
+      - tests/core/test_markdown_compliance.py
+      - tests/core/test_submittable_registration.py
+      - tests/e2e/test_plugins.py
 
   STORY-006:
     name: Raw content by-value ingestion
@@ -67,10 +75,12 @@ stories:
       ingest_documents items may carry {uri, content, media_type}; inline
       content is used without a fetch, media_type is required with content,
       and uri remains the identity key. Decoding stays in the plugin.
-    # Note: AC-002 rejection is whole-batch (fail-fast), consistent with the
-    # existing ResourceResolver contract; per-item best-effort is a future option.
+    # Note: AC-002 rejection is per item; the rest of the batch goes ahead.
     status: passing
-    verified_by: "2026-08-02 spec-compliance + code-quality review (commit 0aa36ed)"
+    verified_by:
+      - tests/e2e/test_ingestion.py
+      - tests/core/test_raw_content_by_value.py
+      - "AC-004 is outdated: markdown replaces the document, so its ids change"
 
   STORY-007:
     name: Documentation and ADR-011
@@ -78,7 +88,7 @@ stories:
       Plugin developer guide, system-overview, and ingestion diagrams updated;
       ADR-011 authored. Non-BDD story (no acceptance criteria).
     status: passing
-    verified_by: "2026-08-02 docs authored + accuracy-checked against code (commit e189dfa)"
+    verified_by: read against the code on 2026-12-26
 
 verification:
   criteria:
@@ -99,10 +109,5 @@ verification:
     - "write_record tenant_id param is unused (adapter is tenant-scoped)."
     - "markdown process_bundle mutates a transient spec's .plugin instead of an
        explicit plugin= arg."
-    - "AC-002 (raw by-value) rejects the whole call rather than per-item."
-    - "reliability_hint range (0.0-1.0) is documented but not enforced."
     - "The envelope guard covers six names; record_type, plugin_version,
        semantic_type, media_type and parent_id are also envelope fields."
-    - "MCPGateway needs mcp 1.x, but pyproject.toml allows any version from 1.0."
-    - "Tenant ids are used as directory names without validation (predates this
-       spec; submit_structured is one more caller)."

@@ -115,9 +115,10 @@ async def test_feedback_wrong_tenant_raises(tenant_manager):
 
 
 def test_feedback_plugin_schema_has_tenant_id(tenant_manager):
-    """provide_feedback tool schema includes tenant_id property."""
+    """The schemas of both tools require the tenant_id property."""
     plugin = FeedbackPlugin(tenant_manager)
     tools = plugin.get_tools()
-    assert len(tools) == 1
-    schema = tools[0].inputSchema
-    assert "tenant_id" in schema["properties"]
+    assert len(tools) == 2
+    for tool in tools:
+        assert "tenant_id" in tool.inputSchema["properties"]
+        assert "tenant_id" in tool.inputSchema["required"]

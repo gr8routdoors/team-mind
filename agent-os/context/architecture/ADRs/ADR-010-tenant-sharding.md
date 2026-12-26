@@ -33,11 +33,11 @@ A pre-filter-then-rerank approach (Option C) works for small candidate sets but 
 
 If each tenant's data lives in its own SQLite file, KNN operates on **exactly the right dataset** by construction. There's nothing to filter out — every vector in the index belongs to the target tenant. The correctness problem vanishes.
 
-Within a tenant's shard, metadata filters (`json_extract`) are the only post-filter. Since per-tenant data is orders of magnitude smaller than the global dataset, the existing 4x over-fetch constant handles metadata filtering adequately. The extreme selectivity scenarios that break global KNN simply don't exist at per-tenant scale.
+Within a tenant's shard, the remaining filters (hidden records, plugin, record type, metadata) run before KNN: they pick the candidates in a subquery, `v.id IN (SELECT ...)`. That is affordable because per-tenant data is orders of magnitude smaller than the global dataset. This ADR first kept them as a post-filter with a 4x over-fetch, which still missed matching records at per-tenant scale.
 
 ## Decision
 
-We shard tenant data at the SQLite file level. Each tenant gets its own database file containing `documents`, `vec_documents`, and `doc_weights`. Global system state (plugin registry, tenant directory) lives in a separate `system.sqlite` file.
+We shard tenant data at the SQLite file level. Each tenant gets its own database file containing `documents`, `vec_documents`, `doc_weights`, and `feedback_log` (ADR-003). Global system state (plugin registry, tenant directory) lives in a separate `system.sqlite` file.
 
 ### 1. File Layout
 
@@ -117,6 +117,15 @@ CREATE TABLE doc_weights (
 
 The composite identity key remains `(uri, plugin, record_type)` — unchanged from the pre-tenancy design. Tenant scoping is structural (file-level), not a query filter.
 
+A tenant's id is also the name of its folder, so `create_tenant` refuses an id that can't be one on every system:
+
+- an empty id, or one over 200 bytes
+- one that holds `/ \ : * ? " < > | ~` or an invisible character, starts with a space, or ends with a dot or space
+- a name that Windows reserves, such as `CON`
+- one that some disks would give an existing tenant's folder, because it differs only in case or in how an accent is encoded
+
+A tenant registered before these rules keeps working if its id names a folder directly inside `tenants/` on the system it runs on, as `org:team` does on Linux and macOS. `get_adapter` refuses any other.
+
 ### 4. `TenantStorageManager`
 
 A new class manages per-tenant database lifecycle and cross-tenant operations:
@@ -127,31 +136,32 @@ class TenantStorageManager:
 
     def __init__(self, base_path: str):
         self.base_path = base_path           # e.g., ~/.team-mind/
-        self._adapters: dict[str, StorageAdapter] = {}
-        self._system_db: sqlite3.Connection   # system.sqlite
+        self._adapters: OrderedDict[str, StorageAdapter] = OrderedDict()
+        self._system_conn: sqlite3.Connection | None = None   # system.sqlite
 
     def get_adapter(self, tenant_id: str) -> StorageAdapter:
         """Get or lazily create a StorageAdapter for a tenant."""
 
     def create_tenant(self, tenant_id: str, metadata: dict | None = None) -> None:
-        """Register a new tenant in system.sqlite, create its data directory."""
+        """Register a new tenant in system.sqlite. Its folder is made on first access."""
 
     def list_tenants(self) -> list[dict]:
         """List all registered tenants."""
 
     def query_across_tenants(
         self,
-        tenant_ids: list[str],
         query_fn: Callable[[StorageAdapter], list[dict]],
-        limit: int,
         sort_key: str = "final_rank",
+        sort_descending: bool = False,
+        tenant_ids: list[str] | None = None,
+        limit: int | None = None,
     ) -> list[dict]:
         """Scatter-gather: run query_fn on each tenant shard, merge results."""
 ```
 
 **Connection management:**
 - Tenant databases are opened lazily on first access.
-- An LRU eviction policy closes idle connections to bound memory usage.
+- An LRU eviction policy closes idle connections to bound memory usage. An adapter that an ingestion is using is never closed.
 - The default tenant (`"default"`) is auto-created on first startup if it doesn't exist.
 
 ### 5. Single-Tenant Query (Common Case)
@@ -168,7 +178,7 @@ results = adapter.retrieve_by_vector_similarity(
 )
 ```
 
-KNN searches only the target tenant's `vec_documents`. No over-fetch gymnastics. Metadata filters are the only post-filter, operating on a dataset that's orders of magnitude smaller than the global total.
+KNN searches only the target tenant's `vec_documents`. Metadata filters pick the candidates before KNN, from a dataset that's orders of magnitude smaller than the global total.
 
 ### 6. Cross-Tenant Query (Scatter-Gather)
 
@@ -208,8 +218,8 @@ The composite identity key stays at `(uri, plugin, record_type)`. Tenant isolati
 ### 9. Impact on MCP Tools
 
 - `ingest_documents` retains `tenant_id` parameter (default `"default"`). Routes to the correct shard.
-- `semantic_search` retains `tenant_ids` parameter. When provided, triggers scatter-gather. When omitted, searches all tenants.
-- `provide_feedback(doc_id, signal)` needs `tenant_id` to know which shard contains the document. Added as parameter.
+- `semantic_search` retains `tenant_ids` parameter. It limits the scatter-gather to those tenants. When omitted, all tenants are searched.
+- `provide_feedback(doc_id, signal)` needs `tenant_id` to know which shard contains the document. Added as parameter. `list_feedback(uri)` needs it too, since a tenant's feedback is in its shard.
 
 ### 10. `registered_plugins` Migration
 
@@ -271,7 +281,7 @@ Create `vec_tenant_<id>` virtual tables dynamically.
 - **Natural isolation.** Tenants literally cannot see each other's data without explicit scatter-gather. No accidental data leakage through query bugs.
 - **Independent scaling.** Hot tenants get their own I/O. A large tenant's database doesn't slow down queries for small tenants.
 - **Simpler `StorageAdapter`.** No `tenant_id` parameter on any method. The adapter operates on one database — clean and focused.
-- **Metadata filtering works at shard scale.** The existing 4x over-fetch constant handles metadata filters on per-tenant data sizes (100s to 10Ks of rows).
+- **Metadata filtering works at shard scale.** Applying the filters before KNN is cheap on per-tenant data sizes (100s to 10Ks of rows).
 - **Future-ready.** Per-tenant files can be moved to different storage backends, archived, or backed up independently.
 
 ### Negative

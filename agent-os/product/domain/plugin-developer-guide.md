@@ -17,7 +17,7 @@ Every piece of data in Team Mind is described by three distinct type concepts:
 | **Record type** | "What did the plugin *produce*?" | `markdown_chunk`, `code_signature`, `user_interest` |
 
 - **Semantic type** is set by the ingestion caller. It describes the domain meaning of the content.
-- **Media type** is detected automatically (or hinted) from file extension or content.
+- **Media type** comes from the file extension. For text sent by value, the caller declares it.
 - **Record type** (previously called `doctype`) is declared by the plugin — it's what the plugin writes to storage.
 
 These three concepts are independent: one semantic type can arrive in multiple media types, one semantic type can yield multiple record types, and one media type can carry multiple semantic types.
@@ -33,7 +33,7 @@ A registered plugin can be in one of two operational states:
 
 **No semantic types = no processing.** Registering a plugin makes it available (its MCP tools are active, its record types are discoverable), but it does not process ingestion until an admin associates semantic types with it.
 
-`["*"]` is the wildcard: the plugin processes all semantic types it has media type capability for. It must be explicitly configured — it is not the default.
+`["*"]` is the wildcard: the plugin processes all semantic types it has media type capability for. It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides.
 
 This model ensures that newly installed plugins don't silently process all historical data. Activation is a deliberate, admin-controlled action.
 
@@ -65,12 +65,12 @@ register_plugin(
 
 # Wildcard — process all semantic types this plugin can handle:
 register_plugin(
-    module_path="team_mind_mcp.markdown.MarkdownPlugin",
+    module_path="my_plugins.travel.TravelPlugin",
     semantic_types=["*"]
 )
 ```
 
-Semantic type associations can be updated at runtime without reinstalling the plugin.
+To change a plugin's semantic types, call `register_plugin` again with the new ones, and with the same `config` if it has one. For the built-in Markdown plugin, edit `~/.team-mind.toml` and restart the server.
 
 ## Integration Patterns
 

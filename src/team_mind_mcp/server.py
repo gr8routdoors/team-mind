@@ -1,11 +1,15 @@
+from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, best_match
+from jsonschema.validators import validator_for
 from mcp.server import Server
 from mcp.types import Tool, TextContent
 
+from team_mind_mcp.media_types import normalize_media_type
+from team_mind_mcp.reliability import require_reliability
 
 from abc import ABC, abstractmethod
 
@@ -42,7 +46,16 @@ ENVELOPE_FIELDS: frozenset[str] = frozenset(
 
 
 class ToolProvider(ABC):
-    """Base interface for plugins that expose MCP Tools."""
+    """Base interface for plugins that expose MCP Tools.
+
+    The gateway checks each call against the tool's ``inputSchema``, and refuses one
+    that doesn't fit. For a tool that answers for each item of a list by itself, name
+    the list in ``lists_judged_by_item``. The gateway then leaves its items to
+    ``call_tool``, so a bad one doesn't refuse the others.
+    """
+
+    # Tool name -> the arguments whose items it judges.
+    lists_judged_by_item: Mapping[str, Set[str]] = {}
 
     @property
     @abstractmethod
@@ -85,7 +98,8 @@ class IngestProcessor(ABC):
         """Media types this processor accepts. Override to restrict.
 
         Returns:
-            A list of MIME type strings (e.g. ``["text/markdown", "text/plain"]``),
+            A list of MIME type strings (e.g. ``["text/markdown", "text/plain"]``
+            or ``["text/*"]``),
             or ``None`` to accept all URIs (default, backward-compatible).
         """
         return None
@@ -146,6 +160,8 @@ class PluginRegistry:
         self._record_type_catalog: List[RecordTypeSpec] = []
         self._record_types_by_plugin: Dict[str, List[RecordTypeSpec]] = {}
         self._processor_semantic_types: Dict[str, list[str] | None] = {}
+        self._processor_media_types: Dict[str, list[str]] = {}
+        self._observer_event_filters: Dict[str, EventFilter] = {}
         self._submittable_specs: Dict[str, RecordTypeSpec] = {}
 
     def _guard_record_types(
@@ -161,7 +177,8 @@ class PluginRegistry:
           - that the schema is valid and describes an object. JSON Schema
             ignores keywords it does not know, so without this a bare property
             map (``{"name": {"type": "string"}}``) would register and then
-            accept any payload.
+            accept any payload; and
+          - that a declared ``default_reliability`` is from 0.0 to 1.0.
 
         Additionally, for each ``submittable`` record type this enforces:
           - no envelope field declared as a schema property; and
@@ -200,6 +217,11 @@ class PluginRegistry:
                     "map validates nothing."
                 )
 
+            if spec.default_reliability is not None:
+                require_reliability(
+                    spec.default_reliability, f"{label}: default_reliability"
+                )
+
             # The remaining guards are inherent to the external push contract.
             if not spec.submittable:
                 continue
@@ -228,32 +250,67 @@ class PluginRegistry:
                 )
             submittable_names.add(spec.name)
 
-    def register(self, plugin: Any, semantic_types: list[str] | None = None) -> None:
-        """Register a new plugin (Tools, Processors, Observers, or any combination)."""
-        # Validate declared record types up front so a rejected plugin leaves no
-        # partial state behind (SPEC-012 STORY-001).
+    def _guard_tool_names(self, names: list[str]) -> None:
+        """Reject tools whose name is taken, or used twice.
+
+        Raises:
+            ValueError: A tool can't be registered.
+        """
+        for position, name in enumerate(names):
+            if name in self._tool_routes:
+                raise ValueError(f"Tool collision: {name} is already registered.")
+            if name in names[:position]:
+                raise ValueError(f"Tool collision: {name} is declared twice.")
+
+    def register(
+        self,
+        plugin: Any,
+        semantic_types: list[str] | None = None,
+        *,
+        supported_media_types: list[str] | None = None,
+        event_filter: EventFilter | None = None,
+    ) -> None:
+        """Register a new plugin (Tools, Processors, Observers, or any combination).
+
+        Args:
+            plugin: The plugin to register.
+            semantic_types: The semantic types that a processor receives.
+            supported_media_types: The media types that a processor receives, in
+                place of those it declares.
+            event_filter: The events that an observer hears, in place of those it
+                declares.
+
+        Raises:
+            ValueError: The plugin declares a record type or a tool that can't be
+                registered. Nothing of it is then registered.
+        """
+        # Everything is checked first, so a rejected plugin leaves no partial state
+        # behind (SPEC-012 STORY-001).
         declared_record_types = (
             plugin.record_types
             if isinstance(plugin, (ToolProvider, IngestProcessor))
             else []
         )
         self._guard_record_types(declared_record_types, plugin.name)
+        tool_names = (
+            [tool.name for tool in plugin.get_tools()]
+            if isinstance(plugin, ToolProvider)
+            else []
+        )
+        self._guard_tool_names(tool_names)
 
         if isinstance(plugin, ToolProvider):
             self._tool_providers[plugin.name] = plugin
-            for tool in plugin.get_tools():
-                if tool.name in self._tool_routes:
-                    raise ValueError(
-                        f"Tool collision: {tool.name} is already registered."
-                    )
-                self._tool_routes[tool.name] = plugin
+            self._tool_routes.update(dict.fromkeys(tool_names, plugin))
 
         if isinstance(plugin, IngestProcessor):
             self._ingest_processors.append(plugin)
-            self._processor_semantic_types[plugin.name] = semantic_types
+            self.set_processor_types(plugin.name, semantic_types, supported_media_types)
 
         if isinstance(plugin, IngestObserver):
             self._ingest_observers.append(plugin)
+            if event_filter is not None:
+                self._observer_event_filters[plugin.name] = event_filter
 
         # Collect record types from any interface that declares them
         if isinstance(plugin, (ToolProvider, IngestProcessor)):
@@ -268,6 +325,27 @@ class PluginRegistry:
                         self._submittable_specs[dt.name] = dt
                 self._record_type_catalog.extend(stamped)
                 self._record_types_by_plugin[plugin.name] = stamped
+
+    def set_processor_types(
+        self,
+        plugin_name: str,
+        semantic_types: list[str] | None,
+        supported_media_types: list[str] | None,
+    ) -> None:
+        """Set what a processor receives from the next ingestion on.
+
+        Args:
+            plugin_name: The processor's name.
+            semantic_types: The semantic types it receives, or None for nothing.
+            supported_media_types: The media types it receives, or None for those
+                it declares.
+        """
+        self._processor_semantic_types[plugin_name] = semantic_types
+        self._processor_media_types.pop(plugin_name, None)
+        if supported_media_types is not None:
+            self._processor_media_types[plugin_name] = [
+                normalize_media_type(media_type) for media_type in supported_media_types
+            ]
 
     def unregister(self, plugin_name: str) -> list[str]:
         """Remove a plugin from all internal collections. Returns list of removed tool names."""
@@ -290,6 +368,8 @@ class PluginRegistry:
         ]
         self._record_types_by_plugin.pop(plugin_name, None)
         self._processor_semantic_types.pop(plugin_name, None)
+        self._processor_media_types.pop(plugin_name, None)
+        self._observer_event_filters.pop(plugin_name, None)
         self._submittable_specs = {
             name: spec
             for name, spec in self._submittable_specs.items()
@@ -299,11 +379,12 @@ class PluginRegistry:
         return removed_tools
 
     def get_all_tools(self) -> List[Tool]:
-        """Aggregate all tools from all registered providers."""
-        tools = []
-        for provider in self._tool_providers.values():
-            tools.extend(provider.get_tools())
-        return tools
+        """All tools of the registered providers, as they are offered to callers."""
+        return [
+            tool.model_copy(update={"inputSchema": _closed(tool.inputSchema)})
+            for provider in self._tool_providers.values()
+            for tool in provider.get_tools()
+        ]
 
     def get_plugin_for_tool(self, tool_name: str) -> ToolProvider | None:
         """Find the provider responsible for a specific tool."""
@@ -334,9 +415,23 @@ class PluginRegistry:
                 result.append(proc)
         return result
 
+    def get_semantic_types(self, processor: IngestProcessor) -> list[str]:
+        """The semantic types a processor receives. With none it isn't enabled."""
+        return self._processor_semantic_types.get(processor.name) or []
+
+    def get_media_types(self, processor: IngestProcessor) -> list[str] | None:
+        """The media types a processor receives, or None for all of them."""
+        return self._processor_media_types.get(
+            processor.name, processor.supported_media_types
+        )
+
     def get_ingest_observers(self) -> List[IngestObserver]:
         """Return the ordered list of ingestion observers."""
         return self._ingest_observers
+
+    def get_event_filter(self, observer: IngestObserver) -> EventFilter | None:
+        """The events an observer hears, or None for all of them."""
+        return self._observer_event_filters.get(observer.name, observer.event_filter)
 
     def get_record_type_catalog(self) -> List[RecordTypeSpec]:
         """All record types across all registered plugins."""
@@ -365,6 +460,51 @@ class PluginRegistry:
         return self._submittable_specs.get(record_type)
 
 
+_NAMES_OPTIONS_ELSEWHERE = {
+    "$ref",
+    "allOf",
+    "anyOf",
+    "dependentSchemas",
+    "if",
+    "oneOf",
+    "unevaluatedProperties",
+}
+
+
+def _closed(schema: dict) -> dict:
+    """The schema, but refusing options that it doesn't name.
+
+    A misspelled option would otherwise be ignored, and the caller would take the
+    answer for what it asked for. A tool that does take any option says so itself,
+    with ``additionalProperties``. A schema that may name options outside its
+    ``properties`` stays as it is, since closing it would refuse those too.
+    """
+    if "properties" not in schema or _NAMES_OPTIONS_ELSEWHERE & schema.keys():
+        return schema
+    return {"additionalProperties": False, **schema}
+
+
+def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> None:
+    """Check a call against the tool's schema, but for items the plugin judges.
+
+    Raises:
+        ValueError: The arguments don't fit.
+    """
+    schemas = {tool.name: tool.inputSchema for tool in plugin.get_tools()}
+    schema = _closed(schemas.get(tool_name, {}))
+    judged_by_item = plugin.lists_judged_by_item.get(tool_name, set())
+    validator = validator_for(schema)
+    validator.check_schema(schema)
+    refusals = []
+    for error in validator(schema).iter_errors(arguments):
+        path = error.absolute_path
+        is_in_an_item = len(path) > 1 and path[0] in judged_by_item
+        if not is_in_an_item:
+            refusals.append(error)
+    if refusals:
+        raise ValueError(f"Input validation error: {best_match(refusals).message}")
+
+
 class MCPGateway:
     """The core MCP server that routes requests to the PluginRegistry."""
 
@@ -378,7 +518,8 @@ class MCPGateway:
         async def handle_list_tools() -> list[Tool]:
             return self.registry.get_all_tools()
 
-        @self.server.call_tool()
+        # The library's own check would refuse a whole list over one bad item.
+        @self.server.call_tool(validate_input=False)
         async def handle_call_tool(
             name: str, arguments: dict | None
         ) -> list[TextContent]:
@@ -387,6 +528,7 @@ class MCPGateway:
                 raise ValueError(f"Unknown tool: {name}")
 
             args = arguments or {}
+            _check_arguments(plugin, name, args)
             return await plugin.call_tool(name, args)
 
     async def run_stdio_async(self):

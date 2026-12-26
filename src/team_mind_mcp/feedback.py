@@ -1,11 +1,15 @@
 import json
 from mcp.types import Tool, TextContent
+from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import ToolProvider
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
+# How many entries list_feedback returns when the caller doesn't say.
+_DEFAULT_LIMIT = 50
+
 
 class FeedbackPlugin(ToolProvider):
-    """Exposes feedback signaling as an MCP tool for AI agents and humans."""
+    """Lets AI agents and humans rate records, and read back why they were rated."""
 
     def __init__(self, tenant_manager: TenantStorageManager):
         self.tenant_manager = tenant_manager
@@ -28,11 +32,18 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "signal": {
                             "type": "integer",
-                            "description": "Feedback signal from -5 (strongly demote) to +5 (strongly promote).",
+                            "description": (
+                                "Feedback signal from -5 (strongly demote) to +5 "
+                                "(strongly promote). With tombstone, 0 leaves the "
+                                "score as it is. On its own, 0 is a neutral rating."
+                            ),
                         },
                         "reason": {
                             "type": "string",
-                            "description": "Optional reason for the feedback (for audit trail).",
+                            "description": (
+                                "Optional reason for the feedback. It is kept with "
+                                "the rating, and list_feedback returns it."
+                            ),
                         },
                         "tombstone": {
                             "type": "boolean",
@@ -40,15 +51,53 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "tenant_id": {
                             "type": "string",
-                            "description": "Tenant to apply feedback to (default: 'default').",
+                            "description": (
+                                "Tenant that owns the document: the tenant_id of "
+                                "the search result."
+                            ),
                         },
                     },
-                    "required": ["doc_id", "signal"],
+                    "required": ["doc_id", "signal", "tenant_id"],
                 },
-            )
+            ),
+            Tool(
+                name="list_feedback",
+                description=(
+                    "List the feedback given on a document and its segments, newest "
+                    "first, with the reasons. Feedback on parts that have been "
+                    "removed since is listed too."
+                ),
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "uri": {
+                            "type": "string",
+                            "description": "The URI of a document or a segment.",
+                        },
+                        "tenant_id": {
+                            "type": "string",
+                            "description": (
+                                "Tenant that owns the document: the tenant_id of "
+                                "the search result."
+                            ),
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": _DEFAULT_LIMIT,
+                            "description": (
+                                f"Maximum number of entries (default {_DEFAULT_LIMIT})."
+                            ),
+                        },
+                    },
+                    "required": ["uri", "tenant_id"],
+                },
+            ),
         ]
 
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+        if name == "list_feedback":
+            return self._list_feedback(arguments)
         if name != "provide_feedback":
             raise ValueError(f"Unsupported tool: {name}")
 
@@ -67,10 +116,19 @@ class FeedbackPlugin(ToolProvider):
         try:
             adapter = self.tenant_manager.get_adapter(tenant_id)
             result = adapter.update_weight(
-                doc_id=doc_id, signal=signal, tombstone=tombstone
+                doc_id=doc_id, signal=signal, tombstone=tombstone, reason=reason
             )
             if reason:
                 result["reason"] = reason
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
         except ValueError:
             raise
+
+    def _list_feedback(self, arguments: dict) -> list[TextContent]:
+        """Handle the list_feedback tool call."""
+        storage = self.tenant_manager.get_adapter(arguments["tenant_id"])
+        uri = arguments["uri"]
+        entries = storage.read_feedback_log(
+            [canonical_uri(uri), uri], arguments.get("limit", _DEFAULT_LIMIT)
+        )
+        return [TextContent(type="text", text=json.dumps(entries, indent=2))]

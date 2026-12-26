@@ -1,29 +1,45 @@
+import asyncio
 import json
-import urllib.request
+import logging
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import replace
+from weakref import WeakValueDictionary
+
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
+from team_mind_mcp.embedding import content_hash, embed_in_background
 from team_mind_mcp.media_types import get_media_type
+from team_mind_mcp.retrieval import (
+    METADATA_FILTERS_OPTION,
+    TENANT_IDS_OPTION,
+    search_tenants,
+)
+from team_mind_mcp.revisions import match_pieces
+from team_mind_mcp.sources import read_source
+from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     RecordValidationError,
     validate_record,
     write_record,
 )
 
-# Shared, single-source embedding + hashing (see team_mind_mcp.embedding).
-# Re-exported under the historic private names for existing callers/tests.
-from team_mind_mcp.embedding import mock_embed as _mock_embed
-from team_mind_mcp.embedding import content_hash as _content_hash
+logger = logging.getLogger(__name__)
 
-__all__ = ["MarkdownPlugin", "_mock_embed", "_content_hash"]
+# How many records semantic_search returns when the caller doesn't say.
+_DEFAULT_LIMIT = 5
 
 
 class MarkdownPlugin(ToolProvider, IngestProcessor):
     """Parses markdown resources, generates embeddings, and exposes semantic search."""
 
-    def __init__(self, storage: StorageAdapter | None):
-        self.storage = storage
+    def __init__(self, tenant_manager: TenantStorageManager):
+        self.tenant_manager = tenant_manager
+        self._turns: WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     @property
     def name(self) -> str:
@@ -79,17 +95,27 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         return [
             Tool(
                 name="semantic_search",
-                description="Search the knowledge base using semantic document similarity.",
+                description=(
+                    "Search the knowledge base using semantic document similarity, or "
+                    "list the records with the best scores when there is no query. "
+                    "Each result names the tenant that it belongs to."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "The search query text.",
+                            "description": (
+                                "The search query text. Leave it out to rank the "
+                                "records by their score."
+                            ),
                         },
                         "limit": {
                             "type": "integer",
-                            "description": "Max results to return.",
+                            "default": _DEFAULT_LIMIT,
+                            "description": (
+                                f"Maximum number of results (default {_DEFAULT_LIMIT})."
+                            ),
                         },
                         "plugins": {
                             "type": "array",
@@ -101,8 +127,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                             "items": {"type": "string"},
                             "description": "Filter results to these document types only.",
                         },
+                        "metadata_filters": METADATA_FILTERS_OPTION,
+                        "tenant_ids": TENANT_IDS_OPTION,
                     },
-                    "required": ["query"],
                 },
             )
         ]
@@ -112,27 +139,43 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             raise ValueError(f"Unsupported tool: {name}")
 
         query = arguments.get("query")
-        if not query:
-            raise ValueError("Query is required for semantic_search")
+        if query is not None and not query.strip():
+            raise ValueError(
+                "query is empty; leave it out to rank the records by their score"
+            )
 
-        limit = arguments.get("limit", 5)
-        plugins_filter = arguments.get("plugins")
-        record_types_filter = arguments.get("record_types")
-
-        vector = _mock_embed(query)
-        results = self.storage.retrieve_by_vector_similarity(
-            vector,
-            limit=limit,
-            plugins=plugins_filter,
-            record_types=record_types_filter,
+        found = await search_tenants(
+            self.tenant_manager,
+            query,
+            limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
+            tenant_ids=arguments.get("tenant_ids"),
+            plugins=arguments.get("plugins"),
+            record_types=arguments.get("record_types"),
+            metadata_filters=arguments.get("metadata_filters"),
         )
-
-        # Format the SQLite results into an MCP TextContent response
-        response_text = json.dumps(results, indent=2)
-        return [TextContent(type="text", text=response_text)]
+        return [TextContent(type="text", text=json.dumps(found, indent=2))]
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        """Read URIs from bundle, chunk them, embed, and store."""
+        """Read URIs from bundle, chunk them, embed, and store.
+
+        Reading and embedding take a while, so requests for the same URI take turns.
+        Otherwise a newer short text could be stored first, and then be replaced by
+        an older long one.
+        """
+        async with self._turn_for(bundle):
+            return await self._process(bundle)
+
+    @asynccontextmanager
+    async def _turn_for(self, bundle: IngestionBundle) -> AsyncIterator[None]:
+        """Wait until nothing else works on these URIs, and keep them until the end."""
+        async with AsyncExitStack() as turns:
+            # In one order for all, so that no two requests wait for each other.
+            for uri in sorted(set(bundle.uris)):
+                turn = self._turns.setdefault((bundle.tenant_id, uri), asyncio.Lock())
+                await turns.enter_async_context(turn)
+            yield
+
+    async def _process(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         if bundle.storage is None:
             raise RuntimeError(
                 "bundle.storage must be set before calling process_bundle; "
@@ -141,52 +184,19 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         processed_uris: list[str] = []
         doc_ids: list[int] = []
         parent_doc_ids: list[int] = []
-        semantic_type = ",".join(bundle.semantic_types)
-
-        # Resolve the declared record type specs once. The parent is validated
-        # against its schema then persisted via save_parent (no vector, no weight
-        # — SPEC-011); segments are written through the canonical write_record
-        # path (validation + embedding + weight). Stamp the chunk spec's plugin
-        # so write_record records the correct envelope plugin even when the
-        # plugin is used un-registered (direct process_bundle in tests).
-        source_spec = next(
-            (rt for rt in self.record_types if rt.name == "markdown_source"), None
-        )
-        chunk_spec = next(
-            (rt for rt in self.record_types if rt.name == "markdown_chunk"), None
-        )
-        if chunk_spec is not None:
-            chunk_spec.plugin = self.name
 
         for uri in bundle.uris:
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
-            # fetch by reference (supporting file:// locally for MVP).
+            # read the file or web page that it names.
             if uri in bundle.contents:
                 content = bundle.contents[uri]
             else:
                 try:
-                    if uri.startswith("file://"):
-                        req = urllib.request.urlopen(uri)
-                        content = req.read().decode("utf-8")
-                    else:
-                        continue
-                except Exception:
+                    content = await read_source(uri, accept_html=False)
+                except Exception as error:
+                    bundle.failures[uri] = f"it could not be read: {error}"
                     continue
-
-            # Check ingestion context for idempotent processing
-            ctx = bundle.contexts.get(uri)
-            if ctx and ctx.is_update:
-                current_hash = _content_hash(content)
-
-                # Content unchanged and same plugin version → skip
-                if (
-                    ctx.previous_content_hash == current_hash
-                    and not ctx.plugin_version_changed
-                ):
-                    continue
-            else:
-                current_hash = _content_hash(content)
 
             # Prefer the caller-declared media type for inline items (their URI
             # carries no extension to infer from); fall back to extension-based
@@ -194,68 +204,40 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
             # Trivial chunking by paragraphs
+            source_hash = content_hash(content)
             chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
-            # Create parent document for the source file. The parent payload is
-            # validated against markdown_source's schema (so it is schema-checked
-            # like every record), then persisted via save_parent — which, per
-            # SPEC-011, writes NO vector and NO weight row. The parent is
-            # deliberately NOT routed through write_record (that always creates a
-            # weight row).
-            parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
-            if source_spec is not None:
-                errors = validate_record(parent_payload, source_spec.schema)
-                if errors:
-                    raise RecordValidationError("markdown_source", errors)
-
-            # Content changed or version changed → wipe old parent (cascades to
-            # children), only once the new parent is known to be valid.
-            if ctx and ctx.is_update:
-                bundle.storage.delete_by_uri(
-                    uri, plugin=self.name, record_type="markdown_source"
-                )
-            parent_id = bundle.storage.save_parent(
-                uri=uri,
-                plugin=self.name,
-                record_type="markdown_source",
-                metadata=parent_payload,
-                plugin_version=self.version,
-                semantic_type=semantic_type,
-                media_type=media_type,
-            )
-
-            # Create segment per paragraph chunk via the canonical write_record
-            # path: validates against markdown_chunk's schema, embeds the chunk
-            # text (embed_source=["chunk"]) into a vector, seeds reliability
-            # (hint -> default -> 0.0), and creates the weight row. The stored
-            # metadata is the payload 1:1 ({"chunk": ...}) — no envelope fields.
-            for i, chunk in enumerate(chunks):
-                if chunk_spec is None:
+            try:
+                if self._is_stored(bundle.storage, uri, source_hash):
                     continue
-                doc_id = write_record(
-                    bundle.storage,
-                    "markdown_chunk",
-                    {"chunk": chunk},
-                    f"{uri}#chunk-{i}",
-                    bundle.tenant_id,
-                    spec=chunk_spec,
-                    reliability_hint=bundle.reliability_hint,
-                    parent_id=parent_id,
-                    semantic_type=semantic_type,
-                    media_type=media_type,
-                    plugin_version=self.version,
-                )
-                doc_ids.append(doc_id)
+                vectors = await embed_in_background(chunks)
+                # Until the new version is stored whole, the old one stays.
+                with bundle.storage.transaction():
+                    # Another program may have stored this version just now.
+                    if self._is_stored(bundle.storage, uri, source_hash):
+                        continue
+                    old_segments = bundle.storage.read_segment_feedback(
+                        uri, plugin=self.name, record_type="markdown_source"
+                    )
+                    bundle.storage.delete_by_uri(
+                        uri, plugin=self.name, record_type="markdown_source"
+                    )
+                    parent_id, chunk_ids = self._store(
+                        bundle, uri, chunks, vectors, source_hash, media_type
+                    )
+                    self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
+                    if uri in bundle.contents:
+                        # The pipeline does this too, but only after the last source.
+                        bundle.storage.keep_sent_text(uri, self.name, content)
+            except Exception as error:
+                logger.exception("'%s' could not be stored", uri)
+                bundle.failures[uri] = f"it could not be stored: {error}"
+                continue
 
-            # The parent's content hash marks the source as done, so it is only
-            # stored once every segment is. If the work stops before this point,
-            # for whatever reason, the next ingestion starts the source again.
-            bundle.storage.update_metadata(
-                parent_id, parent_payload, content_hash=current_hash
-            )
-
+            doc_ids.extend(chunk_ids)
             processed_uris.append(uri)
             parent_doc_ids.append(parent_id)
+            await bundle.storage.let_others_write()
 
         if processed_uris:
             return [
@@ -277,3 +259,83 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 ),
             ]
         return []
+
+    def _is_stored(self, storage: StorageAdapter, uri: str, source_hash: str) -> bool:
+        """Whether this version of a source is stored, by this version of the plugin."""
+        return any(
+            document["content_hash"] == source_hash
+            and document["plugin_version"] == self.version
+            for document in storage.lookup_existing_docs(
+                uri, self.name, "markdown_source"
+            )
+        )
+
+    def _keep_feedback(
+        self,
+        storage: StorageAdapter,
+        old_segments: list[dict],
+        chunks: list[str],
+        chunk_ids: list[int],
+    ) -> None:
+        """Give each new chunk the feedback on the old one that it was."""
+        if not any(segment["feedback"] for segment in old_segments):
+            return
+        old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
+        for chunk_id, match in zip(chunk_ids, match_pieces(old_chunks, chunks)):
+            feedback = None if match is None else old_segments[match]["feedback"]
+            if feedback:
+                storage.restore_feedback(chunk_id, feedback)
+
+    def _store(
+        self,
+        bundle: IngestionBundle,
+        uri: str,
+        chunks: list[str],
+        vectors: list[list[float]],
+        source_hash: str,
+        media_type: str,
+    ) -> tuple[int, list[int]]:
+        """Store a source as a parent document with a segment for each chunk.
+
+        Returns the parent's id and the segments' ids.
+        """
+        # A plugin that was never registered has specs without a plugin name.
+        specs = {
+            spec.name: replace(spec, plugin=self.name) for spec in self.record_types
+        }
+        semantic_type = ",".join(bundle.semantic_types)
+
+        # A parent has no vector and no weight, so write_record is not for it.
+        payload = {"source_uri": uri, "chunk_count": len(chunks)}
+        if "markdown_source" in specs:
+            errors = validate_record(payload, specs["markdown_source"].schema)
+            if errors:
+                raise RecordValidationError("markdown_source", errors)
+        parent_id = bundle.storage.save_parent(
+            uri=uri,
+            plugin=self.name,
+            record_type="markdown_source",
+            metadata=payload,
+            content_hash=source_hash,
+            plugin_version=self.version,
+            semantic_type=semantic_type,
+            media_type=media_type,
+        )
+        chunk_ids = [
+            write_record(
+                bundle.storage,
+                "markdown_chunk",
+                {"chunk": chunk},
+                f"{uri}#chunk-{number}",
+                bundle.tenant_id,
+                spec=specs["markdown_chunk"],
+                reliability_hint=bundle.reliability_hint,
+                parent_id=parent_id,
+                semantic_type=semantic_type,
+                media_type=media_type,
+                plugin_version=self.version,
+                vector=vector,
+            )
+            for number, (chunk, vector) in enumerate(zip(chunks, vectors))
+        ]
+        return parent_id, chunk_ids

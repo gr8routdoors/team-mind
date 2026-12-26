@@ -38,8 +38,10 @@ Phase 4 as "distributed runtime + storage story," not just a DB swap.
 
 Ingest from and (optionally) render query results back out to Confluence — the
 enterprise leans on it heavily. Not yet scoped. The architecture already
-anticipates it: the Resource/URI abstraction lists `confluence://` as an
-example scheme (system-overview.md) and ADR-002 names Confluence docs as a
+anticipates it: plugins are routed by semantic and
+media type rather than by URI scheme, and ADR-002 names Confluence docs as a
 target for the source-backed plugin storage mode. A Confluence ingestion plugin
-would slot into the existing plugin model; bidirectional (write-back) rendering
+would slot into the existing plugin model, though a scheme of its own, like
+`confluence://`, would first have to be allowed: ingestion by reference takes
+only `file`, `http` and `https` addresses today. Bidirectional (write-back) rendering
 is a larger, separate capability.

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Purely mechanical rename completing the three-type model from ADR-007. No new behavior is introduced. Every `doctype` identifier becomes `record_type` (singular) or `record_types` (plural list fields).
+Purely mechanical rename completing the three-type model from ADR-007. No new behavior is introduced. Every `doctype` identifier becomes `record_type` (singular) or `record_types` (plural list fields), except the class name `DoctypeDiscoveryPlugin`.
 
 ## Rename Map
 
@@ -24,7 +24,7 @@ Purely mechanical rename completing the three-type model from ADR-007. No new be
 | `lookup_existing_docs(doctype=...)` | `lookup_existing_docs(record_type=...)` | `storage.py` |
 | `retrieve_by_vector_similarity(doctypes=...)` | `retrieve_by_vector_similarity(record_types=...)` | `storage.py` |
 | `list_doctypes` (MCP tool name) | `list_record_types` | `discovery.py` |
-| `arguments.get("doctypes")` | `arguments.get("record_types")` | `discovery.py`, `lifecycle.py` |
+| `arguments.get("doctypes")` | `arguments.get("record_types")` | `discovery.py`, `markdown.py` |
 | `"doctypes"` (EventFilter display key) | `"record_types"` | `lifecycle.py` |
 | `doctype="markdown_chunk"` | `record_type="markdown_chunk"` | `markdown.py` |
 | `MarkdownPlugin.doctypes` property | `MarkdownPlugin.record_types` property | `markdown.py` |
@@ -67,10 +67,13 @@ The new indexes are created with `CREATE INDEX IF NOT EXISTS` so they run safely
 @dataclass
 class RecordTypeSpec:
     name: str
-    plugin: str
-    schema: dict
-    description: str = ""
+    description: str
+    schema: dict = field(default_factory=dict)
+    plugin: str = ""
     decay_half_life_days: float | None = None
+    default_reliability: float | None = None
+    submittable: bool = False
+    embed_source: list[str] | None = None
 ```
 
 ### IngestProcessor (updated property)
@@ -78,10 +81,9 @@ class RecordTypeSpec:
 ```python
 class IngestProcessor(ABC):
     @property
-    @abstractmethod
     def record_types(self) -> List[RecordTypeSpec]:
-        """Record types this processor writes. Each has a name, schema, decay config."""
-        ...
+        """Declare document types this plugin produces. Override to declare."""
+        return []
 ```
 
 ### IngestionEvent (updated field)
@@ -94,6 +96,7 @@ class IngestionEvent:
     uris: list[str] = field(default_factory=list)
     doc_ids: list[int] = field(default_factory=list)
     semantic_types: list[str] = field(default_factory=list)
+    tenant_id: str = "default"
 ```
 
 ### EventFilter (updated field)
@@ -131,18 +134,18 @@ The `if name != "list_record_types"` guard and `arguments.get("record_types")` f
 Two places to update:
 
 ```python
-# apply_event_filter():
-EventFilter(
-    plugins=event_filter_json.get("plugins"),
-    record_types=event_filter_json.get("record_types"),   # was: doctypes
-    semantic_types=event_filter_json.get("semantic_types"),
-)
+# _stored_event_filter(): a stored filter may still have the old key
+renamed = {
+    "record_types" if name == "doctypes" else name: value
+    for name, value in stored.items()
+    if value is not None
+}
 
 # _list() display dict:
 "record_types": ef.record_types,   # was: "doctypes": ef.doctypes
 ```
 
-The `register_plugin` tool schema description string also references "doctypes" — update to "record types".
+The `event_filter` of the `register_plugin` tool takes `record_types` too.
 
 ## Test updates
 

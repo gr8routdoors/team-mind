@@ -13,8 +13,9 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from team_mind_mcp.embedding import content_hash, mock_embed
+from team_mind_mcp.embedding import content_hash, embed_text
 from team_mind_mcp.ingestion import IngestionContext
+from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.server import RecordTypeSpec
 
 
@@ -61,10 +62,15 @@ def _resolve_field_path(payload: dict, path: str) -> Any:
     return current
 
 
-def _build_embed_text(payload: dict, embed_source: list[str]) -> str:
-    """Concatenate the text at each embed_source field path (in order)."""
+def text_to_embed(payload: dict, spec: RecordTypeSpec) -> str | None:
+    """Return the text that a record is found by, or None if it has no such text.
+
+    It joins what is at each field path in ``spec.embed_source``, in order.
+    """
+    if not spec.embed_source:
+        return None
     parts: list[str] = []
-    for path in embed_source:
+    for path in spec.embed_source:
         value = _resolve_field_path(payload, path)
         if value is not None:
             parts.append(value if isinstance(value, str) else str(value))
@@ -114,15 +120,20 @@ def write_record(
     semantic_type: str | None = None,
     media_type: str | None = None,
     plugin_version: str | None = None,
+    vector: list[float] | None = None,
 ) -> int:
     """Canonical record write. Owns, in order:
 
     1. VALIDATION (always): validate ``payload`` against ``spec.schema``; on
        failure raise :class:`RecordValidationError` and write NOTHING.
     2. Embedding: if ``spec.embed_source`` is set, embed the concatenated text
-       from those field paths (768-d); else no vector.
+       from those field paths (768-d); else no vector. That takes a moment, and
+       locks out other writers inside a transaction. So a plugin that stores many
+       records at once embeds their :func:`text_to_embed` beforehand, and passes
+       each one's ``vector``.
     3. content_hash over the canonical payload.
     4. Reliability ladder: ``reliability_hint`` → ``spec.default_reliability`` → 0.0.
+       One outside 0.0 to 1.0 raises :class:`ValueError` and writes NOTHING.
     5. Idempotency: INSERT a new doc, or UPDATE the existing one in place
        (preserving doc_id + weight row), keyed on ``(uri, plugin, record_type)``
        through ``context`` / storage lookup.
@@ -145,18 +156,22 @@ def write_record(
         raise RecordValidationError(record_type, errors)
 
     # 2. Embedding (optional, driven by the declared embed_source).
-    vector: list[float] | None = None
-    if spec.embed_source:
-        vector = mock_embed(_build_embed_text(payload, spec.embed_source))
+    text = text_to_embed(payload, spec)
+    if text is None:
+        vector = None
+    elif vector is None:
+        vector = embed_text(text)
 
     # 3. content_hash over the payload.
     payload_hash = content_hash(_canonical_json(payload))
 
     # 4. Reliability seeding ladder (SPEC-007).
     if reliability_hint is not None:
-        initial_score = reliability_hint
+        initial_score = require_reliability(reliability_hint, "reliability_hint")
     elif spec.default_reliability is not None:
-        initial_score = spec.default_reliability
+        initial_score = require_reliability(
+            spec.default_reliability, "default_reliability"
+        )
     else:
         initial_score = 0.0
 

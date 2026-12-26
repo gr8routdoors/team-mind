@@ -24,9 +24,11 @@ This spec splits `IngestListener` into `IngestProcessor` and `IngestObserver`, i
 @dataclass
 class IngestionEvent:
     plugin: str          # Which processor wrote the data
-    doctype: str         # What doctype was written
-    uris: list[str]      # Which source URIs were processed
-    doc_ids: list[int]   # IDs of the document rows created
+    record_type: str     # What record type was written
+    uris: list[str] = field(default_factory=list)            # Which source URIs were processed
+    doc_ids: list[int] = field(default_factory=list)         # IDs of the document rows written
+    semantic_types: list[str] = field(default_factory=list)  # Those of the ingestion (SPEC-008)
+    tenant_id: str = "default"                               # Whose data it is (SPEC-010)
 ```
 
 ## Interface Changes
@@ -40,10 +42,19 @@ class IngestProcessor(ABC):
     def name(self) -> str: ...
 
     @property
-    def doctypes(self) -> list[DoctypeSpec]:
+    def version(self) -> str:  # SPEC-005
+        return "0.0.0"
+
+    @property
+    def supported_media_types(self) -> list[str] | None:  # SPEC-008. None = all
+        return None
+
+    @property
+    def record_types(self) -> List[RecordTypeSpec]:
         return []
 
-    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+    async def process_bundle(self, bundle: Any) -> list:
+        """Takes an IngestionBundle and returns the IngestionEvents."""
         return []
 ```
 
@@ -61,7 +72,8 @@ class IngestObserver(ABC):
         See SPEC-006 for EventFilter details and filtered broadcast implementation."""
         return None
 
-    async def on_ingest_complete(self, events: list[IngestionEvent]) -> None:
+    async def on_ingest_complete(self, events: list) -> None:
+        """Takes the IngestionEvents."""
         pass
 ```
 
@@ -69,14 +81,17 @@ class IngestObserver(ABC):
 
 ```
 Phase 1 — Processing:
-  IngestionBundle → broadcast to IngestProcessors (asyncio.gather)
+  one IngestionBundle for each IngestProcessor that is enabled for the semantic types,
+  with the URIs whose media type it takes (SPEC-008) → run them with asyncio.gather
   → each returns list[IngestionEvent]
   → pipeline flattens all events into one list
 
 Phase 2 — Observation (filtered, per observer):
   for each IngestObserver:
+    event_filter = the one given at registration, or else the observer's own
     if event_filter is None → all events broadcast (fire hose)
-    else → filter events by plugin/doctype, broadcast only matching
+    else → filter events by plugin/record type/semantic type, broadcast only matching,
+           and skip the observer if none match
   → filtered events broadcast via asyncio.gather
   → each observer reacts to events it cares about
 ```
@@ -106,5 +121,5 @@ Phase 2 — Observation (filtered, per observer):
 - *Stories:* STORY-004
 
 ### Task 5: Documentation
-- Update plugin developer guide, system overview, ADR-001, README.
+- Update plugin developer guide, system overview, ADR-002, README.
 - *Stories:* STORY-005

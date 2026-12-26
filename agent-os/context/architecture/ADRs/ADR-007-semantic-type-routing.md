@@ -24,7 +24,7 @@ We introduce a **three-type model** that distinguishes what data means, how it's
 | Type | What it answers | Set by | Persisted on | Example |
 |------|----------------|--------|-------------|---------|
 | **Semantic type** | "What does this data *mean*?" | Ingestion caller | `documents.semantic_type` | `architecture_docs`, `travel_profile`, `payment_service` |
-| **Media type** | "How is this data *encoded*?" | Plugin (auto-detected) | `documents.media_type` | `text/markdown`, `application/json`, `text/x-java` |
+| **Media type** | "How is this data *encoded*?" | File extension, or the caller for text sent by value | `documents.media_type` | `text/markdown`, `application/json`, `text/x-java` |
 | **Record type** (renamed from doctype) | "What did the plugin *produce*?" | Plugin, at write time | `documents.record_type` | `markdown_chunk`, `code_signature`, `user_interest` |
 
 **Relationship between types:**
@@ -46,21 +46,21 @@ Plugins no longer receive every URI. Instead:
 ```python
 # At registration (not in plugin code):
 register_plugin(
-    module_path="team_mind_mcp.markdown.MarkdownPlugin",
-    semantic_types=["architecture_docs", "meeting_transcripts", "design_specs"],
+    module_path="my_plugins.java.JavaPlugin",
+    semantic_types=["architecture_docs", "payment_service"],
 )
 
-# Later, add a new semantic type without reinstalling:
-update_plugin_semantic_types(
-    plugin_name="markdown_plugin",
-    semantic_types=["architecture_docs", "meeting_transcripts", "design_specs", "onboarding_guides"],
+# Later, add a new semantic type by registering it again:
+register_plugin(
+    module_path="my_plugins.java.JavaPlugin",
+    semantic_types=["architecture_docs", "payment_service", "booking_service"],
 )
 ```
 
 This means:
-- The MarkdownPlugin doesn't hardcode which semantic types it handles
+- A plugin doesn't hardcode which semantic types it handles
 - Knowledge managers configure the mapping at deployment time
-- Semantic types can be added or removed without plugin changes or restarts
+- Semantic types can be added or removed without plugin changes. The built-in MarkdownPlugin takes its types from `~/.team-mind.toml`, read at startup
 - A plugin's media type capabilities are intrinsic; its semantic type assignments are configurable
 
 ### Available vs Enabled: Plugin Activation Model
@@ -75,7 +75,7 @@ A plugin exists in one of three states:
 
 **Key design: no semantic types = no processing.** A registered plugin with no semantic type associations is idle — available but not actively processing content. This is intentional:
 
-- **Compile-time plugins are available by default, not enabled by default.** Registering a plugin in `cli.py` makes it available, but it doesn't process ingestion until an admin associates semantic types with it.
+- **Compile-time plugins are available by default, not enabled by default.** Registering a plugin in `cli.py` makes it available, but it doesn't process ingestion until it has semantic types. MarkdownPlugin gets `["*"]` when there is no config file (see below).
 - **`*` is explicit opt-in for "process everything"** — not the default. A wildcard semantic type must be deliberately configured.
 - **Safety:** A newly installed plugin doesn't automatically process all historical data. The admin explicitly activates it for specific semantic types.
 
@@ -95,7 +95,7 @@ gateway.registry.register(markdown_plugin)
 Plugins declare what media types they can parse:
 
 ```python
-class MarkdownPlugin(IngestProcessor):
+class MarkdownPlugin(ToolProvider, IngestProcessor):
     @property
     def supported_media_types(self) -> list[str]:
         return ["text/markdown", "text/plain"]
@@ -108,7 +108,7 @@ Within a bundle routed by semantic type, the plugin only receives URIs matching 
 - MarkdownPlugin (media: `text/markdown`) → gets `.md` files
 - MavenPlugin (media: `application/xml`) → gets `pom.xml`
 
-Media type can be auto-detected from file extension or explicitly hinted.
+The media type comes from the file extension. For text sent by value, the caller declares it.
 
 ### 4. Record Type (renamed from Doctype)
 
@@ -126,6 +126,7 @@ class IngestionEvent:
     uris: list[str] = field(default_factory=list)
     doc_ids: list[int] = field(default_factory=list)
     semantic_types: list[str] = field(default_factory=list)
+    tenant_id: str = "default"
 ```
 
 EventFilter gains `semantic_types`:
@@ -150,8 +151,8 @@ This enables observers to filter on any dimension:
 
 ```sql
 -- Phase A: Add semantic_type and media_type to documents
-ALTER TABLE documents ADD COLUMN semantic_type TEXT DEFAULT '';
-ALTER TABLE documents ADD COLUMN media_type TEXT DEFAULT '';
+ALTER TABLE documents ADD COLUMN semantic_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN media_type TEXT NOT NULL DEFAULT '';
 
 -- Add semantic_types to registered_plugins
 ALTER TABLE registered_plugins ADD COLUMN semantic_types JSON;
@@ -162,7 +163,7 @@ CREATE INDEX idx_documents_semantic_type ON documents(semantic_type);
 ```
 
 `documents.semantic_type` stores a comma-joined string for multiple types
-(e.g., `"architecture_docs,booking_service"`). Default `''` for legacy rows.
+(e.g., `"architecture_docs,booking_service"`). Default `''` when the caller gave none.
 
 ## Alternatives Considered
 
@@ -227,10 +228,10 @@ Compile-time plugins (registered in cli.py) automatically process all content by
 - **Breaking rename.** `doctype` → `record_type` touches many files. Mitigated by the small codebase and comprehensive tests.
 - **Routing complexity.** The pipeline goes from "send to all" to "look up registrations, match media types, route." More logic, more tests needed.
 - **Caller must know semantic types.** The ingestion caller needs to specify what the data means. This is additional burden but also additional clarity.
-- **First-run friction.** Fresh install requires admin to associate plugins with semantic types before ingestion works. Mitigated by CLI setup tooling.
+- **First-run friction.** A fresh install ingests markdown and plain text at once, but any other plugin needs semantic types before it processes anything.
 
 ### Neutral
 
-- Media type detection from file extension is a reasonable heuristic. Explicit hints can override.
+- Media type detection from file extension is a reasonable heuristic. The caller declares the media type for text sent by value.
 - The `registered_plugins` table already exists — adding `semantic_types` and `supported_media_types` columns is a natural extension.
 - Meta-plugin / chained processing patterns (observer triggers secondary ingest) are documented as a future roadmap item, not part of this ADR.

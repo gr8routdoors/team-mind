@@ -7,6 +7,7 @@ Public API:
     filter_uris_by_media_type -- keep only URIs whose media type is in a supported list
 """
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -62,7 +63,7 @@ def filter_uris_by_media_type(
     Args:
         uris: The full list of candidate URIs.
         supported: A list of accepted MIME type strings, or ``None`` to accept
-            all URIs without filtering.
+            all URIs without filtering. ``"text/*"`` accepts every text type.
         declared: Optional per-URI declared media types (e.g. for inline
             by-value content whose URI carries no file extension). When a URI is
             present here its declared media type is used; otherwise the media
@@ -76,5 +77,10 @@ def filter_uris_by_media_type(
         return list(uris)
     declared = declared or {}
     return [
-        uri for uri in uris if (declared.get(uri) or get_media_type(uri)) in supported
+        uri
+        for uri in uris
+        if any(
+            fnmatchcase(declared.get(uri) or get_media_type(uri), accepted)
+            for accepted in supported
+        )
     ]

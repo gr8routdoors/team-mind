@@ -1,13 +1,60 @@
 import json
+from dataclasses import dataclass, field
 
 from mcp.types import Tool, TextContent
+from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import ToolProvider, PluginRegistry
-from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
+from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.media_types import normalize_media_type
+from team_mind_mcp.reliability import reliability_schema
+from team_mind_mcp.toolkit import validate_record
+
+_DOCUMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "uri": {
+            "type": "string",
+            "description": "Identity key for idempotency / updates.",
+        },
+        "content": {
+            "type": "string",
+            "description": "Optional inline raw content; when present it is used directly with no fetch.",
+        },
+        "media_type": {
+            "type": "string",
+            "description": "Media type of the content (e.g. text/markdown). Required when 'content' is present.",
+        },
+    },
+    "required": ["uri"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class _RequestedItems:
+    """The items of one ``ingest_documents`` call, sorted out for the pipeline."""
+
+    uris: list[str]
+    contents: dict[str, str] = field(default_factory=dict)
+    declared_media_types: dict[str, str] = field(default_factory=dict)
+    rejected: dict[str, str] = field(default_factory=dict)
+
+    def reject(self, uri: str, reason: str) -> None:
+        """Leave a URI out of the ingestion, whatever was asked of it so far."""
+        self.uris = [kept for kept in self.uris if kept != uri]
+        self.contents.pop(uri, None)
+        self.declared_media_types.pop(uri, None)
+        self.rejected[uri] = reason
 
 
 class IngestionPlugin(ToolProvider):
     """Exposes the internal ingestion loop to external MCP Clients."""
+
+    lists_judged_by_item = {
+        "ingest_documents": {"uris", "documents"},
+        "submit_structured": {"records"},
+    }
 
     def __init__(self, registry: PluginRegistry, storage=None, tenant_manager=None):
         self.registry = registry
@@ -30,39 +77,29 @@ class IngestionPlugin(ToolProvider):
                         "uris": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "List of URIs to ingest by reference (e.g., file:///path/to/docs, https://example.com/api.md)",
+                            "description": (
+                                "List of URIs to ingest by reference (e.g., "
+                                "file:///path/to/docs, https://example.com/api.md). "
+                                "A web address needs a file extension that a plugin "
+                                "takes, and its links are not followed. "
+                                "In a file name, write # as %23, ? as %3F and % as "
+                                "%25."
+                            ),
                         },
                         "documents": {
                             "type": "array",
                             "description": "Documents to ingest by value. Each item's 'uri' is the identity key; supply 'content' to pass raw content inline (no fetch), in which case 'media_type' is required. Omit 'content' to ingest the uri by reference.",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "uri": {
-                                        "type": "string",
-                                        "description": "Identity key for idempotency / updates.",
-                                    },
-                                    "content": {
-                                        "type": "string",
-                                        "description": "Optional inline raw content; when present it is used directly with no fetch.",
-                                    },
-                                    "media_type": {
-                                        "type": "string",
-                                        "description": "Media type of the content (e.g. text/markdown). Required when 'content' is present.",
-                                    },
-                                },
-                                "required": ["uri"],
-                            },
+                            "items": _DOCUMENT_SCHEMA,
                         },
                         "semantic_types": {
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "Semantic types for routing this ingest to matching processors.",
                         },
-                        "reliability_hint": {
-                            "type": "number",
-                            "description": "Optional reliability hint (0.0–1.0) for the ingested content.",
-                        },
+                        "reliability_hint": reliability_schema(
+                            "Optional reliability hint (0.0–1.0) for the ingested "
+                            "content."
+                        ),
                         "tenant_id": {
                             "type": "string",
                             "description": "Tenant to ingest documents into (default: 'default').",
@@ -82,28 +119,7 @@ class IngestionPlugin(ToolProvider):
                         "records": {
                             "type": "array",
                             "description": "Batch of records; each validated and written independently.",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "record_type": {
-                                        "type": "string",
-                                        "description": "The refined record type (routing key).",
-                                    },
-                                    "payload": {
-                                        "type": "object",
-                                        "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document.",
-                                    },
-                                    "uri": {
-                                        "type": "string",
-                                        "description": "Identity key for idempotency / updates.",
-                                    },
-                                    "reliability_hint": {
-                                        "type": "number",
-                                        "description": "Optional confidence seed (0.0–1.0); top rung of SPEC-007 reliability seeding.",
-                                    },
-                                },
-                                "required": ["record_type", "payload", "uri"],
-                            },
+                            "items": RECORD_SCHEMA,
                         },
                         "tenant_id": {
                             "type": "string",
@@ -123,48 +139,50 @@ class IngestionPlugin(ToolProvider):
         raise ValueError(f"Unsupported tool: {name}")
 
     @staticmethod
-    def _normalize_documents(
-        uris: list[str], documents: list[dict]
-    ) -> tuple[list[str], dict[str, str], dict[str, str]]:
+    def _normalize_documents(uris: list[str], documents: list[dict]) -> _RequestedItems:
         """Fold ``uris`` (by-reference) and ``documents`` (by-value) into one form.
 
-        Returns a single ordered URI list plus two per-URI maps: inline
-        ``contents`` and declared ``media_types``. A document item carrying
-        ``content`` but no ``media_type`` is rejected (media_type is required
-        with inline content — SPEC-012 STORY-006 AC-002).
-
-        Raises:
-            ValueError: for an item missing ``uri``, supplying ``content``
-                without ``media_type``, or giving one ``uri`` two different
-                sources (two contents, or a content and a reference). The uri is
-                the identity key, so only one of them could be kept.
+        An item that cannot be used is rejected by itself. That is one that isn't
+        what the tool's schema asks for, one with an empty ``uri``, one that supplies
+        ``content`` but no ``media_type`` (SPEC-012 STORY-006 AC-002), or one ``uri``
+        given two different sources (two contents, or a content and a reference). The
+        uri is the identity key, so only one of them could be kept, and the caller
+        has to say which.
         """
-        norm_uris: list[str] = list(uris)
-        contents: dict[str, str] = {}
-        declared_media_types: dict[str, str] = {}
+        items = _RequestedItems(uris=[])
+        for number, uri in enumerate(uris, start=1):
+            if isinstance(uri, str) and uri:
+                items.uris.append(canonical_uri(uri))
+            else:
+                reason = "it has to be a string that isn't empty"
+                items.rejected[f"item {number} of uris"] = reason
 
-        for item in documents:
-            uri = item.get("uri")
-            if not uri:
-                raise ValueError("Each document item requires a 'uri'.")
+        for number, item in enumerate(documents, start=1):
+            errors = validate_record(item, _DOCUMENT_SCHEMA)
+            if not errors and not item["uri"]:
+                errors = ["it has an empty uri"]
+            if errors:
+                items.rejected[f"item {number} of documents"] = "; ".join(errors)
+                continue
+            uri = canonical_uri(item["uri"])
             content = item.get("content")
             media_type = normalize_media_type(item.get("media_type") or "")
             if content is not None and not media_type:
-                raise ValueError(
-                    f"Document item '{uri}' supplies content but no media_type; "
-                    "media_type is required with inline content."
+                items.reject(uri, "media_type is required with inline content")
+            elif uri in items.uris and items.contents.get(uri) != content:
+                items.reject(
+                    uri,
+                    "it is listed more than once with different sources; "
+                    "give one content or one reference",
                 )
-            if uri in norm_uris and contents.get(uri) != content:
-                raise ValueError(
-                    f"'{uri}' is listed more than once with different sources; give one content or one reference."
-                )
-            norm_uris.append(uri)
-            if content is not None:
-                contents[uri] = content
-            if media_type:
-                declared_media_types[uri] = media_type
+            elif uri not in items.rejected:
+                items.uris.append(uri)
+                if content is not None:
+                    items.contents[uri] = content
+                if media_type:
+                    items.declared_media_types[uri] = media_type
 
-        return norm_uris, contents, declared_media_types
+        return items
 
     async def _call_ingest_documents(self, arguments: dict) -> list[TextContent]:
         uris = arguments.get("uris") or []
@@ -178,48 +196,26 @@ class IngestionPlugin(ToolProvider):
         reliability_hint = arguments.get("reliability_hint")
         tenant_id = arguments.get("tenant_id", "default")
 
+        items = self._normalize_documents(uris, documents)
         try:
-            norm_uris, contents, declared_media_types = self._normalize_documents(
-                uris, documents
-            )
             bundle = await self.pipeline.ingest(
-                norm_uris,
+                items.uris,
                 semantic_types=semantic_types,
                 reliability_hint=reliability_hint,
                 tenant_id=tenant_id,
-                contents=contents,
-                declared_media_types=declared_media_types,
+                contents=items.contents,
+                declared_media_types=items.declared_media_types,
             )
-            if bundle:
-                skipped = bundle.unprocessed_inline_uris
-                queued = len(bundle.uris) - len(skipped)
-                messages = []
-                if queued:
-                    messages.append(
-                        f"Successfully queued {queued} items for ingestion."
-                    )
-                if skipped:
-                    listed = ", ".join(
-                        f"{uri} ({declared_media_types[uri]})" for uri in skipped
-                    )
-                    messages.append(
-                        f"Not stored: no enabled processor accepts {listed}."
-                    )
-                return [TextContent(type="text", text=" ".join(messages))]
-            else:
-                return [
-                    TextContent(
-                        type="text",
-                        text="Failed to queue any items or no valid URIs found.",
-                    )
-                ]
         except Exception as e:
             return [
                 TextContent(
                     type="text",
-                    text=f"Failed to queue any items or no valid URIs found. Error: {str(e)}",
+                    text=f"{describe_ingestion(None, items.rejected)} Error: {e}",
                 )
             ]
+        return [
+            TextContent(type="text", text=describe_ingestion(bundle, items.rejected))
+        ]
 
     async def _call_submit_structured(self, arguments: dict) -> list[TextContent]:
         records = arguments.get("records", [])

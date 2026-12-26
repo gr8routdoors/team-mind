@@ -6,7 +6,6 @@ Decoding stays in the plugin; the framework only threads the inline content and
 the declared media_type through the bundle. One test per acceptance criterion.
 """
 
-import json
 from unittest.mock import patch
 
 import pytest
@@ -17,6 +16,7 @@ from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import IngestProcessor, MCPGateway, PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 # ---------------------------------------------------------------------------
@@ -45,12 +45,13 @@ class _TrackingProcessor(IngestProcessor):
         return [IngestionEvent(plugin=self.name, record_type="doc", uris=bundle.uris)]
 
 
-def _markdown_gateway() -> tuple[IngestionPlugin, StorageAdapter]:
-    """A gateway wiring MarkdownPlugin as a wildcard processor over :memory: SQLite."""
+def _markdown_gateway(
+    tenants: TenantStorageManager,
+) -> tuple[IngestionPlugin, StorageAdapter]:
+    """A gateway wiring MarkdownPlugin as a wildcard processor for one tenant."""
     gateway = MCPGateway()
-    storage = StorageAdapter(":memory:")
-    storage.initialize()
-    md = MarkdownPlugin(storage)
+    storage = tenants.get_adapter("default")
+    md = MarkdownPlugin(tenants)
     gateway.registry.register(md, semantic_types=["*"])
     plugin = IngestionPlugin(gateway.registry, storage=storage)
     return plugin, storage
@@ -68,10 +69,10 @@ def _uris_in_storage(storage: StorageAdapter) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_ac001_inline_content_processed_without_fetch() -> None:
+async def test_ac001_inline_content_processed_without_fetch(tenants) -> None:
     """AC-001: inline content on a non-fetchable uri is processed with no fetch."""
     # Given a non-fetchable uri carrying inline markdown content
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     documents = [
         {
             "uri": "mem://note/1",
@@ -80,15 +81,15 @@ async def test_ac001_inline_content_processed_without_fetch() -> None:
         }
     ]
 
-    # When ingestion runs (urlopen is booby-trapped to prove no fetch happens)
+    # When ingestion runs (reading is booby-trapped to prove that nothing is)
     def _explode(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("inline content must not trigger a network fetch")
 
-    with patch("team_mind_mcp.markdown.urllib.request.urlopen", _explode):
+    with patch("team_mind_mcp.markdown.read_source", _explode):
         response = await plugin.call_tool("ingest_documents", {"documents": documents})
 
     # Then the provided content is processed and a document is written for the uri
-    assert "Successfully queued" in response[0].text
+    assert "Stored 1 item." in response[0].text
     stored = _uris_in_storage(storage)
     assert "mem://note/1" in stored
     assert "mem://note/1#chunk-0" in stored
@@ -102,10 +103,10 @@ async def test_ac001_inline_content_processed_without_fetch() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ac002_content_without_media_type_rejected() -> None:
+async def test_ac002_content_without_media_type_rejected(tenants) -> None:
     """AC-002: content present but no media_type is rejected; nothing is written."""
     # Given an inline item with content but no media_type
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     documents = [{"uri": "mem://note/2", "content": "Some body text."}]
 
     # When ingestion runs
@@ -124,10 +125,10 @@ async def test_ac002_content_without_media_type_rejected() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ac003_mixed_batch_uri_and_inline(tmp_path) -> None:
+async def test_ac003_mixed_batch_uri_and_inline(tmp_path, tenants) -> None:
     """AC-003: a URI-only item is fetched; an inline item uses provided content."""
     # Given one fetchable URI-only item and one inline item
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     md_file = tmp_path / "on_disk.md"
     md_file.write_text("Disk paragraph.")
     inline_uri = "mem://note/3"
@@ -148,7 +149,7 @@ async def test_ac003_mixed_batch_uri_and_inline(tmp_path) -> None:
     )
 
     # Then both items are processed (URI fetched from disk, inline used as-is)
-    assert "Successfully queued" in response[0].text
+    assert "Stored 2 items." in response[0].text
     stored = _uris_in_storage(storage)
     assert md_file.as_uri() in stored
     assert inline_uri in stored
@@ -161,10 +162,10 @@ async def test_ac003_mixed_batch_uri_and_inline(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_ac004_uri_is_identity_key_for_inline() -> None:
+async def test_ac004_uri_is_identity_key_for_inline(tenants) -> None:
     """AC-004: re-ingesting the same uri with new content updates, not duplicates."""
     # Given an inline item first ingested under mem://note/42
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     uri = "mem://note/42"
 
     await plugin.call_tool(
@@ -243,9 +244,9 @@ async def test_ac005_media_type_filtering_applies_to_inline() -> None:
 
 
 @pytest.mark.asyncio
-async def test_declared_media_type_ignores_case_and_parameters() -> None:
+async def test_declared_media_type_ignores_case_and_parameters(tenants) -> None:
     # Given inline markdown whose media type carries a charset and capitals
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
 
     # When it is ingested
     await plugin.call_tool(
@@ -267,9 +268,9 @@ async def test_declared_media_type_ignores_case_and_parameters() -> None:
 
 
 @pytest.mark.asyncio
-async def test_inline_content_nobody_accepts_is_reported() -> None:
+async def test_inline_content_nobody_accepts_is_reported(tenants) -> None:
     # Given one item a processor accepts and one that none accepts
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     documents = [
         {"uri": "mem://ok", "content": "Body.", "media_type": "text/markdown"},
         {"uri": "mem://lost", "content": "<p>x</p>", "media_type": "text/html"},
@@ -279,9 +280,9 @@ async def test_inline_content_nobody_accepts_is_reported() -> None:
     response = await plugin.call_tool("ingest_documents", {"documents": documents})
 
     # Then the response counts only the accepted one and names the other
-    assert "Successfully queued 1 items" in response[0].text
+    assert "Stored 1 item." in response[0].text
     assert "Not stored" in response[0].text
-    assert "mem://lost (text/html)" in response[0].text
+    assert "mem://lost (no plugin is enabled for text/html without" in response[0].text
     storage.close()
 
 
@@ -307,11 +308,20 @@ async def test_inline_content_nobody_accepts_is_reported() -> None:
             },
             id="content and reference",
         ),
+        pytest.param(
+            {
+                "documents": [
+                    {"uri": "mem://a", "content": text, "media_type": "text/markdown"}
+                    for text in ("A", "B", "A")
+                ]
+            },
+            id="the first content once more",
+        ),
     ],
 )
-async def test_one_uri_with_two_sources_is_rejected(arguments) -> None:
+async def test_one_uri_with_two_sources_is_rejected(arguments, tenants) -> None:
     # Given one identity key with two different sources in one call
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
 
     # When it is ingested
     response = await plugin.call_tool("ingest_documents", arguments)
@@ -324,9 +334,105 @@ async def test_one_uri_with_two_sources_is_rejected(arguments) -> None:
 
 
 @pytest.mark.asyncio
-async def test_overlapping_references_ingest_a_file_once(tmp_path) -> None:
+async def test_rejected_items_do_not_stop_the_others(tmp_path, tenants) -> None:
+    # Given an ambiguous item, a missing file and an unknown scheme, and one
+    # item with nothing wrong
+    plugin, storage = _markdown_gateway(tenants)
+    markdown = "text/markdown"
+    documents = [
+        {"uri": "mem://twice", "content": "A", "media_type": markdown},
+        {"uri": "mem://twice", "content": "B", "media_type": markdown},
+        {"uri": "mem://good", "content": "Good.", "media_type": markdown},
+    ]
+    missing = (tmp_path / "missing.md").as_uri()
+
+    # When they are ingested together
+    [reply] = await plugin.call_tool(
+        "ingest_documents",
+        {"uris": [missing, "ftp://host/a.md"], "documents": documents},
+    )
+
+    # Then the good item is stored, and each of the others is named
+    assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert "Stored 1 item." in reply.text
+    assert "mem://twice (it is listed more than once" in reply.text
+    assert f"{missing} (URI path does not exist" in reply.text
+    assert "ftp://host/a.md (Unsupported URI schema" in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad, named",
+    [
+        ({"documents": ["text"]}, "item 1 of documents ("),
+        ({"documents": [{"content": "A", "media_type": "text/plain"}]}, "'uri'"),
+        ({"documents": [{"uri": 7}]}, "uri: 7 is not of type 'string'"),
+        ({"documents": [{"uri": ""}]}, "item 1 of documents (it has an empty uri"),
+        ({"documents": [{"uri": "mem://a", "content": 7}]}, "content: 7 is not"),
+        ({"documents": [{"uri": "mem://a", "contnt": "A"}]}, "'contnt' was unexpected"),
+        ({"uris": [7], "documents": []}, "item 1 of uris (it has to be a string"),
+        ({"uris": [""], "documents": []}, "item 1 of uris (it has to be a string"),
+    ],
+)
+async def test_a_malformed_item_does_not_stop_the_others(bad, named, tenants) -> None:
+    # Given an item that isn't what the tool asks for, and a good one
+    plugin, storage = _markdown_gateway(tenants)
+    good = {"uri": "mem://good", "content": "Good.", "media_type": "text/markdown"}
+    arguments = bad | {"documents": [*bad["documents"], good]}
+
+    # When they are ingested together
+    [reply] = await plugin.call_tool("ingest_documents", arguments)
+
+    # Then the good one is stored, and the other is named with the reason
+    assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert named in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_that_cannot_be_listed_is_named(tmp_path, tenants) -> None:
+    # Given a good text, and a folder that the server may not list
+    plugin, storage = _markdown_gateway(tenants)
+    good = {"uri": "mem://good", "content": "Good.", "media_type": "text/markdown"}
+
+    # When they are ingested together
+    with patch("pathlib.Path.iterdir", side_effect=PermissionError("No access")):
+        [reply] = await plugin.call_tool(
+            "ingest_documents", {"uris": [tmp_path.as_uri()], "documents": [good]}
+        )
+
+    # Then the good text is stored, and the folder is named with the reason
+    assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert f"{tmp_path.as_uri()} (No access)" in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_every_problem_is_named_when_nothing_can_be_stored(
+    tmp_path, tenants
+) -> None:
+    # Given an untyped item and a missing file
+    plugin, storage = _markdown_gateway(tenants)
+    missing = (tmp_path / "missing.md").as_uri()
+
+    # When they are ingested together
+    [reply] = await plugin.call_tool(
+        "ingest_documents",
+        {"uris": [missing], "documents": [{"uri": "mem://untyped", "content": "A"}]},
+    )
+
+    # Then the reply names both
+    assert "Nothing was stored." in reply.text
+    assert missing in reply.text
+    assert "mem://untyped" in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_overlapping_references_ingest_a_file_once(tmp_path, tenants) -> None:
     # Given a directory listed together with a file inside it
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     md_file = tmp_path / "a.md"
     md_file.write_text("One.\n\nTwo.")
 
@@ -352,9 +458,9 @@ def test_tool_schemas_have_no_top_level_combinator() -> None:
 
 
 @pytest.mark.asyncio
-async def test_inline_document_can_be_read_back() -> None:
+async def test_inline_document_can_be_read_back(tenants) -> None:
     # Given an inline document under a uri that cannot be fetched
-    plugin, storage = _markdown_gateway()
+    plugin, storage = _markdown_gateway(tenants)
     await plugin.call_tool(
         "ingest_documents",
         {
@@ -369,12 +475,10 @@ async def test_inline_document_can_be_read_back() -> None:
     )
 
     # When its full document is requested
-    response = await DocumentRetrievalPlugin(storage).call_tool(
+    response = await DocumentRetrievalPlugin(tenants, PluginRegistry()).call_tool(
         "get_full_document", {"uri": "mem://note/7"}
     )
 
-    # Then the stored document and its segments are returned, with no fetch
-    stored = json.loads(response[0].text)
-    assert stored["parent"]["uri"] == "mem://note/7"
-    assert [s["metadata"]["chunk"] for s in stored["segments"]] == ["One.", "Two."]
+    # Then the text comes back as it was sent, with no fetch
+    assert response[0].text == "One.\n\nTwo."
     storage.close()

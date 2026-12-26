@@ -100,11 +100,12 @@ def test_higher_initial_score_ranks_higher(storage):
     """
     AC-004: Higher Initial Score Ranks Higher
 
-    Given two documents with identical vectors, one with initial_score=0.9 and one with initial_score=0.1
+    Given documents with identical vectors, one with initial_score=0.9 and others with initial_score=0.1
     When retrieve_by_vector_similarity is called
     Then the document with initial_score=0.9 ranks higher
     """
-    # Given — identical vectors, different initial scores
+    # Given — identical vectors, different initial scores, and the high one neither
+    # first nor last, so that no order of ties puts it on top
     identical_vec = [0.5] * 768
 
     doc_low = storage.save_payload(
@@ -113,18 +114,16 @@ def test_higher_initial_score_ranks_higher(storage):
     doc_high = storage.save_payload(
         "uri://high", {}, identical_vec, plugin="p", record_type="t", initial_score=0.9
     )
+    doc_last = storage.save_payload(
+        "uri://last", {}, identical_vec, plugin="p", record_type="t", initial_score=0.1
+    )
 
     # When
     results = storage.retrieve_by_vector_similarity(identical_vec, limit=10)
 
     # Then
     result_ids = [r["id"] for r in results]
-    assert doc_high in result_ids, "High-score document not returned"
-    assert doc_low in result_ids, "Low-score document not returned"
-
-    high_idx = result_ids.index(doc_high)
-    low_idx = result_ids.index(doc_low)
-    assert high_idx < low_idx, (
-        f"Document with initial_score=0.9 (idx={high_idx}) should rank above "
-        f"document with initial_score=0.1 (idx={low_idx})"
+    assert sorted(result_ids) == [doc_low, doc_high, doc_last]
+    assert result_ids[0] == doc_high, (
+        f"Document with initial_score=0.9 should rank first, got {result_ids}"
     )

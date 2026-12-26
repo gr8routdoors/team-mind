@@ -10,9 +10,11 @@ a minimal reference submittable plugin exercises the path end to end.
 import asyncio
 import json
 import sqlite3
+import time
 
 import pytest
 
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.server import (
     ToolProvider,
@@ -87,11 +89,8 @@ class _RecordingObserver(IngestObserver):
 
 
 @pytest.fixture
-def storage():
-    adapter = StorageAdapter(":memory:")
-    adapter.initialize()
-    yield adapter
-    adapter.close()
+def storage(tenants):
+    return tenants.get_adapter("default")
 
 
 @pytest.fixture
@@ -378,6 +377,30 @@ async def test_storage_failure_on_one_record_does_not_sink_the_batch(
         pytest.param(
             {"record_type": "service_profile", "uri": "service://x"}, id="no payload"
         ),
+        pytest.param(
+            {"record_type": "service_profile", "payload": "{}", "uri": "service://x"},
+            id="payload is text",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"tenant_id": "acme"},
+            id="an option that a record does not have",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": "high"},
+            id="reliability_hint is text",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": None},
+            id="reliability_hint is null",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": True},
+            id="reliability_hint is a boolean",
+        ),
+        pytest.param(
+            _profile("service://x", "X", "x") | {"reliability_hint": 1.5},
+            id="reliability_hint is out of range",
+        ),
     ],
 )
 async def test_malformed_record_is_reported_beside_its_valid_sibling(
@@ -440,13 +463,13 @@ async def test_cancelled_observer_still_cancels_the_call(registry, storage):
 
 
 @pytest.mark.asyncio
-async def test_pushed_record_can_be_read_back(plugin, storage):
+async def test_pushed_record_can_be_read_back(plugin, storage, tenants):
     # Given a pushed record under a uri that cannot be fetched
     record = _profile("service://a", "A", "team a payments service")
     await plugin.call_tool("submit_structured", {"records": [record]})
 
     # When its full document is requested
-    response = await DocumentRetrievalPlugin(storage).call_tool(
+    response = await DocumentRetrievalPlugin(tenants, PluginRegistry()).call_tool(
         "get_full_document", {"uri": "service://a"}
     )
 
@@ -454,3 +477,57 @@ async def test_pushed_record_can_be_read_back(plugin, storage):
     stored = json.loads(response[0].text)
     assert stored["parent"]["metadata"] == record["payload"]
     assert stored["segments"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
+    pipeline, storage, monkeypatch
+):
+    # Given an older version whose text takes longer to embed than the newer one's
+    def embed(text):
+        time.sleep(0.1 if text == "Older." else 0)
+        return embed_text(text)
+
+    monkeypatch.setattr("team_mind_mcp.ingestion.embed_text", embed)
+
+    # When both are pushed right after each other
+    versions = [_profile("service://a", "A", text) for text in ("Older.", "Newer.")]
+    await asyncio.gather(*(pipeline.ingest_structured([v]) for v in versions))
+
+    # Then the newer one is what stays
+    [stored] = storage.retrieve_by_weight()
+    assert stored["metadata"]["summary"] == "Newer."
+
+
+@pytest.mark.asyncio
+async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
+    registry, storage
+):
+    # Given a record type whose schema names a part that doesn't exist
+    class _BrokenPlugin(ToolProvider):
+        @property
+        def name(self) -> str:
+            return "broken"
+
+        @property
+        def record_types(self) -> list[RecordTypeSpec]:
+            text = {"$ref": "#/$defs/missing"}
+            schema = {"type": "object", "properties": {"text": text}}
+            return [RecordTypeSpec("note", "A note.", schema, submittable=True)]
+
+        def get_tools(self) -> list:
+            return []
+
+        async def call_tool(self, name: str, arguments: dict) -> list:
+            return []
+
+    registry.register(_BrokenPlugin())
+    note = {"uri": "note://1", "record_type": "note", "payload": {"text": "Hi."}}
+
+    # When such a record is pushed beside a good one
+    results = await IngestionPipeline(registry, storage=storage).ingest_structured(
+        [_profile("service://a", "A", "a"), note]
+    )
+
+    # Then only that one reports an error
+    assert [result["status"] for result in results] == ["written", "error"]

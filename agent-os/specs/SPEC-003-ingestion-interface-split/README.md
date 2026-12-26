@@ -9,14 +9,14 @@ Splits the single `IngestListener` interface into two distinct interfaces: `Inge
 **In scope:**
 - Rename `IngestListener` → `IngestProcessor` across all code and docs.
 - Define new `IngestObserver` interface with `on_ingest_complete(events)`.
-- Define `IngestionEvent` dataclass (plugin, doctype, uris, doc_ids).
+- Define `IngestionEvent` dataclass (plugin, record_type, uris, doc_ids; since SPEC-008 and SPEC-010 also semantic_types and tenant_id).
 - Update `IngestProcessor.process_bundle()` to return `list[IngestionEvent]`.
 - Update `IngestionPipeline` to run two-phase ingestion (process → observe).
 - Update `PluginRegistry` to track observers separately from processors.
 - Update all existing plugins, tests, and documentation.
 
 **Out of scope:**
-- Filtering/routing events to specific observers (all observers get all events).
+- Filtering/routing events to specific observers (added by SPEC-006).
 - Async event queuing or persistence of events.
 - Observer error handling policy (fail-open for now).
 
@@ -25,7 +25,7 @@ Splits the single `IngestListener` interface into two distinct interfaces: `Inge
 **References:**
 - `agent-os/context/architecture/ADRs/ADR-002-plugin-architecture.md` — Updated to reflect three interfaces.
 - `agent-os/specs/SPEC-001-core-engine/` — Original IngestListener design.
-- `agent-os/context/architecture/plugin-developer-guide.md` — Must be updated.
+- `agent-os/context/architecture/plugin-developer-guide.md` — Describes the three interfaces.
 
 ## Decisions
 
@@ -42,8 +42,8 @@ See `stories.yml` for current status.
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | IngestionEvent Data Model | pending |
-| STORY-002 | Rename IngestListener to IngestProcessor | pending |
-| STORY-003 | IngestObserver Interface | pending |
-| STORY-004 | Two-Phase Ingestion Pipeline | pending |
-| STORY-005 | Update Documentation | pending |
+| STORY-001 | IngestionEvent Data Model | passing |
+| STORY-002 | Rename IngestListener to IngestProcessor | passing |
+| STORY-003 | IngestObserver Interface | passing |
+| STORY-004 | Two-Phase Ingestion Pipeline | passing |
+| STORY-005 | Update Documentation | passing |

@@ -10,8 +10,12 @@ stories:
       Rename EventFilter.doctypes → record_types field. Update all imports.
       Update PluginRegistry internal state (_doctype_catalog, _doctypes_by_plugin)
       and all internal references in register() and unregister().
-    status: complete
-    verified_by: tests_passing
+    status: passing
+    verified_by:
+      - tests/core/test_doctype_model.py
+      - tests/core/test_doctype_registry.py
+      - tests/core/test_event_filter_semantic.py
+      - tests/core/test_event_filter.py
 
   STORY-002:
     name: Storage Layer
@@ -21,8 +25,11 @@ stories:
       Update save_payload(), delete_by_uri(), lookup_existing_docs(), and
       retrieve_by_vector_similarity() parameters (doctype → record_type,
       doctypes → record_types). Update all SQL query strings.
-    status: complete
-    verified_by: tests_passing
+    status: passing
+    verified_by:
+      - tests/core/test_storage_schema.py
+      - tests/core/test_idempotent_ingestion.py
+      - tests/core/test_scoped_queries.py
 
   STORY-003:
     name: MCP Tools and Lifecycle
@@ -34,8 +41,12 @@ stories:
       list_doctypes → list_record_types and its doctypes parameter →
       record_types. Update lifecycle.py: apply_event_filter() and _list()
       display dict (doctypes → record_types).
-    status: complete
-    verified_by: tests_passing
+    status: passing
+    verified_by:
+      - tests/core/test_discovery_plugin.py
+      - tests/core/test_plugin_lifecycle.py
+      - tests/e2e/test_plugins.py
+      - "AC-003 names a method that no longer exists; the stored filter is read in another one"
 
   STORY-004:
     name: MarkdownPlugin
@@ -44,8 +55,12 @@ stories:
       Rename doctypes property → record_types. Update all doctype= kwargs to
       record_type= in save_payload(), delete_by_uri(), and process_bundle()
       calls. Update test_markdown_plugin.py and test_markdown_semantic.py.
-    status: complete
-    verified_by: tests_passing
+    status: passing
+    verified_by:
+      - tests/core/test_plugin_migration.py
+      - tests/core/test_markdown_semantic.py
+      - tests/core/test_markdown_plugin.py
+      - "AC-003 is outdated: chunks are written with write_record since SPEC-012"
 
   STORY-005:
     name: Documentation and Spec Cleanup
@@ -55,8 +70,10 @@ stories:
       Update SPEC-008 README.md (out-of-scope note still references doctype →
       record_type as Phase B). Update SPEC-009 README status table in index.yml
       once all stories pass.
-    status: complete
-    verified_by: manual_review
+    status: passing
+    verified_by:
+      - read against the code on 2026-12-26
+      - "AC-008 allows the old name only as history, and unchanged criteria and story texts still use it"
 
 verification:
   criteria:
