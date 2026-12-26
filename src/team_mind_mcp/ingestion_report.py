@@ -2,7 +2,9 @@
 
 from team_mind_mcp.ingestion import IngestionBundle
 
-_MOST_NAMED = 10
+# A folder can hold many files that nobody can use. Text that was sent in is always
+# named, because the caller may hold the only other copy.
+_MOST_FILES_NAMED = 10
 
 
 def describe_ingestion(
@@ -16,11 +18,13 @@ def describe_ingestion(
     """
     if bundle is None:
         bundle = IngestionBundle(uris=[])
+    rejected = rejected or {}
+    sent_in = rejected.keys() | bundle.contents.keys()
     types = " without a semantic type"
     if bundle.semantic_types:
         types = f" of type {', '.join(bundle.semantic_types)}"
     not_stored = (
-        (rejected or {})
+        rejected
         | bundle.failures
         | {
             uri: f"no plugin is enabled for {media_type}{types}"
@@ -36,23 +40,25 @@ def describe_ingestion(
     if bundle.unchanged_uris:
         parts.append(f"{_count(bundle.unchanged_uris)} had nothing new to store.")
     if not_stored:
-        parts.append(
-            f"Not stored: {_name([f'{uri} ({why})' for uri, why in not_stored.items()])}."
-        )
+        reasons = {uri: f"{uri} ({why})" for uri, why in not_stored.items()}
+        parts.append(f"Not stored: {_name(reasons, sent_in)}.")
     for plugin, error in bundle.plugin_errors.items():
         parts.append(
             f"The plugin '{plugin}' failed and may have stored only part: {error}."
         )
     if bundle.uncertain_uris:
-        parts.append(f"Perhaps not stored: {_name(bundle.uncertain_uris)}.")
+        uncertain = {uri: uri for uri in bundle.uncertain_uris}
+        parts.append(f"Perhaps not stored: {_name(uncertain, sent_in)}.")
     return " ".join(parts)
 
 
-def _name(items: list[str]) -> str:
-    """Name the first items, and count the rest."""
-    named = items[:_MOST_NAMED]
-    if len(items) > _MOST_NAMED:
-        named.append(f"and {len(items) - _MOST_NAMED} more")
+def _name(items: dict[str, str], sent_in: set[str]) -> str:
+    """Name what was sent in and the first of the files, and count the rest."""
+    named = [text for uri, text in items.items() if uri in sent_in]
+    files = [text for uri, text in items.items() if uri not in sent_in]
+    named += files[:_MOST_FILES_NAMED]
+    if len(files) > _MOST_FILES_NAMED:
+        named.append(f"and {len(files) - _MOST_FILES_NAMED} more")
     return "; ".join(named)
 
 

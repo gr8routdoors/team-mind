@@ -285,7 +285,7 @@ Phase 2 — Observation (parallel, after Phase 1 completes):
 
 **Key guarantee:** Observers never run until all processors have finished. When your observer receives events, the data is committed and queryable. For the same reason an observer that raises is logged and does not affect the caller's result or the other observers. A processor that raises is logged too, and the caller is told which plugin failed and why. What the other processors stored still counts and still reaches the observers, but the failed one's events are lost, although records it had already written stay.
 
-**The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough, and otherwise one that couldn't read it decides.
+**The caller is told what became of each item**, and your processor supplies the facts. An item that one of your events names was stored. For an item you couldn't read, set `bundle.failures[uri]` to the reason, leave it out of your events and go on with the others. Any other item counts as one that had nothing new to store. When several processors get the same item, one of them storing it is enough. Otherwise one that couldn't read it, or that raised, counts before one that had nothing to store.
 
 ## Storage: How Your Data Lives in the Database
 

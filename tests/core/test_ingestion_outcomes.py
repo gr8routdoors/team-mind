@@ -1,8 +1,10 @@
 """Tests for what an ingestion says became of each item."""
 
+from dataclasses import replace
+
 import pytest
 
-from team_mind_mcp.ingestion import IngestionEvent, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import IngestObserver, IngestProcessor, PluginRegistry
@@ -104,6 +106,19 @@ async def test_a_processor_that_skips_an_item_hides_no_failure():
 
 
 @pytest.mark.asyncio
+async def test_a_processor_that_skips_an_item_hides_no_crash():
+    # Given a processor that raises, and one that has no use for the item
+    broken = Processor("broken", error=RuntimeError("out of paper"))
+
+    # When it is ingested
+    bundle = await ingest(["n:1"], broken, Processor("second"))
+
+    # Then the caller hears that it may be lost
+    assert bundle.uncertain_uris == ["n:1"]
+    assert bundle.unchanged_uris == []
+
+
+@pytest.mark.asyncio
 async def test_an_observer_that_is_not_async_harms_nothing():
     # Given an observer written as an ordinary method, which raises
     class Broken(Observer):
@@ -175,13 +190,35 @@ async def test_unchanged_and_unreadable_files_are_told_apart(tmp_path):
     assert list(bundle.failures) == [binary.as_uri()]
 
 
-def test_a_long_list_is_cut_short():
-    # Given more rejected items than anyone wants to read
+def test_a_long_list_of_files_is_cut_short():
+    # Given more files that nobody can use than anyone wants to read, and a text
+    # that was sent in, for a call and for a plugin that failed
+    files = [f"file:///{number}.py" for number in range(12)]
+    unused = IngestionBundle(
+        uris=[*files, "n:1"],
+        contents={"n:1": "text"},
+        unaccepted=dict.fromkeys([*files, "n:1"], "text/x-python"),
+        semantic_types=["docs"],
+    )
+    uncertain = replace(unused, unaccepted={}, uncertain_uris=unused.uris)
+
+    for bundle in (unused, uncertain):
+        # When they are described
+        report = describe_ingestion(bundle)
+
+        # Then the text and the first files are named, and the rest are counted
+        assert "n:1" in report
+        assert "file:///9.py" in report
+        assert "file:///10.py" not in report
+        assert "; and 2 more." in report
+
+
+def test_every_rejected_item_is_named():
+    # Given many items that were sent in and rejected
     rejected = {f"n:{number}": "no" for number in range(12)}
 
     # When they are described
     report = describe_ingestion(None, rejected)
 
-    # Then the first ones are named and the rest are counted
-    assert "n:9 (no); and 2 more." in report
-    assert "n:10" not in report
+    # Then each of them is named
+    assert all(f"{uri} (no)" in report for uri in rejected)

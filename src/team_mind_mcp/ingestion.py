@@ -70,7 +70,8 @@ class IngestionBundle:
     stored_uris: list[str] = field(default_factory=list)
     # Items that were read and gave a processor nothing new to store.
     unchanged_uris: list[str] = field(default_factory=list)
-    # Items that only processors that raised had, which may have stored part.
+    # Items that a processor may have stored part of before it raised, and that no
+    # other processor stored.
     uncertain_uris: list[str] = field(default_factory=list)
 
 
@@ -368,7 +369,7 @@ class IngestionPipeline:
             return_exceptions=True,
         )
         stored: set[str] = set()
-        unchanged: set[str] = set()
+        uncertain: set[str] = set()
         for (processor, sent), outcome in zip(deliveries, outcomes):
             bundle.failures.update(sent.failures)
             if isinstance(outcome, Exception):
@@ -376,24 +377,24 @@ class IngestionPipeline:
                 bundle.plugin_errors[processor.name] = (
                     f"{type(outcome).__name__}: {outcome}"
                 )
+                uncertain.update(sent.uris)
                 continue
             if isinstance(outcome, BaseException):
                 raise outcome
-            events = outcome or []
-            bundle.events.extend(events)
-            reported = {uri for event in events for uri in event.uris}
-            stored |= reported
-            unchanged |= set(sent.uris) - reported - set(sent.failures)
+            for event in outcome or []:
+                bundle.events.append(event)
+                stored.update(event.uris)
 
-        # What one processor could not read, another may have stored. But one that
-        # skipped an item says nothing about whether it could be read.
-        for uri in stored:
-            bundle.failures.pop(uri, None)
-        known = stored | unchanged | bundle.failures.keys() | bundle.unaccepted.keys()
-        unchanged -= stored | bundle.failures.keys()
-        bundle.stored_uris = [uri for uri in bundle.uris if uri in stored]
-        bundle.unchanged_uris = [uri for uri in bundle.uris if uri in unchanged]
-        bundle.uncertain_uris = [uri for uri in bundle.uris if uri not in known]
+        # One processor storing an item is enough. Otherwise one that could not
+        # read it, or that raised, matters more than one that had no use for it.
+        for uri in bundle.uris:
+            if uri in stored:
+                bundle.stored_uris.append(uri)
+                bundle.failures.pop(uri, None)
+            elif uri in uncertain and uri not in bundle.failures:
+                bundle.uncertain_uris.append(uri)
+            elif uri not in bundle.failures and uri not in bundle.unaccepted:
+                bundle.unchanged_uris.append(uri)
 
     async def _broadcast_events(self, events: List[IngestionEvent]) -> None:
         """Phase 2: broadcast collected events to observers, honoring each
