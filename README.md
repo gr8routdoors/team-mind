@@ -109,6 +109,8 @@ uv run team-mind-mcp ingest ./docs/ --no-recursive
 uv run team-mind-mcp ingest --tenant-id user-123 ./user-docs/
 ```
 
+A target can also be a `file://` or `http(s)` address. If one doesn't exist or can't be read, the command names it, stores the others, and exits with 1. A file that no plugin reads, such as a picture, is named too, but isn't an error next to files that are stored.
+
 ### Live Agent Ingestion
 
 When the server is running, connected AI agents have two ways to add knowledge during a conversation:

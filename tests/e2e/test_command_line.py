@@ -104,6 +104,57 @@ def test_nothing_to_ingest_is_a_failure(team_mind, notes):
     assert "missing.md" in done.stderr
 
 
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "missing.md",
+        "file:///missing.md",
+        "file://",
+        "file:my%20keys.md",
+        "file://[bad",
+        "file:///a%00b.md",
+        f"{'long' * 100}.md",
+        "circle",
+        f"http://example.invalid/{'long' * 100}.md",
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_missing_file_next_to_a_good_one_is_a_failure(
+    team_mind, notes, missing
+):
+    # Given a file, named by its address, and a link that leads to itself
+    (notes / "my keys.md").write_text(KEYS)
+    if missing == "circle":
+        missing = str(notes / "circle")
+        Path(missing).symlink_to(missing)
+
+    # When it is ingested together with one that can't be read
+    done = team_mind.run("ingest", missing, (notes / "my keys.md").as_uri())
+
+    # Then the file is stored, and the command names the other one and fails
+    assert await stored_chunks(team_mind) == {KEYS}
+    assert missing in done.stderr
+    assert done.returncode == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_file_costs_a_folder_only_that_file(team_mind, notes):
+    # Given a folder with a file, and a link to a name that no file can have
+    (notes / "keys.md").write_text(KEYS)
+    (notes / "broken.md").symlink_to("long" * 100)
+
+    # When the folder is ingested
+    done = team_mind.run("ingest", str(notes))
+
+    # Then the file is stored, and the command names the link and fails
+    assert await stored_chunks(team_mind) == {KEYS}
+    assert "broken.md" in done.stderr
+    assert done.returncode == 1
+
+    # And a link that is left out is no failure
+    assert team_mind.run("ingest", str(notes), "--exclude", "broken.md").returncode == 0
+
+
 @pytest.mark.asyncio
 async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
     # Given a good file and an address that is not well formed
