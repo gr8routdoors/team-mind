@@ -377,14 +377,26 @@ class PluginRegistry:
         return self._submittable_specs.get(record_type)
 
 
+_NAMES_OPTIONS_ELSEWHERE = {
+    "$ref",
+    "allOf",
+    "anyOf",
+    "dependentSchemas",
+    "if",
+    "oneOf",
+    "unevaluatedProperties",
+}
+
+
 def _closed(schema: dict) -> dict:
     """The schema, but refusing options that it doesn't name.
 
     A misspelled option would otherwise be ignored, and the caller would take the
     answer for what it asked for. A tool that does take any option says so itself,
-    with ``additionalProperties``.
+    with ``additionalProperties``. A schema that may name options outside its
+    ``properties`` stays as it is, since closing it would refuse those too.
     """
-    if "properties" not in schema:
+    if "properties" not in schema or _NAMES_OPTIONS_ELSEWHERE & schema.keys():
         return schema
     return {"additionalProperties": False, **schema}
 

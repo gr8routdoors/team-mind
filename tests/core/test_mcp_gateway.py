@@ -203,10 +203,13 @@ class AnythingPlugin(ToolProvider):
     [
         {"type": "object"},
         {"type": "object", "properties": {}, "additionalProperties": True},
+        {"properties": {}, "oneOf": [{"properties": {"color": {}}}]},
+        {"properties": {}, "unevaluatedProperties": True},
     ],
 )
 async def test_a_tool_can_take_options_that_it_does_not_name(schema):
-    # Given a tool whose schema names no options, or says that it takes any
+    # Given a tool whose schema has no list of options, names some elsewhere, or
+    # says that it takes any
     # When it is called with one
     result = await _call("anything", {"color": "red"}, AnythingPlugin(schema))
 

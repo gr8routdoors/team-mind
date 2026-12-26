@@ -129,7 +129,7 @@ class MyPlugin(ToolProvider):
         raise ValueError(f"Unknown tool: {name}")
 ```
 
-The gateway checks each call against your tool's `inputSchema`, and refuses one that doesn't fit before `call_tool` runs. An option that the schema doesn't name is refused too, so that a caller hears about a typo. If your tool takes options that it can't name, set `"additionalProperties": True` in the schema.
+The gateway checks each call against your tool's `inputSchema`, and refuses one that doesn't fit before `call_tool` runs. An option that the schema doesn't name is refused too, so that a caller hears about a typo. If your tool takes options that it can't name, set `"additionalProperties": True` in the schema. The gateway can only tell for a schema that lists all its options under `properties`: one without `properties`, or with a keyword like `oneOf`, `allOf` or `$ref` beside it, is used as you wrote it.
 
 The check covers the items of a list too, so one bad item refuses the whole call. If your tool takes a batch and should answer for each item by itself, name that argument beside the tool's name, and check its items in `call_tool`:
 
