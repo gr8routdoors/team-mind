@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 
 from team_mind_mcp.embedding import content_hash, mock_embed
 from team_mind_mcp.ingestion import IngestionContext
+from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.server import RecordTypeSpec
 
 
@@ -123,6 +124,7 @@ def write_record(
        from those field paths (768-d); else no vector.
     3. content_hash over the canonical payload.
     4. Reliability ladder: ``reliability_hint`` → ``spec.default_reliability`` → 0.0.
+       One outside 0.0 to 1.0 raises :class:`ValueError` and writes NOTHING.
     5. Idempotency: INSERT a new doc, or UPDATE the existing one in place
        (preserving doc_id + weight row), keyed on ``(uri, plugin, record_type)``
        through ``context`` / storage lookup.
@@ -154,9 +156,11 @@ def write_record(
 
     # 4. Reliability seeding ladder (SPEC-007).
     if reliability_hint is not None:
-        initial_score = reliability_hint
+        initial_score = require_reliability(reliability_hint, "reliability_hint")
     elif spec.default_reliability is not None:
-        initial_score = spec.default_reliability
+        initial_score = require_reliability(
+            spec.default_reliability, "default_reliability"
+        )
     else:
         initial_score = 0.0
 

@@ -176,16 +176,17 @@ async def test_a_starting_score_still_counts_after_feedback(team_mind, notes, si
         assert best["usage_score"] > other["usage_score"]
 
 
-@known_gap("the range of a reliability hint is not checked")
 async def test_a_starting_score_outside_the_range_is_refused(team_mind, notes):
     # Given a note
     (notes / "a.md").write_text("Alpha")
     async with team_mind.server() as client:
         # When it is ingested with a hint far above 1.0
-        await client.ingest(notes, reliability_hint=50)
+        refused = await client.ingest(notes, reliability_hint=50)
 
-        # Then no record carries that score
-        assert max([r["usage_score"] for r in await client.by_score()] or [0]) <= 1
+        # Then the call fails and says why, and nothing is stored
+        assert refused.is_error
+        assert "maximum of 1.0" in refused.text
+        assert await client.by_score() == []
 
 
 async def test_an_old_record_fades_when_its_plugin_declares_decay(team_mind):

@@ -459,7 +459,7 @@ What `write_record` does, in order: **(1) validate** the payload against `spec.s
 |---|---|---|
 | payload, `content_hash`, vector | written | replaced (the vector is added or removed if `embed_source` was) |
 | `plugin_version`, `semantic_type`, `media_type`, `parent_id` | written; if omitted, `"0.0.0"`, empty, empty, `NULL` | replaced if passed, otherwise unchanged |
-| reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays |
+| reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays (one out of range is still refused) |
 | `decay_half_life_days` | copied from the spec | unchanged |
 
 > Parents are the one exception: a SPEC-011 parent (via `save_parent`) has no vector and no weight row, so it is not written through `write_record`. Validate the parent payload explicitly with `validate_record(payload, spec.schema)` (as MarkdownPlugin does), then call `save_parent`. Segments go through `write_record` as normal.
@@ -711,6 +711,8 @@ When a document is first saved, its `usage_score` in `doc_weights` is seeded to 
 | **1. Ingest hint** | Ingestion caller | `reliability_hint` parameter on the `ingest_documents` tool, on each `submit_structured` record, or the `ingest --reliability` CLI flag |
 | **2. Plugin default** | `RecordTypeSpec.default_reliability` | Declared on the record type at plugin definition time |
 | **3. Platform default** | `0.0` | Used when neither of the above is provided |
+
+A reliability is a number from 0.0 to 1.0. A hint outside that range is refused and nothing is written, and a plugin that declares such a default is not registered.
 
 You do not resolve these layers yourself — **the canonical `write_record` resolves the ladder** (`reliability_hint` → `spec.default_reliability` → `0.0`) and seeds `usage_score`. Declare `default_reliability` on the record type (Layer 2) and pass the caller's `bundle.reliability_hint` (Layer 1) through to `write_record`.
 
