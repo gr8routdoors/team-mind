@@ -166,14 +166,13 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             # resolution for by-reference items.
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
-            source_hash = _content_hash(content)
-            if self._is_stored(bundle.storage, uri, source_hash):
-                continue
-
             # Trivial chunking by paragraphs
+            source_hash = _content_hash(content)
             chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
 
             try:
+                if self._is_stored(bundle.storage, uri, source_hash):
+                    continue
                 # Until the new version is stored whole, the old one stays.
                 with bundle.storage.transaction():
                     # Another program may have stored this version just now.

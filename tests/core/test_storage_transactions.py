@@ -105,7 +105,10 @@ async def test_another_program_can_write_during_a_large_batch(storage, tmp_path)
 
 @pytest.mark.asyncio
 async def test_a_batch_that_writes_little_is_not_slowed_down(storage):
-    # Given a batch of small sources
+    # Given a batch of small sources, just after a pause
+    with storage.transaction():
+        time.sleep(0.25)
+    await storage.let_others_write()
     started = time.monotonic()
 
     # When each gives others a turn
@@ -123,6 +126,19 @@ def test_a_program_waits_for_another_to_finish_writing(storage):
 
     # Then it is long enough for another program to store a large document
     assert milliseconds == 10_000
+
+
+def test_a_source_with_no_sent_text_needs_no_turn_to_write(storage, tmp_path):
+    # Given a stored source, and another program that is writing
+    _save(storage, "note://1")
+    storage._conn.execute("PRAGMA busy_timeout = 0")
+    other = sqlite3.connect(tmp_path / "test.sqlite")
+    other.execute("BEGIN IMMEDIATE")
+
+    # When the pipeline drops the text that might have been sent in for it
+    # Then there is nothing to drop, so nothing to wait for
+    storage.keep_sent_text("note://1", "plugin", None)
+    other.close()
 
 
 def test_a_block_that_sqlite_undid_cannot_go_on(storage, tmp_path):

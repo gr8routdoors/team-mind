@@ -261,7 +261,7 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
 ):
     # Given another program that stores the same text just before this one does
     async def ingest(adapter):
-        await MarkdownPlugin(adapter).process_bundle(
+        return await MarkdownPlugin(adapter).process_bundle(
             IngestionBundle(
                 uris=["note://1"], contents={"note://1": "Same."}, storage=adapter
             )
@@ -284,9 +284,10 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     monkeypatch.setattr(storage, "transaction", begin_too_late)
 
     # When it is ingested
-    await ingest(storage)
+    events = await ingest(storage)
 
-    # Then there is one copy
+    # Then there is one copy, and it is the other program's
+    assert events == []
     assert _chunks(storage) == [("Same.",)]
     assert len(_rows(storage, "SELECT id FROM documents WHERE uri = 'note://1'")) == 1
 

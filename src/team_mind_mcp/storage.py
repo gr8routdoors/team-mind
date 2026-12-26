@@ -917,10 +917,14 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
+        if text is None and not self._has_sent_text(uri):
+            return  # Most sources: nothing to remove, so no write lock to wait for.
         with self.transaction():
+            # Left to itself, SQLite reads every row of the plugin.
             stored = self._conn.execute(
                 "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
-                "FROM documents WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
+                "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
+                "WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
                 "ORDER BY id",
                 (uri, plugin),
             ).fetchall()
