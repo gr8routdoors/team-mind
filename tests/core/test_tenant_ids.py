@@ -37,6 +37,7 @@ def _register_without_checks(manager, tenant_id):
         "cafe\u0301",
         "हिन्दी",
         "می\u200cخواهم",
+        "山田\u3000太郎",
         "console",
         "com",
         "x" * 200,
@@ -68,7 +69,10 @@ def test_ordinary_names_get_their_own_folder(manager, tmp_path, tenant_id):
         " a",
         "a\n",
         "a\0",
+        "a\u200eb",
+        "\udcff",
         "CON",
+        "CONIN$",
         "prn",
         "aux.txt",
         "nul .txt",
@@ -111,6 +115,21 @@ def test_names_that_some_disks_mix_up_are_refused(manager, existing, look_alike)
     manager.get_adapter(existing)
 
 
+def test_a_relative_data_folder_works(tmp_path, monkeypatch):
+    # Given a data folder named relative to the current one
+    monkeypatch.chdir(tmp_path)
+    manager = TenantStorageManager("data")
+    manager.initialize()
+
+    # When a tenant is created and opened
+    manager.create_tenant("acme")
+    manager.get_adapter("acme")
+    manager.close()
+
+    # Then its data is kept there
+    assert (tmp_path / "data" / "tenants" / "acme" / "data.sqlite").is_file()
+
+
 def _try_to_create(base_path, tenant_id, start):
     manager = TenantStorageManager(base_path)
     manager.initialize()
@@ -137,6 +156,8 @@ def test_look_alikes_added_at_the_same_moment_do_not_both_get_in(manager, tmp_pa
         process.start()
     for process in processes:
         process.join(timeout=60)
+
+    assert [process.exitcode for process in processes] == [0] * len(names)
 
     # Then only one of them is added
     added = [t["tenant_id"] for t in manager.list_tenants()]

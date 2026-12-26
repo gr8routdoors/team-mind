@@ -8,9 +8,11 @@ _MAX_BYTES = 200
 _REFUSED_SIGNS = '/\\:*?"<>|~'
 # Invisible, but part of the spelling in some languages, such as Persian.
 _JOINERS = "\u200c\u200d"
+_WIDE_SPACE = "\u3000"  # Between the parts of a Japanese name.
 # Windows keeps these names for devices, whatever extension follows.
 _DEVICE_NAME = re.compile(
-    r"(con|prn|aux|nul|(com|lpt)[0-9¹²³]) *(\..*)?", re.IGNORECASE
+    r"(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³]) *(\..*)?",
+    re.IGNORECASE,
 )
 
 
@@ -28,8 +30,9 @@ def check_new_tenant_id(tenant_id: str) -> None:
         raise InvalidTenantIdError(
             f"Invalid tenant id {str(tenant_id)[:50]!r}. It becomes a folder name, so "
             f"it can't be empty, take more than {_MAX_BYTES} bytes, contain any of "
-            f"{' '.join(_REFUSED_SIGNS)} or a control character, start with a space, "
-            "end with a dot or space, or be a name that Windows reserves, such as CON."
+            f"{' '.join(_REFUSED_SIGNS)} or an invisible character, start with a "
+            "space, end with a dot or space, or be a name that Windows reserves, such "
+            "as CON."
         )
 
 
@@ -45,7 +48,9 @@ def _is_portable_folder_name(name: str) -> bool:
 
 
 def _is_allowed(char: str) -> bool:
-    return char in _JOINERS or (char.isprintable() and char not in _REFUSED_SIGNS)
+    if char in _JOINERS or char == _WIDE_SPACE:
+        return True
+    return char.isprintable() and char not in _REFUSED_SIGNS
 
 
 def may_share_a_folder(tenant_id: str, other: str) -> bool:

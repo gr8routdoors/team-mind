@@ -120,7 +120,7 @@ The composite identity key remains `(uri, plugin, record_type)` — unchanged fr
 A tenant's id is also the name of its folder, so `create_tenant` refuses an id that can't be one on every system:
 
 - an empty id, or one over 200 bytes
-- one that holds `/ \ : * ? " < > | ~` or a control character, starts with a space, or ends with a dot or space
+- one that holds `/ \ : * ? " < > | ~` or an invisible character, starts with a space, or ends with a dot or space
 - a name that Windows reserves, such as `CON`
 - one that some disks would give an existing tenant's folder, because it differs only in case or in how an accent is encoded
 

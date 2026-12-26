@@ -111,9 +111,12 @@ class TenantStorageManager:
             )
 
     def _is_registered(self, tenant_id: str) -> bool:
-        row = self._system_conn.execute(
-            "SELECT 1 FROM tenants WHERE tenant_id = ?", (tenant_id,)
-        ).fetchone()
+        try:
+            row = self._system_conn.execute(
+                "SELECT 1 FROM tenants WHERE tenant_id = ?", (tenant_id,)
+            ).fetchone()
+        except UnicodeEncodeError:
+            return False
         return row is not None
 
     def _refuse_look_alike(self, tenant_id: str) -> None:
