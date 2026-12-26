@@ -73,7 +73,6 @@ async def test_two_databases_in_one_folder_stay_separate(team_mind, notes):
     assert await stored_chunks(other) == set()
 
 
-@known_gap("a path with a space or an accent stops the command line")
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])
 @pytest.mark.asyncio
 async def test_ordinary_file_names_work(team_mind, notes, name):

@@ -1,10 +1,10 @@
 import json
 import urllib.request
 import urllib.parse
-from pathlib import Path
 
 from mcp.types import Tool, TextContent
 from team_mind_mcp.embedding import mock_embed
+from team_mind_mcp.file_uris import canonical_uri, path_from_uri
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 
@@ -166,16 +166,18 @@ class DocumentRetrievalPlugin(ToolProvider):
         """Return the documents stored under a URI, oldest first.
 
         Each has the shape of ``StorageAdapter.get_document_with_segments``. A
-        segment's URI finds the document that the segment belongs to.
+        segment's URI finds the document that the segment belongs to. A file
+        URI is found however its path is spelled.
 
         Raises:
             ValueError: The URI is missing, or nothing is stored under it.
         """
         if not uri:
             raise ValueError("The uri argument is required")
+        find = self.storage.find_root_documents
         documents = [
             self.storage.get_document_with_segments(doc_id)
-            for doc_id in self.storage.find_root_documents(uri)
+            for doc_id in find(canonical_uri(uri)) or find(uri)
         ]
         if not documents:
             raise ValueError(
@@ -195,7 +197,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             segment
             for document in documents
             for segment in document["segments"]
-            if segment["uri"] == uri
+            if segment["uri"] in (uri, canonical_uri(uri))
         ]
         texts = _full_texts(segments) + _full_texts(parents)
         if texts:
@@ -258,7 +260,7 @@ def _read_live(uri: str) -> str:
     """
     try:
         if uri.startswith("file://"):
-            path = Path(urllib.parse.urlparse(uri).path)
+            path = path_from_uri(uri)
             if not path.exists():
                 raise FileNotFoundError(f"File not found: {path}")
             return path.read_text(encoding="utf-8")
