@@ -52,6 +52,30 @@ async def test_markdown_semantic_ingestion(tmp_path, tenants):
     storage.close()
 
 
+@pytest.mark.parametrize(
+    "blank_line",
+    ["\r\n\r\n", "\n  \n", "\n\t\n", "\n\n\n"],
+    ids=["Windows", "with spaces", "with a tab", "two in a row"],
+)
+@pytest.mark.asyncio
+async def test_every_kind_of_blank_line_separates_paragraphs(
+    tmp_path, tenants, blank_line
+):
+    # Given a file with such blank lines
+    file = tmp_path / "test.md"
+    file.write_bytes(f"One,\nstill one.{blank_line}Two.{blank_line}".encode())
+    storage = tenants.get_adapter("default")
+
+    # When it is ingested
+    bundle = IngestionBundle(uris=[file.as_uri()], storage=storage)
+    await MarkdownPlugin(tenants).process_bundle(bundle)
+
+    # Then each paragraph is a chunk
+    found = storage.get_document_with_segments(1)["segments"]
+    chunks = [segment["metadata"]["chunk"] for segment in found]
+    assert chunks == ["One,\nstill one.", "Two."]
+
+
 @pytest.mark.asyncio
 async def test_markdown_tool_registration(tmp_path, tenants):
     """

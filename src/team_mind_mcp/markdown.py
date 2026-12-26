@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
@@ -32,6 +33,12 @@ logger = logging.getLogger(__name__)
 _DEFAULT_LIMIT = 5
 
 
+def _paragraphs(content: str) -> list[str]:
+    """Split a text at its blank lines, which may hold spaces or a carriage return."""
+    pieces = re.split(r"\n\s*\n", content)
+    return [piece.strip() for piece in pieces if piece.strip()]
+
+
 class MarkdownPlugin(ToolProvider, IngestProcessor):
     """Parses markdown resources, generates embeddings, and exposes semantic search."""
 
@@ -47,7 +54,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return "1.1.0"
 
     @property
     def supported_media_types(self) -> list[str]:
@@ -203,9 +210,8 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             # resolution for by-reference items.
             media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
 
-            # Trivial chunking by paragraphs
             source_hash = content_hash(content)
-            chunks = [p.strip() for p in content.split("\n\n") if p.strip()]
+            chunks = _paragraphs(content)
 
             try:
                 if self._is_stored(bundle.storage, uri, source_hash):
