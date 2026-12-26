@@ -1,6 +1,7 @@
 import argparse
 import os
 import shlex
+import sqlite3
 import sys
 
 import anyio
@@ -153,6 +154,13 @@ def run_reindex(db_path: Path) -> int:
         rebuilt, skipped = reindex(tenant_manager, registry)
     except ModelNotAvailableError as error:
         print(error, file=sys.stderr)
+        return 1
+    except sqlite3.OperationalError as error:
+        print(
+            f"The rebuild stopped: {error}. Close other programs that use this "
+            "database, and run it again.",
+            file=sys.stderr,
+        )
         return 1
     print(f"Records rebuilt: {rebuilt}.", file=sys.stderr)
     for record_type, count in sorted(skipped.items()):

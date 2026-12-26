@@ -200,7 +200,7 @@ class StorageAdapter:
                 CREATE INDEX IF NOT EXISTS idx_doc_weights_tombstoned
                 ON doc_weights(tombstoned)
             """)
-            if not self.count_vectors():
+            if self.has_outdated_vectors() and not self.count_vectors():
                 self.mark_vectors_current()
 
     @contextmanager

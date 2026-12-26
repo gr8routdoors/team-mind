@@ -497,3 +497,37 @@ async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
     # Then the newer one is what stays
     [stored] = storage.retrieve_by_weight()
     assert stored["metadata"]["summary"] == "Newer."
+
+
+@pytest.mark.asyncio
+async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
+    registry, storage
+):
+    # Given a record type whose schema names a part that doesn't exist
+    class _BrokenPlugin(ToolProvider):
+        @property
+        def name(self) -> str:
+            return "broken"
+
+        @property
+        def record_types(self) -> list[RecordTypeSpec]:
+            text = {"$ref": "#/$defs/missing"}
+            schema = {"type": "object", "properties": {"text": text}}
+            return [RecordTypeSpec("note", "A note.", schema, submittable=True)]
+
+        def get_tools(self) -> list:
+            return []
+
+        async def call_tool(self, name: str, arguments: dict) -> list:
+            return []
+
+    registry.register(_BrokenPlugin())
+    note = {"uri": "note://1", "record_type": "note", "payload": {"text": "Hi."}}
+
+    # When such a record is pushed beside a good one
+    results = await IngestionPipeline(registry, storage=storage).ingest_structured(
+        [_profile("service://a", "A", "a"), note]
+    )
+
+    # Then only that one reports an error
+    assert [result["status"] for result in results] == ["written", "error"]

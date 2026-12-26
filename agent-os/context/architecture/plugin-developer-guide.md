@@ -501,15 +501,14 @@ RecordTypeSpec(
 
 ### Embedding many records at once
 
-Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile, and inside `storage.transaction()` it also keeps other programs from writing. A plugin that stores many records does it beforehand, in a thread, and hands the vectors over:
+Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile, and inside `storage.transaction()` it also keeps other programs from writing. A plugin that stores many records does it beforehand, in the background, and hands the vectors over:
 
 ```python
-import asyncio
-from team_mind_mcp.embedding import embed_texts
+from team_mind_mcp.embedding import embed_in_background
 from team_mind_mcp.toolkit import text_to_embed
 
 texts = [text_to_embed(payload, spec) or "" for payload in payloads]
-vectors = await asyncio.to_thread(embed_texts, texts)  # one vector for each text, in order
+vectors = await embed_in_background(texts)  # one vector for each text, in order
 for uri, payload, vector in zip(uris, payloads, vectors):
     write_record(bundle.storage, spec.name, payload, uri, bundle.tenant_id, spec=spec, vector=vector)
 ```
@@ -1148,6 +1147,7 @@ sequenceDiagram
     participant DB as Per-Tenant SQLite
 
     Note over Plugin: validate_record(parent_payload, spec.schema)
+    Note over Plugin: embed_in_background(chunks)
     Note over Plugin: transaction() begins
     Plugin->>Storage: save_parent(uri, record_type, metadata, content_hash=source_hash)
     Storage->>DB: INSERT into documents (no vector, no weight)
@@ -1156,7 +1156,7 @@ sequenceDiagram
 
     loop For each chunk (in order)
         Plugin->>Storage: write_record(uri#chunk-N, payload, spec, parent_id=...)
-        Note over Storage: validate + embed + hash + seed
+        Note over Storage: validate + hash + seed
         Storage->>DB: INSERT documents + vec_documents + doc_weights
         DB-->>Storage: segment_id
         Storage-->>Plugin: segment_id
@@ -1169,6 +1169,7 @@ sequenceDiagram
 ### Creating parents and segments
 
 ```python
+from team_mind_mcp.embedding import embed_in_background
 from team_mind_mcp.toolkit import validate_record, write_record, RecordValidationError
 
 source_spec = next(rt for rt in self.record_types if rt.name == "document_source")
@@ -1182,6 +1183,10 @@ parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
 errors = validate_record(parent_payload, source_spec.schema)
 if errors:
     raise RecordValidationError("document_source", errors)
+
+# Embed before the transaction, which would keep other programs from writing.
+vectors = await embed_in_background(chunks)
+
 with bundle.storage.transaction():
     parent_id = bundle.storage.save_parent(
         uri=uri,
@@ -1192,8 +1197,8 @@ with bundle.storage.transaction():
         plugin_version=self.version,
     )
 
-    # SEGMENTS — normal records: go through write_record (validate + embed via
-    # embed_source + hash + reliability + weight row). No raw save_payload.
+    # SEGMENTS — normal records: go through write_record (validate + store the
+    # vector + hash + reliability + weight row). No raw save_payload.
     segment_ids = [
         write_record(
             bundle.storage, "document_chunk",
@@ -1203,8 +1208,9 @@ with bundle.storage.transaction():
             parent_id=parent_id,       # links segment to parent
             reliability_hint=bundle.reliability_hint,
             plugin_version=self.version,
+            vector=vector,
         )
-        for i, chunk in enumerate(chunks)
+        for i, (chunk, vector) in enumerate(zip(chunks, vectors))
     ]
 ```
 

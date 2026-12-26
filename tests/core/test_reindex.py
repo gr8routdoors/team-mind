@@ -1,10 +1,12 @@
 """Rebuilding the search index from the stored records."""
 
+import sqlite3
 import struct
 
 import pytest
 
 from team_mind_mcp import reindex as module
+from team_mind_mcp.cli import run_reindex
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.reindex import reindex
 from team_mind_mcp.server import PluginRegistry, RecordTypeSpec, ToolProvider
@@ -146,3 +148,20 @@ def test_records_without_a_known_text_are_counted_by_type(tenants):
     # Then they are reported, and left as they were
     assert (rebuilt, skipped) == (0, {"facts:fact": 2})
     assert [vector_of(storage, doc_id) for doc_id in ids] == [packed(OLD_VECTOR)] * 2
+
+
+def test_a_database_in_use_is_reported_without_a_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    # Given a database that another program keeps busy
+    def fail(*_):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(module, "reindex", fail)
+
+    # When the command to rebuild it runs
+    status = run_reindex(tmp_path / "database.sqlite")
+
+    # Then it says why it stopped, and what to do
+    assert status == 1
+    assert "database is locked. Close other programs" in capsys.readouterr().err

@@ -10,7 +10,7 @@ from mcp.types import Tool, TextContent
 from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
-from team_mind_mcp.embedding import content_hash, embed_texts
+from team_mind_mcp.embedding import content_hash, embed_in_background
 from team_mind_mcp.media_types import get_media_type
 from team_mind_mcp.retrieval import (
     METADATA_FILTERS_OPTION,
@@ -158,15 +158,16 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         """Read URIs from bundle, chunk them, embed, and store.
 
-        Reading and embedding take a while. Another request for the same URI waits
-        its turn meanwhile, so that an older text can't replace a newer one.
+        Reading and embedding take a while, so requests for the same URI take turns.
+        Otherwise a newer short text could be stored first, and then be replaced by
+        an older long one.
         """
         async with self._turn_for(bundle):
             return await self._process(bundle)
 
     @asynccontextmanager
     async def _turn_for(self, bundle: IngestionBundle) -> AsyncIterator[None]:
-        """Wait until nothing else works on these URIs, in the order of arrival."""
+        """Wait until nothing else works on these URIs, and keep them until the end."""
         async with AsyncExitStack() as turns:
             # In one order for all, so that no two requests wait for each other.
             for uri in sorted(set(bundle.uris)):
@@ -209,7 +210,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             try:
                 if self._is_stored(bundle.storage, uri, source_hash):
                     continue
-                vectors = await asyncio.to_thread(embed_texts, chunks)
+                vectors = await embed_in_background(chunks)
                 # Until the new version is stored whole, the old one stays.
                 with bundle.storage.transaction():
                     # Another program may have stored this version just now.

@@ -89,6 +89,8 @@ A database from before Team Mind searched by meaning has to be rebuilt once. Unt
 uv run team-mind-mcp reindex
 ```
 
+Stop every server of the older version first, because it would go on storing records that a search can't find. The command names the record types that it had to leave out, because their plugin isn't registered. Run it again once the plugin is back.
+
 ### Offline Bulk Ingestion
 
 You can seamlessly pre-load the database with context from local files and directories using the `ingest` subcommand without starting the server:

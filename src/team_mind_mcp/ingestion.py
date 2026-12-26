@@ -569,11 +569,10 @@ class IngestionPipeline:
         if spec is None:
             return None, [f"Record type '{record_type}' is not submittable."]
 
-        errors = validate_record(record["payload"], spec.schema)
-        if errors:
-            return None, errors
-
         try:
+            errors = validate_record(record["payload"], spec.schema)
+            if errors:
+                return None, errors
             text = text_to_embed(record["payload"], spec)
             vector = None if text is None else await asyncio.to_thread(embed_text, text)
             # Idempotency context (insert vs. update in place), reusing the

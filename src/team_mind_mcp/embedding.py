@@ -5,6 +5,7 @@ since only vectors of one model can be compared. The model runs on this computer
 no text leaves it.
 """
 
+import asyncio
 import functools
 import hashlib
 import os
@@ -36,6 +37,9 @@ _TOKENIZER_FILE = "tokenizer.json"
 _MAX_TOKENS = 384
 _BATCH_SIZE = 16
 
+# Work in the background can only be cancelled between two shares of this size.
+_TEXTS_IN_A_SHARE = 4 * _BATCH_SIZE
+
 
 class ModelNotAvailableError(RuntimeError):
     """The model couldn't be loaded. The message says what to do about it."""
@@ -45,8 +49,7 @@ def embed_texts(texts: Sequence[str]) -> list[list[float]]:
     """Return a vector for each text, in order.
 
     The first call loads the model, and downloads it if it isn't here yet. The work
-    keeps one thread busy, so code that shares its thread with other work should
-    call this through ``asyncio.to_thread``.
+    keeps its thread busy, so async code calls :func:`embed_in_background` instead.
 
     Raises:
         ModelNotAvailableError: The model couldn't be loaded.
@@ -62,6 +65,15 @@ def embed_texts(texts: Sequence[str]) -> list[list[float]]:
         found = model.embed([texts[index] for index in batch])
         vectors.update(zip(batch, found.tolist()))
     return [vectors[index] for index in range(len(texts))]
+
+
+async def embed_in_background(texts: Sequence[str]) -> list[list[float]]:
+    """Do what :func:`embed_texts` does, and let other work go on meanwhile."""
+    vectors: list[list[float]] = []
+    for start in range(0, len(texts), _TEXTS_IN_A_SHARE):
+        share = texts[start : start + _TEXTS_IN_A_SHARE]
+        vectors += await asyncio.to_thread(embed_texts, share)
+    return vectors
 
 
 def embed_text(text: str) -> list[float]:
