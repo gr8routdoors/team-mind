@@ -121,5 +121,5 @@ Phase 2 — Observation (filtered, per observer):
 - *Stories:* STORY-004
 
 ### Task 5: Documentation
-- Update plugin developer guide, system overview, ADR-001, README.
+- Update plugin developer guide, system overview, ADR-002, README.
 - *Stories:* STORY-005

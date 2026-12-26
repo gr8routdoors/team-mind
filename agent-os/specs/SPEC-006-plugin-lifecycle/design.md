@@ -90,6 +90,8 @@ Phase 2 (updated):
    were given (SPEC-008)
 ```
 
+For a plugin that is already registered, the same call changes its `semantic_types` and `supported_media_types`, at once and for later starts. What is left out stays as it is. With nothing to change, or with another `config` or `event_filter`, the call is an error.
+
 ### Startup Recovery Flow
 
 ```
@@ -120,7 +122,9 @@ register_plugin(
     },
     semantic_types?: list[str],        # SPEC-008
     supported_media_types?: list[str]  # SPEC-008
-) -> {status, plugin_name, plugin_type, tools_registered, semantic_types}
+) -> {status: "registered", plugin_name, plugin_type, tools_registered, semantic_types}
+   | {status: "updated", plugin_name, semantic_types, supported_media_types}
+     # For a plugin that is already registered
 
 unregister_plugin(
     plugin_name: str           # Also a core plugin, which is back after a restart

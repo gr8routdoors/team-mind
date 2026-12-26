@@ -32,7 +32,7 @@ This MVP establishes the "Core Engine" backend in Python. It centers around a pl
 3. `MarkdownPlugin` vectorizes the query and calls `StorageAdapter` to perform a KNN query in the SQLite database of each tenant.
 4. `MarkdownPlugin` returns the paragraphs it found, as stored, with their associated URIs to the AI Client.
 5. AI Client determines it needs the full context, so it calls `mcp_call("get_full_document", {"uri": "file:///path/to/docs.md"})`.
-6. `MCPGateway` routes to `DocumentRetrievalPlugin`, which answers only for a URI that something is stored under. It reads a file or web page live from its URI. Anything else, such as text that was sent in, comes from the DB.
+6. `MCPGateway` routes to `DocumentRetrievalPlugin`, which answers only for a URI that something is stored under. It reads a file or web page that was ingested by reference live from its URI. Anything else comes from the DB: text that was sent in, a text that the plugin kept, and records that callers submitted.
 
 ## API Contracts
 

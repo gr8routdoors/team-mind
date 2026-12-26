@@ -65,7 +65,8 @@ class IngestProcessor(ABC):
 4. Pipeline builds IngestionContext per (URI, processor) pair
 5. Phase 1: Hand each processor its own bundle, with its contexts
    - Processor receives: bundle.uris AND bundle.contexts[uri]
-   - Processor reads the content and compares its hash with the stored one
+   - Processor reads the content and compares its hash with the stored one. This
+     needs a stored hash of the content: `write_record` stores one of the payload
    - Processor decides: skip, re-process, wipe-replace, or surgical update
 6. Phase 2: Broadcast events to observers (unchanged)
 ```

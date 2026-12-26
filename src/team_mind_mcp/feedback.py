@@ -36,7 +36,10 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "reason": {
                             "type": "string",
-                            "description": "Optional reason for the feedback (for audit trail).",
+                            "description": (
+                                "Optional reason for the feedback. It is repeated in "
+                                "the reply and not kept."
+                            ),
                         },
                         "tombstone": {
                             "type": "boolean",

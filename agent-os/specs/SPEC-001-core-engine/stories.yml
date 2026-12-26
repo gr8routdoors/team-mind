@@ -17,6 +17,7 @@ stories:
     verified_by:
       - tests/e2e/test_ingestion.py
       - tests/core/test_mcp_gateway.py
+      - "AC-001 is outdated: the server speaks stdio only, not SSE"
 
   STORY-002:
     name: SQLite Embedded Storage Engine
@@ -25,6 +26,7 @@ stories:
     verified_by:
       - tests/core/test_sqlite_engine.py
       - tests/e2e/test_ingestion.py
+      - "AC-002 is outdated: a tenant's database opens on first use, so the error comes then"
 
   STORY-003:
     name: URI-based Bundle Ingestion Loop
@@ -33,6 +35,7 @@ stories:
     verified_by:
       - tests/core/test_ingestion_loop.py
       - tests/e2e/test_ingestion.py
+      - "AC-001 is outdated: a bundle goes to the processors enabled for its types, not to all"
 
   STORY-004:
     name: Markdown Vector Plugin
@@ -50,6 +53,7 @@ stories:
     verified_by:
       - tests/e2e/test_ingestion.py
       - tests/core/test_retrieval_plugin.py
+      - "AC-001 is outdated: there is no store_local flag, and text that was sent in is read from the database"
 
   STORY-006:
     name: CLI Configuration & Environment Variables
@@ -83,6 +87,7 @@ stories:
       - tests/e2e/test_plugins.py
       - tests/core/test_ingest_processor.py
       - tests/core/test_mcp_gateway.py
+      - "The criteria still use the old name IngestListener"
 
 verification:
   criteria:

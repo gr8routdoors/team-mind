@@ -123,9 +123,10 @@ A new storage method enables navigation from a segment to its full context:
 def get_document_with_segments(self, doc_id: int) -> dict:
     """Return a document with its child segments and aggregate score.
 
-    If doc_id is a parent: returns parent metadata + all child segments.
-    If doc_id is a segment: returns parent metadata + all sibling segments.
+    If doc_id is a parent: returns parent metadata + its child segments.
+    If doc_id is a segment: returns the same for its parent.
     If doc_id is standalone (no parent, no children): returns just the document.
+    Tombstoned segments are left out.
     """
 ```
 

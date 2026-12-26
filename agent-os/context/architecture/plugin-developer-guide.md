@@ -1237,7 +1237,7 @@ MarkdownPlugin does this for its paragraphs.
 
 ### Segment navigation
 
-Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and all sibling segments for broader context. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
+Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and its segments for broader context, without the tombstoned ones. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
 
 ```mermaid
 sequenceDiagram

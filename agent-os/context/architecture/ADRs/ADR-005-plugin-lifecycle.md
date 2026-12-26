@@ -30,7 +30,7 @@ Unregistering a plugin:
 - Removes it from the processor and observer broadcast lists
 - Does NOT delete its data from the database — documents and weights persist
 
-Registration requires the plugin to be loadable — either already imported in the Python environment or discoverable via a plugin path/entry point mechanism.
+Registration requires the plugin to be loadable: its module path must be importable in the server's Python environment.
 
 ### 2. Filtered Event Subscriptions (Topic-Based + Fire Hose)
 
@@ -143,7 +143,7 @@ Automatically discover plugins by scanning a `plugins/` directory.
 ### Negative
 
 - **Dynamic loading complexity.** Importing plugins by module path at runtime introduces potential for import errors, missing dependencies, and class loading issues. Mitigated by validation on registration.
-- **Unregister edge cases.** Unregistering a plugin while it's mid-ingestion requires careful handling. Simplest approach: queue the unregister for after the current ingestion cycle completes.
+- **Unregister edge cases.** Unregistering a plugin while it's mid-ingestion takes effect at once: its tools are gone and it gets nothing new, while the processing it has already started runs to its end.
 - **State divergence risk.** If someone edits the `registered_plugins` table directly, the runtime state and persisted state may diverge. Mitigated by always using the API/tools, not raw SQL.
 
 ### Neutral

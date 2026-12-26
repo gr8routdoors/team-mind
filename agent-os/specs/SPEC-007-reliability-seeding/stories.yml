@@ -35,6 +35,7 @@ stories:
     verified_by:
       - tests/core/test_initial_score_seeding.py
       - tests/e2e/test_ranking.py
+      - tests/core/test_composite_scoring.py
 
   STORY-004:
     name: Pipeline and MCP Tool Propagation
@@ -67,7 +68,9 @@ stories:
       examples). Update roadmap to replace Librarian with reliability seeding
       and background conflict detection. Update system overview.
     status: passing
-    verified_by: read against the code on 2026-12-26
+    verified_by:
+      - read against the code on 2026-12-26
+      - "AC-002 is outdated: the roadmap has the Curator in place of Background Conflict Detection"
 
 verification:
   criteria:

@@ -16,7 +16,7 @@ Since then, we've built several capabilities that address the Librarian's origin
 |---------------------------|---------------|
 | Duplicate content detection | URI-based idempotent ingestion with content hashing (SPEC-005) |
 | Stale content persistence | Tombstoning, decay, and feedback signals (SPEC-004) |
-| Update detection | IngestionContext with content_changed and plugin_version_changed (SPEC-005) |
+| Update detection | IngestionContext with the stored content hash, which plugins compare, and plugin_version_changed (SPEC-005) |
 | Post-ingestion quality signals | Cumulative moving average feedback tool (SPEC-004) |
 
 What remains unaddressed:

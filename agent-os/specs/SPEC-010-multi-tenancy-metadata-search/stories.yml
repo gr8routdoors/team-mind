@@ -71,6 +71,8 @@ stories:
       - tests/e2e/test_tenants.py
       - tests/core/test_metadata_filters.py
       - tests/core/test_optional_vector_query.py
+      - tests/e2e/test_ranking.py
+      - "One criterion is outdated: retrieve_by_weight does the search without a vector"
     description: >
       Make target_vector optional (None allowed) in
       retrieve_by_vector_similarity. When None, query documents table

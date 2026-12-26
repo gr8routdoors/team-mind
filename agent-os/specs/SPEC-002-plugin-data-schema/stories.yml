@@ -8,6 +8,7 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_doctype_model.py
+      - "AC-004 is outdated: schemas are required and enforced since SPEC-012"
 
   STORY-002:
     name: Storage Schema Evolution
@@ -46,6 +47,7 @@ stories:
     verified_by:
       - tests/e2e/test_plugins.py
       - tests/core/test_plugin_migration.py
+      - "AC-005 is outdated: a result has the two fields next to its metadata, not in it"
 
 verification:
   criteria:

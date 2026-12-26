@@ -61,7 +61,7 @@ class IngestionEvent:
     tenant_id: str             # Which tenant was written to
 ```
 
-Observers receive a list of these events — one per (plugin, record_type) combination — so they know exactly what changed without re-querying storage.
+Observers receive a list of these events — one per (plugin, record_type) combination, or one per record for records pushed with `submit_structured` — so they know exactly what changed without re-querying storage.
 
 ### 3. Two-Phase Ingestion Pipeline
 

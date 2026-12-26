@@ -13,7 +13,7 @@ The roadmap identifies three intelligence mechanisms: usage-based ranking, infor
 
 ### Key design tension
 
-Weighting could be implemented per-plugin (each plugin builds its own scoring) or in the platform (one system for all plugins). Per-plugin weighting forces every plugin author to reinvent scoring logic. Platform weighting risks being too rigid for diverse doctypes (code vs. meeting notes vs. user preferences all age differently).
+Weighting could be implemented per-plugin (each plugin builds its own scoring) or in the platform (one system for all plugins). Per-plugin weighting forces every plugin author to reinvent scoring logic. Platform weighting risks being too rigid for diverse record types (code vs. meeting notes vs. user preferences all age differently).
 
 ### Granularity insight
 
