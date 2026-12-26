@@ -150,9 +150,9 @@ def _load_model_from(folder: str | None) -> _Model:
     except Exception as error:
         raise ModelNotAvailableError(
             f"The search model {MODEL} could not be loaded: {error}. It is downloaded "
-            f"from huggingface.co once, and a download that failed is tried again "
-            f"after a minute. Where it isn't possible, copy the model to a folder and "
-            f"name the folder in {MODEL_FOLDER_VARIABLE}."
+            f"from huggingface.co once. After a failed download, the next one is tried "
+            f"after a minute at the earliest. Where that isn't possible, copy the "
+            f"model to a folder and name the folder in {MODEL_FOLDER_VARIABLE}."
         ) from error
 
 

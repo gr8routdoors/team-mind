@@ -86,9 +86,14 @@ def test_a_failed_download_is_not_tried_again_at_once(monkeypatch, small_model):
     # Then one download was tried for all of them
     assert len(downloads) == 1
 
-    # And once there is a connection and a minute has passed, the next one works
+    # And that still counts just before a minute has passed
     connected = True
-    now += 60
+    now += 59
+    with pytest.raises(ModelNotAvailableError, match="no network"):
+        embed_text("four")
+
+    # And after the minute, the next download is tried, and works
+    now += 1
     assert len(embed_text("four")) == 768
 
 
