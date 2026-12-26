@@ -201,7 +201,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             answers += [text for d in records for text in _segment_texts(uri, d)]
             records = [d for d in records if not _segment_texts(uri, d)]
 
-            pointers = self._find_pointers(records)
+            pointers = self._find_pointers(records, stored)
             try:
                 text = await _read_source_text(pointers, records, stored)
             except ValueError as gone:
@@ -215,20 +215,23 @@ class DocumentRetrievalPlugin(ToolProvider):
             raise failures[0]
         return list(dict.fromkeys(answers))
 
-    def _find_pointers(self, documents: list[dict]) -> list[dict]:
-        """Return the documents that only point to the text they were ingested from.
+    def _find_pointers(self, records: list[dict], stored: list[dict]) -> list[dict]:
+        """Return the records that only point to the text they were ingested from.
 
-        A plugin that keeps a text of its own answers with that one instead.
+        A plugin that keeps a text of its own under the address doesn't need the
+        source, even if that text was retracted.
         """
-        ingested = [d["parent"] for d in documents if self._was_ingested(d["parent"])]
         keepers = {
-            parent["plugin"] for parent in ingested if _own_text(parent) is not None
+            document["parent"]["plugin"]
+            for document in stored
+            if self._was_ingested(document["parent"])
+            and _own_text(document["parent"]) is not None
         }
         return [
-            document
-            for document in documents
-            if document["parent"] in ingested
-            and document["parent"]["plugin"] not in keepers
+            record
+            for record in records
+            if self._was_ingested(record["parent"])
+            and record["parent"]["plugin"] not in keepers
         ]
 
     def _was_ingested(self, parent: dict) -> bool:
@@ -285,7 +288,7 @@ async def _read_source_text(
     """
     for document in stored:
         sent = document["parent"]["metadata"].get(SENT_TEXT)
-        if sent is not None and (pointers or document in records):
+        if isinstance(sent, str) and (pointers or document in records):
             return sent
     if pointers and _is_live(pointers[0]["parent"]["uri"]):
         return await _read_live(pointers[0]["parent"]["uri"])

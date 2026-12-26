@@ -538,12 +538,27 @@ async def test_each_text_that_a_plugin_keeps_comes_back(storage, tmp_path):
 async def test_a_plugin_that_keeps_the_text_needs_no_source(storage):
     # Given a page that is gone, and a plugin that kept its text and a record of it
     uri = "file:///gone.md"
-    _save(storage, uri, "retrieval_test", "live_doc", {"local_payload": "Kept"})
+    kept = {"local_payload": "Kept"}
+    text = _save(storage, uri, "retrieval_test", "live_doc", kept)
     _save(storage, uri, "retrieval_test", "live_doc", {"n": 1})
 
     # When it is read, then both come back, with no word of the page
     answers = await _read_all(storage, _registry_with_reader(), uri)
     assert answers == ["Kept", {"n": 1}]
+
+    # When the text is retracted, then the plugin's other record still comes back
+    storage.update_weight(text, 0, tombstone=True)
+    assert await _read_all(storage, _registry_with_reader(), uri) == [{"n": 1}]
+
+
+@pytest.mark.asyncio
+async def test_a_record_that_borrows_the_reserved_key_is_still_read(storage):
+    # Given a record with something that isn't text where a sent-in text would be
+    _save(storage, "note://1", "retrieval_test", "note", {"n": 1, "_sent_text": 5})
+
+    # When it is read, then the rest of the record comes back
+    answers = await _read_all(storage, _registry_with_reader(), "note://1")
+    assert answers == [{"n": 1}]
 
 
 @pytest.mark.asyncio
