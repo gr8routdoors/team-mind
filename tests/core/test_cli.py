@@ -84,7 +84,7 @@ def test_cli_ingest_remote_uri():
     """
     STORY-007, AC-003: Remote URI Pass-through
     """
-    remote_uri = "https://example.com/api.md"
+    remote_uri = "http://127.0.0.1:9/api.md"
     env = os.environ.copy()
     env["PYTHONPATH"] = "src"
 
@@ -95,7 +95,7 @@ def test_cli_ingest_remote_uri():
         env=env,
     )
 
-    # The address is passed on, and no plugin reads one yet, which has to be said
+    # The address is passed on, and nothing answers there, which has to be said
     assert "Resolved 1 URIs" in result.stderr
     assert f"Not stored: {remote_uri}" in result.stderr
     assert result.returncode == 1

@@ -79,11 +79,11 @@ async def test_ac001_inline_content_processed_without_fetch() -> None:
         }
     ]
 
-    # When ingestion runs (urlopen is booby-trapped to prove no fetch happens)
+    # When ingestion runs (reading is booby-trapped to prove that nothing is)
     def _explode(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("inline content must not trigger a network fetch")
 
-    with patch("team_mind_mcp.markdown.urllib.request.urlopen", _explode):
+    with patch("team_mind_mcp.markdown.read_source", _explode):
         response = await plugin.call_tool("ingest_documents", {"documents": documents})
 
     # Then the provided content is processed and a document is written for the uri

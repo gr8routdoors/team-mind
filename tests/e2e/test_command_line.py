@@ -132,7 +132,6 @@ async def test_recursion_can_be_turned_off(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@known_gap("a web address is reported as ingested and never stored")
 @pytest.mark.asyncio
 async def test_web_page_is_stored(team_mind, website):
     # Given a page on a web server

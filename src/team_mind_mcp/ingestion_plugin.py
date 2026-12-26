@@ -53,6 +53,8 @@ class IngestionPlugin(ToolProvider):
                             "description": (
                                 "List of URIs to ingest by reference (e.g., "
                                 "file:///path/to/docs, https://example.com/api.md). "
+                                "A web address needs a file extension that a plugin "
+                                "takes, and its links are not followed. "
                                 "In a file name, write # as %23, ? as %3F and % as "
                                 "%25."
                             ),

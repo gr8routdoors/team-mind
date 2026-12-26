@@ -1,11 +1,11 @@
 import json
-import urllib.request
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.media_types import get_media_type
 from team_mind_mcp.retrieval import without_full_text
+from team_mind_mcp.sources import read_source
 from team_mind_mcp.toolkit import (
     RecordValidationError,
     validate_record,
@@ -162,16 +162,12 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         for uri in bundle.uris:
             # By-value content (SPEC-012 STORY-006): when the caller supplied
             # inline content for this URI, use it directly — no fetch. Otherwise
-            # fetch by reference (supporting file:// locally for MVP).
+            # read the file or web page that it names.
             if uri in bundle.contents:
                 content = bundle.contents[uri]
             else:
-                if not uri.startswith("file://"):
-                    bundle.failures[uri] = "only local files can be read"
-                    continue
                 try:
-                    req = urllib.request.urlopen(uri)
-                    content = req.read().decode("utf-8")
+                    content = await read_source(uri)
                 except Exception as error:
                     bundle.failures[uri] = f"it could not be read: {error}"
                     continue

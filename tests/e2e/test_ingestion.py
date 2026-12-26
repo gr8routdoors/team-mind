@@ -270,7 +270,6 @@ async def test_good_text_is_kept_when_one_item_is_incomplete(team_mind, bad, nam
         assert named in reply.text
 
 
-@known_gap("web pages are reported as queued and never stored")
 async def test_web_page_is_ingested_found_and_read_back(team_mind, website):
     # Given a page on a web server
     folder, address = website
@@ -373,10 +372,9 @@ async def test_a_file_is_read_as_it_is_now(team_mind, notes):
 
 
 async def test_a_source_that_cannot_be_read_costs_no_text(team_mind, notes, website):
-    # Given texts sent in under the addresses of a web page and of a file that
-    # is not text
-    folder, address = website
-    (folder / "page.md").write_text(WHALES)
+    # Given texts sent in under the addresses of a missing web page and of a file
+    # that is not text
+    _, address = website
     (notes / "photo.md").write_bytes(b"\xff\xfe")
     addresses = [f"{address}/page.md", (notes / "photo.md").as_uri()]
     async with team_mind.server() as client:
