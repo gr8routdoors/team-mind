@@ -7,7 +7,7 @@ import sys
 import anyio
 from pathlib import Path, PurePath
 
-from team_mind_mcp.file_uris import path_from_uri
+from team_mind_mcp.file_uris import files_in, path_from_uri
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.server import MCPGateway, PluginRegistry
@@ -218,16 +218,19 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
                 continue
             target_path = given_path.resolve()
             if target_path.is_dir():
-                next(target_path.iterdir(), None)  # rglob hides that it can't be read.
-                found = (
-                    target_path.rglob("*") if args.recursive else target_path.iterdir()
+                unreadable: dict[Path, OSError] = {}
+                found = files_in(
+                    target_path,
+                    unreadable,
+                    recursive=args.recursive,
+                    is_left_out=lambda path: _is_excluded(
+                        path.relative_to(target_path), args.exclude
+                    ),
                 )
-                final_uris.extend(
-                    path.as_uri()
-                    for path in found
-                    if not _is_excluded(path.relative_to(target_path), args.exclude)
-                    and _is_file(path, missing)
-                )
+                final_uris.extend(path.as_uri() for path in found)
+                for path, error in unreadable.items():
+                    missing.append(str(path))
+                    print(f"This can't be read: {path} ({error})", file=sys.stderr)
             elif target_path.is_file():
                 path = given_path.absolute()
                 if path.suffix.lower() not in MEDIA_TYPE_MAP:
@@ -260,16 +263,6 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     if missing or bundle is None or bundle.failures or bundle.plugin_errors:
         return 1
     return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
-
-
-def _is_file(path: Path, unreadable: list[str]) -> bool:
-    """Whether something in a folder is a file. If that can't be told, name it."""
-    try:
-        return path.is_file()
-    except OSError as error:
-        unreadable.append(str(path))
-        print(f"This file can't be read: {path} ({error})", file=sys.stderr)
-        return False
 
 
 def _is_excluded(path: Path, patterns: list[PurePath]) -> bool:

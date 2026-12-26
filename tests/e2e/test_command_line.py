@@ -155,6 +155,26 @@ async def test_an_unreadable_file_costs_a_folder_only_that_file(team_mind, notes
     assert team_mind.run("ingest", str(notes), "--exclude", "broken.md").returncode == 0
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")
+@pytest.mark.asyncio
+async def test_a_subfolder_that_cannot_be_listed_is_named(team_mind, notes):
+    # Given a folder with a file, and a subfolder that the command may not list
+    (notes / "keys.md").write_text(KEYS)
+    (notes / "locked").mkdir(mode=0)
+
+    # When the folder is ingested
+    done = team_mind.run("ingest", str(notes))
+
+    # Then the file is stored, and the command names the subfolder and fails
+    assert await stored_chunks(team_mind) == {KEYS}
+    assert "locked" in done.stderr
+    assert done.returncode == 1
+
+    # And a subfolder that is left out is no failure
+    assert team_mind.run("ingest", str(notes), "--exclude", "locked").returncode == 0
+    assert team_mind.run("ingest", str(notes), "--no-recursive").returncode == 0
+
+
 @pytest.mark.asyncio
 async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
     # Given a good file and an address that is not well formed

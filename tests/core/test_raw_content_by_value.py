@@ -7,6 +7,8 @@ the declared media_type through the bundle. One test per acceptance criterion.
 """
 
 import asyncio
+import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -406,6 +408,44 @@ async def test_a_folder_that_cannot_be_listed_is_named(tmp_path, tenants) -> Non
     # Then the good text is stored, and the folder is named with the reason
     assert _uris_in_storage(storage) == ["mem://good", "mem://good#chunk-0"]
     assert f"{tmp_path.as_uri()} (No access)" in reply.text
+    storage.close()
+
+
+@pytest.mark.asyncio
+async def test_what_cannot_be_read_in_a_folder_costs_only_itself(
+    tmp_path, tenants, monkeypatch
+) -> None:
+    # Given a folder with a file, a link to a name that no file can have, and a
+    # subfolder that the server may not list
+    plugin, storage = _markdown_gateway(tenants)
+    good, broken, locked = (tmp_path / name for name in ("a.md", "b.md", "locked"))
+    good.write_text("Good.")
+    broken.symlink_to("long" * 100)
+    locked.mkdir()
+    scandir = os.scandir
+
+    def refuse_locked(path):
+        if Path(path) == locked:
+            raise PermissionError(13, "No access", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refuse_locked)
+
+    # When the folder is ingested
+    [reply] = await plugin.call_tool("ingest_documents", {"uris": [tmp_path.as_uri()]})
+
+    # Then the file is stored, and the other two are named with the reason
+    uri = good.as_uri()
+    assert _uris_in_storage(storage) == [uri, f"{uri}#chunk-0"]
+    assert f"{broken.as_uri()} (" in reply.text
+    assert f"{locked.as_uri()} ([Errno 13] No access" in reply.text
+
+    # And a text sent in for something that can't be read is not called a failure
+    sent = {"uri": broken.as_uri(), "content": "Sent.", "media_type": "text/markdown"}
+    arguments = {"uris": [tmp_path.as_uri()], "documents": [sent]}
+    for _ in range(2):
+        [reply] = await plugin.call_tool("ingest_documents", arguments)
+        assert broken.as_uri() not in reply.text
     storage.close()
 
 

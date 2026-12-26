@@ -6,7 +6,7 @@
 
 ## Summary
 
-An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 78. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
+An audit compared the items marked as completed with the code. This session closed the gaps it found, in PR 27 to 65, except the few listed at the end. A second look at the finished code found more bugs, fixed in PR 66 to 79. Each pull request changed one thing, and was merged once the tests passed and a review found no blocker or major problem.
 
 ---
 
@@ -29,7 +29,7 @@ An audit compared the items marked as completed with the code. This session clos
 - A file has one address, whichever path leads to it, and `#part` stands for the whole file or page. A link to a file is a document of its own. The command stores the linked file when it is given a link without a known extension.
 - When two programs ingest one address at once, a text that was sent in stays with the record that was made from it, and an older version of a file no longer replaces a newer one.
 - A sent text is kept when its record is only updated in place, and Windows line endings give the same paragraphs as others.
-- `ingest` exits with 1 if a target doesn't exist or can't be read, and stores the others.
+- `ingest` exits with 1 if a target doesn't exist, or if it or anything within a folder can't be read, and stores the others. The server names what it can't read in a folder too.
 - A plugin whose record type is an object that another plugin uses too is refused.
 - A built-in Markdown plugin that is removed stays removed after a restart.
 - Editing a file keeps the ratings and the hidden status of the paragraphs that stayed.
