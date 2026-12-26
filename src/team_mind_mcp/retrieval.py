@@ -29,7 +29,7 @@ METADATA_FILTERS_OPTION = {
     "additionalProperties": {"type": ["string", "number", "boolean"]},
     "description": (
         "Return only records whose metadata has each of these fields with exactly "
-        "this value."
+        "this value. Field names can hold letters, digits and underscores."
     ),
 }
 
@@ -182,7 +182,7 @@ class DocumentRetrievalPlugin(ToolProvider):
         by_weight = arguments.get("query_mode") == "weight"
         query_text = arguments.get("query_text")
 
-        if not by_weight and not query_text:
+        if not by_weight and not (query_text or "").strip():
             raise ValueError("query_text is required for vector mode")
         listed = search_tenants(
             self.tenant_manager,

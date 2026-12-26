@@ -274,7 +274,7 @@ def retrieve_by_vector_similarity(
     limit: int = 5,
     plugins: list[str] | None = None,
     record_types: list[str] | None = None,
-    metadata_filters: dict[str, str] | None = None,  # NEW
+    metadata_filters: dict[str, str | float | bool] | None = None,  # NEW
 ) -> list[dict]:
 ```
 
@@ -283,6 +283,8 @@ def retrieve_by_vector_similarity(
 AND json_extract(d.metadata, '$.interest_category') = ?
 AND json_extract(d.metadata, '$.league') = ?
 ```
+
+The field's JSON type is compared too, so `1`, `true` and `"1"` are three different values.
 
 **Optional vector:** When `target_vector` is `None`, skip the KNN step entirely. Query documents directly from the `documents` table, ranked by composite weight score:
 
@@ -342,7 +344,7 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
             "metadata_filters": {
                 "type": "object",
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
-                "description": "Return only records whose metadata has each of these fields with exactly this value."
+                "description": "Return only records whose metadata has each of these fields with exactly this value. Field names can hold letters, digits and underscores."
             }
         },
         "required": []

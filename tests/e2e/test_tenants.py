@@ -149,8 +149,13 @@ async def test_a_search_can_be_kept_to_records_with_certain_metadata(team_mind, 
         assert [r["metadata"]["chunk"] for r in by_meaning] == ["Beta"]
         assert [r["metadata"]["chunk"] for r in by_score.data] == ["Beta"]
 
+        # And a number or a boolean can be asked for, which no text equals
+        for value in (1, 1.5, True):
+            assert await client.search("Alpha", metadata_filters={"chunk": value}) == []
+
         # And a value that no metadata field can equal is refused
         wrong = await client.call(
             "semantic_search", metadata_filters={"chunk": ["Beta"]}
         )
         assert wrong.is_error
+        assert "is not of type 'string', 'number', 'boolean'" in wrong.text

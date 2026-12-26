@@ -574,7 +574,6 @@ async def test_the_search_tools_rank_across_tenants(ranked_notes, tool, how):
     # And a tenant can be singled out
     assert await _search(ranked_notes, tool, **how, tenant_ids=["acme"]) == [1, 3]
 
-
     # And only records with certain metadata can be asked for
     blue = await _search(ranked_notes, tool, **how, metadata_filters={"color": "blue"})
     assert blue == [1, 2, 4]
@@ -590,6 +589,33 @@ async def test_a_search_can_be_kept_to_a_record_type(ranked_notes, how):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("how", [{"query": "question"}, {}])
+@pytest.mark.parametrize(
+    ("value", "found"),
+    [(1, [1, 2]), (1.0, [1, 2]), (True, [3]), (False, []), ("1", [4]), ("[1]", [])],
+)
+async def test_a_filter_tells_types_apart(tenants, how, value, found):
+    # Given notes whose field looks alike but differs in type
+    values = [1, 1.0, True, "1", [1], 0]
+    for number, stored in enumerate(values, start=1):
+        tenants.get_adapter("default").save_payload(
+            uri=f"note://{number}",
+            metadata={"value": stored},
+            vector=mock_embed("question"),
+            plugin="notes",
+            record_type="note",
+            initial_score=10.0 - number,
+        )
+
+    # When a search asks for a value, then only the same type matches
+    filters = {"value": value}
+    numbers = await _search(tenants, "semantic_search", **how, metadata_filters=filters)
+    assert sorted(numbers) == found
+
+
+@pytest.mark.asyncio
 async def test_an_empty_query_is_an_error(ranked_notes):
     with pytest.raises(ValueError, match="query is empty"):
         await _search(ranked_notes, "semantic_search", query=" ")
+    with pytest.raises(ValueError, match="query_text is required"):
+        await _search(ranked_notes, "retrieve_documents", query_text=" ")

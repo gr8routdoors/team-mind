@@ -23,6 +23,27 @@ _SECONDS_BEFORE_A_PAUSE = 0.2
 _SECONDS_OF_A_PAUSE = 0.12
 
 
+def _metadata_condition(key: str, value: str | float | bool) -> tuple[str, list]:
+    """The SQL condition, and its parameters, for a metadata field to be a value.
+
+    SQLite has no booleans and reads a list as text, so the type is compared too.
+
+    Raises:
+        ValueError: The key can't be used in a filter.
+    """
+    if not _SAFE_METADATA_KEY_RE.match(key):
+        raise ValueError(
+            f"Invalid metadata filter key {key!r}: "
+            "only alphanumeric characters and underscores are allowed"
+        )
+    field_type = f"json_type(d.metadata, '$.{key}')"
+    if isinstance(value, bool):
+        return f"{field_type} = ?", ["true" if value else "false"]
+    types = "('text')" if isinstance(value, str) else "('integer', 'real')"
+    is_equal = f"json_extract(d.metadata, '$.{key}') = ?"
+    return f"({field_type} IN {types} AND {is_equal})", [value]
+
+
 class StorageAdapter:
     """Embedded SQLite storage for tracking documents and vector embeddings."""
 
@@ -706,7 +727,7 @@ class StorageAdapter:
         limit: int = 5,
         plugins: list[str] | None = None,
         record_types: list[str] | None = None,
-        metadata_filters: dict[str, str] | None = None,
+        metadata_filters: dict[str, str | float | bool] | None = None,
     ) -> list[dict]:
         """Retrieves documents by KNN similarity with composite scoring.
 
@@ -714,9 +735,9 @@ class StorageAdapter:
         Tombstoned documents are always excluded. When no weights exist,
         results are ranked by pure vector distance (equivalent to no weighting).
 
-        metadata_filters: optional dict of key-value pairs. Each pair becomes
-        a json_extract condition (AND semantics). NULL metadata rows are
-        excluded when any filter is provided.
+        metadata_filters: optional dict of key-value pairs. A record needs all
+        of these fields, with values of the same type that are equal. NULL
+        metadata rows are excluded when any filter is provided.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -748,15 +769,10 @@ class StorageAdapter:
             where_clauses.append(f"d.record_type IN ({placeholders})")
             params.extend(record_types)
 
-        if metadata_filters:
-            for key, value in metadata_filters.items():
-                if not _SAFE_METADATA_KEY_RE.match(key):
-                    raise ValueError(
-                        f"Invalid metadata filter key {key!r}: "
-                        "only alphanumeric characters and underscores are allowed"
-                    )
-                where_clauses.append(f"json_extract(d.metadata, '$.{key}') = ?")
-                params.append(value)
+        for key, value in (metadata_filters or {}).items():
+            condition, condition_params = _metadata_condition(key, value)
+            where_clauses.append(condition)
+            params.extend(condition_params)
 
         extra_where = "AND " + " AND ".join(where_clauses)
 
@@ -811,16 +827,16 @@ class StorageAdapter:
         limit: int = 5,
         plugins: list[str] | None = None,
         record_types: list[str] | None = None,
-        metadata_filters: dict[str, str] | None = None,
+        metadata_filters: dict[str, str | float | bool] | None = None,
     ) -> list[dict]:
         """Retrieves documents ranked by composite weight score (no vector required).
 
         Results are ranked by usage_score * decay descending. Tombstoned
         documents are always excluded.
 
-        metadata_filters: optional dict of key-value pairs. Each pair becomes
-        a json_extract condition (AND semantics). NULL metadata rows are
-        excluded when any filter is provided.
+        metadata_filters: optional dict of key-value pairs. A record needs all
+        of these fields, with values of the same type that are equal. NULL
+        metadata rows are excluded when any filter is provided.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -844,15 +860,10 @@ class StorageAdapter:
             where_clauses.append(f"d.record_type IN ({placeholders})")
             params.extend(record_types)
 
-        if metadata_filters:
-            for key, value in metadata_filters.items():
-                if not _SAFE_METADATA_KEY_RE.match(key):
-                    raise ValueError(
-                        f"Invalid metadata filter key {key!r}: "
-                        "only alphanumeric characters and underscores are allowed"
-                    )
-                where_clauses.append(f"json_extract(d.metadata, '$.{key}') = ?")
-                params.append(value)
+        for key, value in (metadata_filters or {}).items():
+            condition, condition_params = _metadata_condition(key, value)
+            where_clauses.append(condition)
+            params.extend(condition_params)
 
         where_sql = "WHERE " + " AND ".join(where_clauses)
         params.append(limit)
