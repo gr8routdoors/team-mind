@@ -1282,7 +1282,9 @@ class StorageAdapter:
                 (f"$.{SENT_TEXT}", text, stored[0][0]),
             )
 
-    def read_stored_state(self, uri: str, plugin: str) -> list[tuple[Any, ...]]:
+    def read_stored_state(
+        self, uri: str, plugin: str
+    ) -> list[tuple[int, str | None, str]]:
         """Return what a plugin has stored under a URI, to see later if it changed.
 
         There is one entry for each document, with its id, hash and metadata.
