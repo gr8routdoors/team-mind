@@ -64,7 +64,7 @@ Known and left as they are:
 - [x] A built-in Markdown plugin that was removed, or added again with other settings, was back with its original ones after a restart. What was done with the plugin tools now lasts.
 - [ ] With a Python whose `sqlite3` can't load extensions, the error is a bare `AttributeError` that doesn't name the cause. This goes away with the move to Postgres.
 - [ ] A database from before the weighting feature has records without a weight row. `reindex` skips them, and they can't be rated. Nobody has such a database.
-- [ ] PR 26 is merged. The roadmap's statuses still have to be corrected.
+- [x] The roadmap's statuses waited for PR 26. They now match the code.
 
 ---
 
