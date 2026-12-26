@@ -25,7 +25,7 @@
   - *Still to do:* nothing that ships declares a half-life yet, so only added plugins use it.
 - **Document Lifecycle:** In-place updates (`update_payload`) and wipe-and-replace (`delete_by_uri`). *(SPEC-004 — WORKS)*
 - **Tombstoning:** Flag bad documents out of results without deletion, reversible. *(SPEC-004 — WORKS)*
-- **Idempotent Ingestion:** Content hashing, plugin versioning, and IngestionContext for smart re-ingestion decisions. Ingesting an unchanged file again changes nothing. Each plugin compares the content itself, with the stored hash that the context gives it (ADR-004). *(SPEC-005 — WORKS)*
+- **Idempotent Ingestion:** Content hashing, plugin versioning, and IngestionContext for smart re-ingestion decisions. Ingesting an unchanged Markdown or text file again changes nothing. Each plugin works out itself whether content changed, by comparing hashes: the context offers the stored one, and the Markdown plugin looks it up (ADR-004). *(SPEC-005 — WORKS)*
 - **Plugin Lifecycle Management:** Dynamic registration/unregistration at runtime, filtered event subscriptions (topic-based + fire hose), persistent plugin state. *(SPEC-006 — WORKS)*
 - **Semantic Type Routing:** Three-type model (semantic type, media type, record type), registration-time routing, available vs enabled activation model. *(SPEC-008 — WORKS)*
 - **Record Type Rename:** Renamed `doctype` → `record_type` throughout codebase — column, indexes, APIs, tests, and docs. *(SPEC-009 — WORKS)*
@@ -42,7 +42,7 @@
 
 ### 1. Fix Outstanding Issues
 
-*(DONE)* Make everything already on this roadmap do what it says, before anything is built on top. Pull requests 27 to 80 closed the gaps that the audit found, and those that later searches for bugs turned up. The tests that were expected to fail now pass. The smaller leftovers under Phases 1 to 3 can wait.
+*(DONE)* Make everything already on this roadmap do what it says, before anything is built on top. Pull requests 27 to 83 closed the gaps that the audit found, and those that later searches for bugs turned up. The tests that were expected to fail now pass. The smaller leftovers under Phases 1 to 3 can wait.
 
 1. **Safety net. DONE.** The tests run on every pull request. They start the real server and command line, and leave `~/.team-mind` alone.
 2. **File access gaps. DONE.** Unsafe tenant names are refused, and only what was ingested can be read.
@@ -52,7 +52,7 @@
 6. **Every tenant. DONE.** Content in any tenant can be found, read and rated, and a search with no tenant named covers all of them.
 7. **Ranking. DONE.** Hidden results make room for the next ones, starting scores count alongside feedback, an edited file keeps its ratings and hidden text, and a record updated in place takes the half-life that its plugin declares now.
 8. **Plugins and segments. DONE.** Event filters and media types given at registration work, a refused plugin leaves nothing behind, and the plugin guide's main examples run as tests.
-9. **Records. DONE.** The plugin guide, system overview, acceptance criteria and spec statuses match the code. A pushed record's schema can't use any of Team Mind's own field names, and `mission.md` names what is still planned as planned.
+9. **Records. DONE.** The plugin guide, system overview and spec statuses match the code, and the acceptance criteria that were found outdated are rewritten. Criteria from before SPEC-009 mostly still use the old names, such as `doctype`. A record type can't be opened to pushed records if its schema declares one of a record's own fields, such as `uri`. `mission.md` names vetting against golden documents and spotting contradictions as planned.
 
 *Not in this milestone:* searching tenants in parallel, permissions between tenants (Phase 4), permanent deletion (Reaper), and finding duplicates and conflicts (Curator).
 
