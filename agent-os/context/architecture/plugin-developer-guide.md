@@ -416,6 +416,8 @@ As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two ru
 1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
 2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The lower-level storage methods, such as `save_payload`, validate nothing.
 
+Create a `RecordTypeSpec` for each plugin. Registration writes the plugin's name into it, so it refuses an object that another registered plugin has declared. Plugins can share the schema.
+
 The schema describes the **`metadata` sub-document (the payload) 1:1** — nothing else. Envelope fields live on the containing record and **must not** appear as schema properties:
 
 ```python
