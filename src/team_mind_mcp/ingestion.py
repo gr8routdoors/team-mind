@@ -394,10 +394,11 @@ class IngestionPipeline:
                 text = bundle.contents.get(uri)
                 if uri in bundle.failures or (text is None and uri not in reported):
                     continue
-                if text is None and before is None:
+                if text is None and storage.read_sent_text(uri) is None:
                     continue  # Most sources: nothing to remove, so no write lock.
                 with storage.transaction():
-                    if storage.read_sent_text(uri) in (before, text):
+                    # The processor's own write can have removed the earlier text.
+                    if storage.read_sent_text(uri) in (before, text, None):
                         storage.keep_sent_text(uri, processor.name, text)
         return events
 
