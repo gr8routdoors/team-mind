@@ -182,7 +182,7 @@ class MyIngestionPlugin(IngestProcessor):
             else:
                 try:
                     content = self._fetch(uri)
-                except OSError as error:
+                except (OSError, ValueError) as error:
                     bundle.failures[uri] = str(error)  # The caller is told why.
                     continue
             processed_uris.append(uri)

@@ -213,12 +213,12 @@ def test_a_long_list_of_files_is_cut_short():
         assert "; and 2 more." in report
 
 
-def test_every_rejected_item_is_named():
-    # Given many items that were sent in and rejected
-    rejected = {f"n:{number}": "no" for number in range(12)}
+def test_every_rejected_or_failed_item_is_named():
+    # Given many items that were rejected, or that could not be read
+    items = {f"n:{number}": "no" for number in range(12)}
+    failed = IngestionBundle(uris=[], failures=items)
 
-    # When they are described
-    report = describe_ingestion(None, rejected)
-
-    # Then each of them is named
-    assert all(f"{uri} (no)" in report for uri in rejected)
+    for report in (describe_ingestion(None, items), describe_ingestion(failed)):
+        # When they are described
+        # Then each of them is named
+        assert all(f"{uri} (no)" in report for uri in items)
