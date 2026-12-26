@@ -78,7 +78,7 @@ Key observations:
 
 ### Recommendation
 
-**Go with SQL-side composite scoring (Approach 1).** It works, it's fast, and it keeps the scoring logic in one place (the query) rather than split across SQL + Python. The `LEFT JOIN` + `COALESCE` pattern handles missing weight rows cleanly, and tombstone filtering composes naturally with the existing `WHERE` clause.
+**Go with SQL-side composite scoring (Approach 1).** It works, it's fast, and it keeps the scoring logic in one place (the query) rather than split across SQL + Python. The `LEFT JOIN` + `COALESCE` pattern handles missing weight rows cleanly, and tombstone filtering composes with the other filters in the subquery that picks the KNN candidates.
 
 The Python re-ranking approach is a viable fallback but offers no performance advantage and adds code complexity. Keep it as a documented alternative in case future sqlite-vec versions change the MATCH operator behavior.
 
@@ -91,12 +91,17 @@ FROM vec_documents v
 JOIN documents d ON v.id = d.id
 LEFT JOIN doc_weights w ON d.id = w.doc_id
 WHERE v.embedding MATCH ? AND k = ?
-  AND COALESCE(w.tombstoned, 0) = 0
-  [AND d.plugin IN (...)]
-  [AND d.doctype IN (...)]
+  AND v.id IN (
+      SELECT d.id FROM documents d LEFT JOIN doc_weights w ON d.id = w.doc_id
+      WHERE COALESCE(w.tombstoned, 0) = 0
+        [AND d.plugin IN (...)]
+        [AND d.doctype IN (...)]
+  )
 ORDER BY final_rank ASC
 LIMIT ?
 ```
+
+The conditions stand in the subquery, because a condition outside it applies only after the nearest `k` are picked. Hidden or filtered-out records would then use up those places. `k` is 4 times the limit, so a well-rated record can pass nearer ones.
 
 ## Data Model
 

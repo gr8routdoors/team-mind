@@ -828,7 +828,7 @@ The platform automatically manages relevance weighting for all plugins. You don'
 ### What you get for free
 
 - **Usage-based ranking**: When an AI agent or human calls `provide_feedback(doc_id, signal, tenant_id)`, the platform updates the document's score. Higher-scored documents rank higher in search results.
-- **Composite scoring**: Search results are ranked by `final_rank = vector_distance - (usage_score * weight_influence * decay_factor)`, not just vector distance alone.
+- **Composite scoring**: Search results are ranked by `final_rank = vector_distance - (usage_score * weight_influence * decay_factor)`, not just vector distance alone. The nearest records are ranked this way, 4 for each one returned. Filters and tombstones apply before the nearest are picked, so a search returns fewer than `limit` records only when fewer match.
 - **Tombstoning**: Bad documents can be flagged out of all search results without being deleted.
 
 ### What you control: Decay policy

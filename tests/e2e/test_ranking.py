@@ -77,7 +77,6 @@ async def test_a_hidden_result_stays_away_until_it_is_shown_again(team_mind, not
         assert texts(await client.search("Alpha")) == ["Alpha"]
 
 
-@known_gap("hiding the best matches leaves the results empty")
 async def test_hiding_the_best_matches_brings_up_the_next_ones(team_mind, notes):
     # Given ten notes, with the best five matches for a search hidden
     for number in range(10):
@@ -95,7 +94,6 @@ async def test_hiding_the_best_matches_brings_up_the_next_ones(team_mind, notes)
         assert texts(found) == texts(everything[5:])
 
 
-@known_gap("filters are applied after the nearest records are picked")
 async def test_a_filtered_search_reaches_every_matching_record(team_mind):
     # Given one happy entry among many others that are closer to the search
     async with team_mind.server() as client:

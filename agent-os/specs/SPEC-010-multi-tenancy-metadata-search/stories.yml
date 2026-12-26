@@ -59,8 +59,8 @@ stories:
       Add metadata_filters parameter (dict[str, str] | None) to
       retrieve_by_vector_similarity. Each entry becomes a WHERE clause
       using json_extract(d.metadata, '$.key') = ?. Filters compose with
-      existing plugin/record_type filters. KNN over-fetch multiplier
-      unchanged — 4x constant is adequate at per-tenant shard scale.
+      existing plugin/record_type filters. All filters apply before KNN,
+      so no matching record is out of reach.
 
   STORY-005:
     name: Optional Vector Query (Weight-Ranked Retrieval)

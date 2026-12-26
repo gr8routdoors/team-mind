@@ -47,10 +47,12 @@ def _metadata_condition(key: str, value: str | float | bool) -> tuple[str, list]
 class StorageAdapter:
     """Embedded SQLite storage for tracking documents and vector embeddings."""
 
-    # Over-fetch multiplier for KNN queries with post-filters.
-    # sqlite-vec performs KNN before JOIN/WHERE, so we fetch more
-    # candidates and filter in Python to compensate.
+    # How many of the nearest records are ranked for each one returned, so that
+    # a score can lift a record over nearer ones.
     KNN_OVERFETCH_MULTIPLIER = 4
+
+    # The most neighbors that sqlite-vec finds in one search.
+    MAX_NEIGHBORS = 4096
 
     # How much usage_score influences ranking relative to vector distance.
     WEIGHT_INFLUENCE = 0.1
@@ -731,16 +733,26 @@ class StorageAdapter:
     ) -> list[dict]:
         """Retrieves documents by KNN similarity with composite scoring.
 
-        Combines vector distance with usage-based weighting and time decay.
-        Tombstoned documents are always excluded. When no weights exist,
-        results are ranked by pure vector distance (equivalent to no weighting).
+        The nearest records that pass the filters are found first, a few times as
+        many as asked for. Those are ranked by vector distance combined with
+        usage-based weighting and time decay. Tombstoned documents are always
+        excluded. When no weights exist, results are ranked by pure vector
+        distance (equivalent to no weighting).
 
         metadata_filters: optional dict of key-value pairs. A record needs all
         of these fields, with values of the same type that are equal. NULL
         metadata rows are excluded when any filter is provided.
+
+        Raises:
+            ValueError: The limit is more than ``MAX_NEIGHBORS``.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
+        if limit > self.MAX_NEIGHBORS:
+            raise ValueError(
+                f"A search returns at most {self.MAX_NEIGHBORS} records, "
+                f"so its limit can't be {limit}."
+            )
 
         # Short-circuit: explicit empty list means "match nothing"
         if plugins is not None and len(plugins) == 0:
@@ -748,10 +760,7 @@ class StorageAdapter:
         if record_types is not None and len(record_types) == 0:
             return []
 
-        has_filters = (
-            plugins is not None or record_types is not None or bool(metadata_filters)
-        )
-        fetch_k = limit * self.KNN_OVERFETCH_MULTIPLIER if has_filters else limit
+        fetch_k = min(limit * self.KNN_OVERFETCH_MULTIPLIER, self.MAX_NEIGHBORS)
 
         vec_bytes = struct.pack(f"{len(target_vector)}f", *target_vector)
 
@@ -774,8 +783,6 @@ class StorageAdapter:
             where_clauses.append(condition)
             params.extend(condition_params)
 
-        extra_where = "AND " + " AND ".join(where_clauses)
-
         wi = self.WEIGHT_INFLUENCE
         query = f"""
             SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, v.distance,
@@ -797,7 +804,12 @@ class StorageAdapter:
             JOIN documents d ON v.id = d.id
             LEFT JOIN doc_weights w ON d.id = w.doc_id
             WHERE v.embedding MATCH ? AND k = ?
-            {extra_where}
+              AND v.id IN (
+                  SELECT d.id
+                  FROM documents d
+                  LEFT JOIN doc_weights w ON d.id = w.doc_id
+                  WHERE {" AND ".join(where_clauses)}
+              )
             ORDER BY final_rank ASC
             LIMIT ?
         """

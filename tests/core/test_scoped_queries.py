@@ -162,9 +162,9 @@ def test_empty_filter_list_returns_nothing(populated_storage):
     # And no error is raised (implicit)
 
 
-def test_post_filter_knn_behavior(tmp_path):
+def test_filters_with_a_knn_limit(tmp_path):
     """
-    AC-008: Post-Filter Behavior with KNN Limit
+    AC-008: Filters with a KNN Limit
     """
     db_path = tmp_path / "test.db"
     adapter = StorageAdapter(str(db_path))
@@ -185,11 +185,7 @@ def test_post_filter_knn_behavior(tmp_path):
         [0.0] * 768, limit=5, record_types=["type_a"]
     )
 
-    # Then results contain only record_type="type_a" documents
-    assert all(r["record_type"] == "type_a" for r in results)
-
-    # And the result count may be fewer than limit due to post-filter KNN behavior
-    assert len(results) <= 5
-    assert len(results) > 0
+    # Then results are the 5 record_type="type_a" documents
+    assert [r["record_type"] for r in results] == ["type_a"] * 5
 
     adapter.close()
