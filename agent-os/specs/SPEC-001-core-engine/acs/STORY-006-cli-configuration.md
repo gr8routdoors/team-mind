@@ -4,8 +4,9 @@
 
 ### AC-001: Global Database Path Configuration
 - Given an available MCP server entry point
-- When the user provides a `--db-path` argument globally (e.g. `team-mind-mcp --db-path /custom/path.db start`)
-- Then the server uses that exact path to initialize the `StorageAdapter`
+- When the user provides a `--db-path` argument globally (e.g. `team-mind-mcp --db-path /custom/path start`)
+- Then the server keeps its database, a folder with one file for the system and one for each tenant, at that path (since SPEC-010)
+- And a path whose last part is `database.sqlite` stands for the folder that it is in
 
 ### AC-002: Environment Variable Fallback
 - Given the user has set the `TEAM_MIND_DB_PATH` environment variable

@@ -10,7 +10,8 @@
 ### AC-002: Successful Execution Broadcast
 - Given a valid URI target is provided to the tool parameters
 - When the `ingest_documents` tool is called
-- Then the `IngestionPipeline` dispatches the URIs to all listeners and returns a successful response message
+- Then the `IngestionPipeline` gives each processor that is enabled for the call's semantic types the URIs whose media type it supports
+- And the response counts the items that were stored and those that had nothing new, and names those that were not stored, with the reason (of the files that no plugin takes, only the first ten)
 
 ### AC-003: Graceful Error Handling
 - Given a malformed URI or non-existent file path

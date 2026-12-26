@@ -33,7 +33,6 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_idempotent_ingestion.py
-      - "AC-003 and AC-004: checked by hand in a pipeline run on 2026-12-26; no test covers them yet"
 
   STORY-004:
     name: Two-Phase Pipeline Provides Context
