@@ -97,6 +97,33 @@ async def _ingest_with_declared_type(tmp_path, tenants):
     return storage, page
 
 
+def test_every_path_to_a_file_gives_one_uri(tmp_path):
+    # Given a file, and a linked folder that leads to it
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "a.md").write_text("A")
+    (tmp_path / "link").symlink_to(folder)
+    uri = (folder / "a.md").as_uri()
+
+    # Then each path to it gives the same address
+    for path in ("link/a.md", "folder/../folder/a.md", "link/../folder/a.md"):
+        assert canonical_uri(f"{tmp_path.as_uri()}/{path}") == uri
+    for named in ("folder", "link"):
+        assert ResourceResolver.resolve([(tmp_path / named).as_uri()]) == [uri]
+
+    # And a link to the file keeps its own name
+    link = tmp_path / "b.txt"
+    link.symlink_to(folder / "a.md")
+    assert canonical_uri(link.as_uri()) == link.as_uri()
+
+
+@pytest.mark.parametrize("path", ["circle/a.md", "circle", "a%00b/c.md"])
+def test_a_path_that_leads_nowhere_keeps_its_uri(tmp_path, path):
+    (tmp_path / "circle").symlink_to(tmp_path / "circle")
+    uri = f"{tmp_path.as_uri()}/{path}"
+    assert canonical_uri(uri) == uri
+
+
 @pytest.mark.parametrize(
     ("uri", "whole"),
     [

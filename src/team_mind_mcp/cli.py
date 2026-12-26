@@ -215,7 +215,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
                 and not _is_excluded(path.relative_to(target_path), args.exclude)
             )
         elif target_path.is_file():
-            final_uris.append(target_path.as_uri())
+            final_uris.append(Path(t).absolute().as_uri())
         elif t.startswith("http://") or t.startswith("https://"):
             final_uris.append(t)
         else:

@@ -205,6 +205,30 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
+@pytest.mark.asyncio
+async def test_a_file_is_stored_once_whichever_way_it_is_reached(
+    team_mind, notes, tmp_path
+):
+    # Given a file, a linked folder that leads to it, and a link to the file itself
+    (notes / "keys.md").write_text(KEYS)
+    folder, link = tmp_path / "linked", tmp_path / "link.md"
+    folder.symlink_to(notes)
+    link.symlink_to(notes / "keys.md")
+
+    # When the command and the server ingest it by every path
+    paths = [notes / "keys.md", folder / "keys.md", notes / ".." / notes.name, folder]
+    for path in [*paths, link]:
+        assert team_mind.run("ingest", str(path)).returncode == 0
+    async with team_mind.server() as client:
+        await client.ingest(*paths, link)
+        found = await client.search(KEYS)
+
+    # Then there is one document for the file, and one for the link with its own name
+    addresses = {result["uri"].partition("#")[0] for result in found}
+    assert len(found) == 2
+    assert addresses == {(notes / "keys.md").as_uri(), link.as_uri()}
+
+
 @pytest.mark.parametrize(
     "pattern", ["draft-*", "sea", "sea/*/*.md", "sea/deep", "sea/deep/", "./sea"]
 )

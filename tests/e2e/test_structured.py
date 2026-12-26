@@ -82,6 +82,29 @@ async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 
+async def test_a_record_about_a_file_has_one_address(team_mind, notes, tmp_path):
+    # Given a file with a space in its name, and a linked folder that leads to it
+    page = notes / "my notes.md"
+    page.write_text("Elsewhere")
+    (tmp_path / "linked").symlink_to(notes)
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+
+        # When a record is sent in for each path, one of them unescaped
+        paths = (
+            page.as_uri(),
+            f"file://{page}",
+            f"file://{tmp_path}/linked/{page.name}",
+        )
+        for number, uri in enumerate(paths):
+            record = entry(uri, f"Entry {number}")
+            await client.call("submit_structured", records=[record])
+
+        # Then there is one record, with the last text
+        [found] = await client.search("Entry")
+    assert (found["uri"], found["metadata"]["text"]) == (page.as_uri(), "Entry 2")
+
+
 async def test_a_record_is_read_from_the_stored_copy(team_mind, notes, website):
     # Given records saved under addresses that lead to nothing or to other text
     _, address = website
