@@ -52,6 +52,8 @@ class MyToolPlugin(ToolProvider):
         ...
 ```
 
+Get the adapter again after every `await`: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
+
 `get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
 
 ## Plugin Interfaces

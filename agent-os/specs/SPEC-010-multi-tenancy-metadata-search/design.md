@@ -213,8 +213,9 @@ The pipeline injects the tenant-specific adapter into the bundle before passing 
 
 ```python
 # In IngestionPipeline.ingest():
-adapter = self.tenant_manager.get_adapter(tenant_id)
-bundle.storage = adapter
+with self._tenant_storage(tenant_id) as adapter:  # Held open until the work is done
+    bundle.storage = adapter
+    ...
 
 # Processor uses bundle.storage for all storage operations:
 class MarkdownPlugin(IngestProcessor):
@@ -238,12 +239,13 @@ class MarkdownPlugin(IngestProcessor):
 However, the **ingestion pipeline auto-creates unknown tenants** to support zero-friction use:
 
 ```python
-# In IngestionPipeline.ingest():
+# In IngestionPipeline._tenant_storage():
 try:
-    adapter = self.tenant_manager.get_adapter(tenant_id)
+    self.tenant_manager.get_adapter(tenant_id)
 except ValueError:
     self.tenant_manager.create_tenant(tenant_id)
-    adapter = self.tenant_manager.get_adapter(tenant_id)
+with self.tenant_manager.keep_open(tenant_id) as adapter:
+    yield adapter
 ```
 
 **The rule:**

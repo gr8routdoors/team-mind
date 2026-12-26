@@ -481,7 +481,7 @@ def test_an_adapter_in_use_is_not_closed(two_tenants, monkeypatch):
 
 
 class _SearchesInBetween(IngestProcessor):
-    """Stores a note, but only after a search has visited every tenant."""
+    """Stores a note, but only after others have searched and opened a tenant."""
 
     name = "slow"
     record_types: ClassVar = [
@@ -493,7 +493,8 @@ class _SearchesInBetween(IngestProcessor):
 
     async def process_bundle(self, bundle):
         _best(self._manager)
-        self._manager.get_adapter("globex")
+        self._manager.create_tenant("new")
+        self._manager.get_adapter("new")
         bundle.storage.save_payload(
             uri=bundle.uris[0],
             metadata={},
