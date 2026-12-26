@@ -305,12 +305,7 @@ class PluginRegistry:
 
         if isinstance(plugin, IngestProcessor):
             self._ingest_processors.append(plugin)
-            self._processor_semantic_types[plugin.name] = semantic_types
-            if supported_media_types is not None:
-                self._processor_media_types[plugin.name] = [
-                    normalize_media_type(media_type)
-                    for media_type in supported_media_types
-                ]
+            self.set_processor_types(plugin.name, semantic_types, supported_media_types)
 
         if isinstance(plugin, IngestObserver):
             self._ingest_observers.append(plugin)
@@ -330,6 +325,27 @@ class PluginRegistry:
                         self._submittable_specs[dt.name] = dt
                 self._record_type_catalog.extend(stamped)
                 self._record_types_by_plugin[plugin.name] = stamped
+
+    def set_processor_types(
+        self,
+        plugin_name: str,
+        semantic_types: list[str] | None,
+        supported_media_types: list[str] | None,
+    ) -> None:
+        """Set what a processor receives from the next ingestion on.
+
+        Args:
+            plugin_name: The processor's name.
+            semantic_types: The semantic types it receives, or None for nothing.
+            supported_media_types: The media types it receives, or None for those
+                it declares.
+        """
+        self._processor_semantic_types[plugin_name] = semantic_types
+        self._processor_media_types.pop(plugin_name, None)
+        if supported_media_types is not None:
+            self._processor_media_types[plugin_name] = [
+                normalize_media_type(media_type) for media_type in supported_media_types
+            ]
 
     def unregister(self, plugin_name: str) -> list[str]:
         """Remove a plugin from all internal collections. Returns list of removed tool names."""

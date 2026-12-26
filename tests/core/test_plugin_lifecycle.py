@@ -335,6 +335,140 @@ async def test_duplicate_registration_errors(tmp_path):
     storage.close()
 
 
+@pytest.fixture
+def lifecycle(tmp_path):
+    """The lifecycle plugin of a running Team Mind with no other plugin."""
+    storage = TenantStorageManager(str(tmp_path / "mind"))
+    storage.initialize()
+    registry = PluginRegistry()
+    plugin = LifecyclePlugin(registry, storage)
+    registry.register(plugin)
+    yield plugin
+    storage.close()
+
+
+_PROCESSOR = "team_mind_mcp.test_plugins.SampleIngestProcessor"
+
+
+@pytest.mark.asyncio
+async def test_registering_again_changes_only_the_types_given(lifecycle):
+    """SPEC-008 STORY-003 AC-004: other semantic types need no new installation"""
+    # Given a processor with a semantic type and a media type
+    await lifecycle.call_tool(
+        "register_plugin",
+        {
+            "module_path": _PROCESSOR,
+            "semantic_types": ["designs"],
+            "supported_media_types": ["text/html"],
+        },
+    )
+    [processor] = lifecycle.registry.get_ingest_processors()
+
+    # When it is registered again with one more semantic type
+    [answer] = await lifecycle.call_tool(
+        "register_plugin",
+        {"module_path": _PROCESSOR, "semantic_types": ["designs", "notes"]},
+    )
+
+    # Then the same processor receives that type too, now and after a restart
+    assert json.loads(answer.text) == {
+        "status": "updated",
+        "plugin_name": processor.name,
+        "semantic_types": ["designs", "notes"],
+        "supported_media_types": ["text/html"],
+    }
+    registry = lifecycle.registry
+    assert registry.get_processors_for_semantic_types(["notes"]) == [processor]
+    assert registry.get_media_types(processor) == ["text/html"]
+    [record] = lifecycle.storage.get_enabled_plugin_records()
+    assert record["semantic_types"] == ["designs", "notes"]
+    assert record["supported_media_types"] == ["text/html"]
+
+
+@pytest.mark.asyncio
+async def test_registering_again_changes_the_media_types(lifecycle):
+    # Given a processor that receives web pages
+    await lifecycle.call_tool(
+        "register_plugin",
+        {
+            "module_path": _PROCESSOR,
+            "semantic_types": ["*"],
+            "supported_media_types": ["text/html"],
+        },
+    )
+    [processor] = lifecycle.registry.get_ingest_processors()
+
+    # When it is registered again with another media type
+    await lifecycle.call_tool(
+        "register_plugin",
+        {"module_path": _PROCESSOR, "supported_media_types": ["Text/Plain"]},
+    )
+
+    # Then it receives that one, and still every semantic type
+    assert lifecycle.registry.get_media_types(processor) == ["text/plain"]
+    assert lifecycle.registry.get_processors_for_semantic_types([]) == [processor]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("again", "error"),
+    [
+        ({}, "already registered.$"),
+        ({"semantic_types": ["designs"]}, "already registered.$"),
+        (
+            {"semantic_types": ["notes"], "event_filter": {"plugins": ["markdown"]}},
+            "is not an observer",
+        ),
+    ],
+)
+async def test_registering_again_without_new_types_fails(lifecycle, again, error):
+    """SPEC-006 STORY-004 AC-007: a duplicate registration is an error"""
+    # Given a registered processor
+    first = {"module_path": _PROCESSOR, "semantic_types": ["designs"]}
+    await lifecycle.call_tool("register_plugin", first)
+
+    # When it is registered again with nothing that can change
+    with pytest.raises(ValueError, match=error):
+        await lifecycle.call_tool("register_plugin", {**first, **again})
+
+    # Then it is registered as before
+    [record] = lifecycle.storage.get_enabled_plugin_records()
+    assert record["semantic_types"] == ["designs"]
+
+
+@pytest.mark.asyncio
+async def test_registering_an_observer_again_does_not_change_its_filter(lifecycle):
+    # Given an observer with a filter
+    observer = {"module_path": "team_mind_mcp.test_plugins.SampleObserverPlugin"}
+    given = {"event_filter": {"plugins": ["markdown"]}}
+    await lifecycle.call_tool("register_plugin", {**observer, **given})
+
+    # When it is registered again with another one
+    other = {"event_filter": {"plugins": ["journal"]}}
+    with pytest.raises(ValueError, match="To change its event_filter, unregister it"):
+        await lifecycle.call_tool("register_plugin", {**observer, **other})
+
+    # Then it keeps the first
+    [record] = lifecycle.storage.get_enabled_plugin_records()
+    assert record["event_filter"] == given["event_filter"]
+
+
+@pytest.mark.asyncio
+async def test_a_built_in_plugin_takes_no_new_types(lifecycle):
+    # Given a processor that Team Mind itself registered, as it does with Markdown
+    built_in = sample_plugins.SampleIngestProcessor()
+    lifecycle.registry.register(built_in, semantic_types=["designs"])
+
+    # When it is registered with other types
+    with pytest.raises(ValueError, match="already registered"):
+        await lifecycle.call_tool(
+            "register_plugin", {"module_path": _PROCESSOR, "semantic_types": ["notes"]}
+        )
+
+    # Then nothing is saved that would load it twice at the next start
+    assert lifecycle.storage.get_enabled_plugin_records() == []
+
+
 # --- STORY-005: Plugin Loader & Startup Recovery ---
 
 

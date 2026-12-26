@@ -122,6 +122,24 @@ async def test_content_goes_only_to_plugins_for_its_semantic_type(team_mind, not
         assert [r["metadata"]["chunk"] for r in chunks] == ["Alpha", "Beta"]
 
 
+async def test_a_plugin_can_be_given_other_semantic_types(team_mind, notes):
+    # Given a plugin that handles contracts only
+    (notes / "a.md").write_text("Alpha")
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames", semantic_types=["contracts"])
+
+        # When it is added again for recipes, and the server starts again
+        await client.add_plugin("FileNames", semantic_types=["recipes"])
+    async with team_mind.server() as client:
+        await client.ingest(notes, semantic_types=["contracts"])
+        assert await client.search("Alpha", plugins=["file_names"]) == []
+
+        # Then it receives recipes instead of contracts
+        await client.ingest(notes, semantic_types=["recipes"])
+        names = await client.search("Alpha", plugins=["file_names"])
+        assert [r["metadata"]["name"] for r in names] == ["a.md"]
+
+
 async def test_an_observer_hears_what_was_stored(team_mind, notes, log):
     # Given an observer
     (notes / "a.md").write_text("Alpha")
