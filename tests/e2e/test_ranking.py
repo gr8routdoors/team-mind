@@ -156,8 +156,8 @@ async def test_a_plugin_can_declare_the_starting_score(team_mind):
         assert scores == pytest.approx({"journal://1": 0.6, "journal://2": 0.8})
 
 
-@known_gap("the first feedback replaces the starting score")
-async def test_a_starting_score_still_counts_after_feedback(team_mind, notes):
+@pytest.mark.parametrize("signal", [-2, 0, 3])
+async def test_a_starting_score_still_counts_after_feedback(team_mind, notes, signal):
     # Given a reliable source and an unknown one
     (notes / "rumour.md").write_text("Rumour")
     (notes / "manual.md").write_text("Manual")
@@ -165,12 +165,13 @@ async def test_a_starting_score_still_counts_after_feedback(team_mind, notes):
         await client.ingest(notes / "rumour.md")
         await client.ingest(notes / "manual.md", reliability_hint=1.0)
 
-        # When both get the same neutral feedback
+        # When both get the same feedback
         for record in await client.search("Manual"):
-            await client.rate(record, 0)
+            await client.rate(record, signal)
 
         # Then the reliable one still ranks higher
-        [best, other] = [r for r in await client.by_score() if r["parent_id"]]
+        found = await client.by_score(limit=10)
+        [best, other] = [r for r in found if r["parent_id"]]
         assert texts([best, other]) == ["Manual", "Rumour"]
         assert best["usage_score"] > other["usage_score"]
 

@@ -52,8 +52,10 @@ Three-layer reliability seeding ensures documents enter the knowledge base with 
 
 - `initial_score` sets the starting `usage_score`. It's not a signal — `signal_count` stays 0.
 - Future feedback signals average normally from the seeded starting point.
-- Example: initial_score=0.8, then one +5 signal → `new_score = 0.8 + (5 - 0.8) / 1 = 5.0` (first signal dominates, as expected).
-- Example: initial_score=0.8, then 10 signals of +3 → score converges toward 3.0, gradually overriding the seed.
+- The first signal is added to the seed, and the moving average then applies as usual. After `n` signals the score is their average plus `initial_score / n`. The first sum is held within [-5, +5], so a first signal of +5 leaves nothing of the seed.
+- So of two records with the same feedback, the one with the higher seed never ranks lower.
+- Example: initial_score=0.8, then one +3 signal → `new_score = 0.8 + 3 = 3.8`.
+- Example: initial_score=0.8, then 10 signals of +3 → score is 3.08. It converges toward 3.0, gradually overriding the seed.
 
 ## API Changes
 

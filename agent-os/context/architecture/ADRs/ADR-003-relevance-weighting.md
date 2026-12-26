@@ -46,7 +46,7 @@ new_count = old_count + 1
 new_score = old_score + (signal - old_score) / new_count
 ```
 
-This naturally bounds `usage_score` to the signal range [-5, +5] without artificial clamping. A document with 5000 ratings of +5 followed by one -5 ends up at ≈ 4.998 — the single outlier has proportionally minimal impact. The `doc_weights` table tracks `signal_count` to maintain the running average.
+An average of signals naturally stays within the signal range [-5, +5]. A document with 5000 ratings of +5 followed by one -5 ends up at ≈ 4.998 — the single outlier has proportionally minimal impact. The `doc_weights` table tracks `signal_count` to maintain the running average. The first signal is added to the score that a document starts with (ADR-006), so that score fades with each signal instead of being lost. That sum alone could leave the range, and is held within it.
 
 ### 2. Decay Policy via DoctypeSpec
 
@@ -157,7 +157,7 @@ Sum all signals directly (`score += signal`) and clamp to a range like [-50, +50
 
 **Rejected because:**
 - Unfair to outliers: 5000 signals of +5 then one -5 drops the score to 45 — the single negative voice has disproportionate impact.
-- Cumulative moving average is fairer: the same scenario gives ≈ 4.998, and naturally bounds to [-5, +5] without artificial clamping.
+- Cumulative moving average is fairer: the same scenario gives ≈ 4.998, and an average naturally stays within [-5, +5].
 
 ### 4. Delete instead of tombstone
 

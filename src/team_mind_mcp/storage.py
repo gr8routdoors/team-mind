@@ -54,6 +54,10 @@ class StorageAdapter:
     # The most neighbors that sqlite-vec finds in one search.
     MAX_NEIGHBORS = 4096
 
+    # The range of a feedback signal, which is also the range of a score.
+    MIN_SIGNAL = -5.0
+    MAX_SIGNAL = 5.0
+
     # How much usage_score influences ranking relative to vector distance.
     WEIGHT_INFLUENCE = 0.1
 
@@ -676,6 +680,12 @@ class StorageAdapter:
 
         This naturally bounds usage_score to [-5, +5] (the signal range)
         and gives each signal proportional weight.
+
+        A starting score (``initial_score``) counts too: the first signal is
+        added to it. The averaging then makes it matter less with each signal:
+        after n signals, their average plus 1/n of the starting score. The first
+        sum is held within the signal range as well, which can cut the starting
+        score off.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -691,7 +701,11 @@ class StorageAdapter:
             old_score = row[1]
             old_count = row[2]
             new_count = old_count + 1
-            new_score = old_score + (signal - old_score) / new_count
+            if old_count == 0:
+                new_score = old_score + signal
+            else:
+                new_score = old_score + (signal - old_score) / new_count
+            new_score = max(self.MIN_SIGNAL, min(self.MAX_SIGNAL, new_score))
 
             if tombstone is not None:
                 self._conn.execute(
