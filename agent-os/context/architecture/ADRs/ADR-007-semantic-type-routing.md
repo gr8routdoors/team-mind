@@ -88,7 +88,7 @@ gateway.registry.register(markdown_plugin, semantic_types=["architecture_docs"])
 gateway.registry.register(markdown_plugin)
 ```
 
-**First-run experience:** The CLI loads `~/.team-mind.toml` (TOML format, Python 3.11+ stdlib `tomllib`) to configure compile-time plugin semantic type associations. If no config file exists, a built-in default registers MarkdownPlugin with `semantic_types=["*"]`, providing out-of-the-box markdown ingestion. Users override this by creating `~/.team-mind.toml`.
+**First-run experience:** The CLI loads `~/.team-mind.toml` (TOML format, Python 3.11+ stdlib `tomllib`) to configure compile-time plugin semantic type associations. If no config file exists, a built-in default registers MarkdownPlugin with `semantic_types=["*"]`, providing out-of-the-box markdown ingestion. Users override this by creating `~/.team-mind.toml`. Neither counts any more once the plugin is unregistered at runtime (ADR-005).
 
 ### 3. Media Type as Plugin Capability
 

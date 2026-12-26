@@ -33,7 +33,7 @@ A registered plugin can be in one of two operational states:
 
 **No semantic types = no processing.** Registering a plugin makes it available (its MCP tools are active, its record types are discoverable), but it does not process ingestion until an admin associates semantic types with it.
 
-`["*"]` is the wildcard: the plugin processes all semantic types it has media type capability for. It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides.
+`["*"]` is the wildcard: the plugin processes all semantic types it has media type capability for. It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides, until the plugin is unregistered.
 
 This model ensures that newly installed plugins don't silently process all historical data. Activation is a deliberate, admin-controlled action.
 
