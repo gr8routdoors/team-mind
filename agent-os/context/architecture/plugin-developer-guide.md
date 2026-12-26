@@ -897,7 +897,7 @@ RecordTypeSpec(
 
 - `None` (default) = no decay. Usage score stays at full value forever.
 - A number = half-life in days. After that many days, the effective score is halved.
-- `write_record` copies the value onto the record each time it writes it. If you change the declaration later, a stored record keeps its old half-life until it is written again. Its score and its age stay as they are.
+- `write_record` copies the value onto the record each time it writes it. If you change the declaration later, a stored record keeps its old half-life until it is written again. Its score and its age stay as they are, so an old record can fade a lot at once.
 
 ### How scoring works
 
