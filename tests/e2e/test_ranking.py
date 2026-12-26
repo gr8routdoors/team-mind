@@ -256,7 +256,6 @@ async def test_only_searchable_pieces_are_ranked_by_score(team_mind, notes):
         assert {r["record_type"] for r in found} == {"markdown_chunk"}
 
 
-@known_gap("the tool says it returns 10 results by default and returns 5")
 async def test_the_default_number_of_results_is_the_stated_one(team_mind):
     # Given twelve records
     async with team_mind.server() as client:
@@ -266,7 +265,6 @@ async def test_the_default_number_of_results_is_the_stated_one(team_mind):
         )
 
         # When no limit is given
-        found = await client.by_score()
-
-        # Then ten come back
-        assert len(found) == 10
+        # Then each tool returns as many as its description says
+        assert len(await client.by_score()) == 10
+        assert len(await client.search("Entry")) == 5

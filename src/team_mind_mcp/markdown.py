@@ -29,6 +29,9 @@ __all__ = ["MarkdownPlugin", "_mock_embed", "_content_hash"]
 
 logger = logging.getLogger(__name__)
 
+# How many records semantic_search returns when the caller doesn't say.
+_DEFAULT_LIMIT = 5
+
 
 class MarkdownPlugin(ToolProvider, IngestProcessor):
     """Parses markdown resources, generates embeddings, and exposes semantic search."""
@@ -107,7 +110,10 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         },
                         "limit": {
                             "type": "integer",
-                            "description": "Max results to return.",
+                            "default": _DEFAULT_LIMIT,
+                            "description": (
+                                f"Maximum number of results (default {_DEFAULT_LIMIT})."
+                            ),
                         },
                         "plugins": {
                             "type": "array",
@@ -139,7 +145,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         found = search_tenants(
             self.tenant_manager,
             query,
-            limit=int(arguments.get("limit", 5)),
+            limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
             tenant_ids=arguments.get("tenant_ids"),
             plugins=arguments.get("plugins"),
             record_types=arguments.get("record_types"),

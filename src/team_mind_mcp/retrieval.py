@@ -13,6 +13,9 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 
 _LIVE_SCHEMES = ("file", "http", "https")
 
+# How many records retrieve_documents returns when the caller doesn't say.
+_DEFAULT_LIMIT = 10
+
 # The metadata that holds a whole text.
 _FULL_TEXT_KEYS = (SENT_TEXT, "local_payload")
 
@@ -131,7 +134,10 @@ class DocumentRetrievalPlugin(ToolProvider):
                         "metadata_filters": METADATA_FILTERS_OPTION,
                         "limit": {
                             "type": "integer",
-                            "description": "Maximum number of results (default 10).",
+                            "default": _DEFAULT_LIMIT,
+                            "description": (
+                                f"Maximum number of results (default {_DEFAULT_LIMIT})."
+                            ),
                         },
                         "tenant_ids": TENANT_IDS_OPTION,
                     },
@@ -187,7 +193,7 @@ class DocumentRetrievalPlugin(ToolProvider):
         listed = search_tenants(
             self.tenant_manager,
             None if by_weight else query_text,
-            limit=int(arguments.get("limit", 5)),
+            limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
             tenant_ids=arguments.get("tenant_ids"),
             metadata_filters=arguments.get("metadata_filters"),
         )
