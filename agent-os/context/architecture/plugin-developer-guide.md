@@ -879,7 +879,7 @@ for uri in bundle.uris:
     )
 ```
 
-**Several records per source:** use a parent with segments (see [Working with Segments](#working-with-segments-spec-011)). The parent row sits at the source's own URI, so its context finds it, and it holds a hash of the raw source. That is what lets you skip unchanged sources. This is what MarkdownPlugin does:
+**Several records per source:** use a parent with segments (see [Working with Segments](#working-with-segments-spec-011)). The parent row sits at the source's own URI, so its context finds it, and it holds a hash of the raw source. That is what lets you skip unchanged sources. For a plugin that reads without `await`:
 
 ```python
 from team_mind_mcp.embedding import content_hash
@@ -901,6 +901,8 @@ for uri in bundle.uris:
     # segment, then store source_hash on the parent. The order matters: see
     # "Creating parents and segments".
 ```
+
+> **If your plugin awaits while it reads,** another ingestion of the same source can finish in the meantime, and the context no longer tells the truth. After the last `await`, look up what is stored with `bundle.storage.lookup_existing_docs(uri, self.name, "document_source")` and decide by the `content_hash` and `plugin_version` of those rows. MarkdownPlugin does this, because it waits for web pages.
 
 > **Which hash is it?** For a parent, `previous_content_hash` is whatever you stored on it, so a hash of the raw source works. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the raw source.
 

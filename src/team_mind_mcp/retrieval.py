@@ -1,11 +1,11 @@
 import json
-import urllib.request
 import urllib.parse
 
 from mcp.types import Tool, TextContent
 from team_mind_mcp.embedding import mock_embed
-from team_mind_mcp.file_uris import canonical_uri, path_from_uri
+from team_mind_mcp.file_uris import canonical_uri
 from team_mind_mcp.server import PluginRegistry, ToolProvider
+from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 
 
@@ -147,7 +147,7 @@ class DocumentRetrievalPlugin(ToolProvider):
 
         uri = arguments.get("uri")
         documents = self._find_stored(uri)
-        return [TextContent(type="text", text=self._read(uri, documents))]
+        return [TextContent(type="text", text=await self._read(uri, documents))]
 
     def _get_segments(self, uri: str | None) -> dict:
         """Return the document stored under a URI, with its segments.
@@ -185,7 +185,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             )
         return documents
 
-    def _read(self, uri: str, documents: list[dict]) -> str:
+    async def _read(self, uri: str, documents: list[dict]) -> str:
         """Return the full text of what is stored under a URI.
 
         A stored copy comes first, then the live source. A record that has
@@ -204,7 +204,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             return texts[0]
         for parent in parents:
             if self._has_live_source(parent):
-                return _read_live(parent["uri"])
+                return await _read_live(parent["uri"])
         return json.dumps(documents[0])
 
     def _has_live_source(self, parent: dict) -> bool:
@@ -255,20 +255,14 @@ def without_full_text(records: list[dict]) -> list[dict]:
     ]
 
 
-def _read_live(uri: str) -> str:
+async def _read_live(uri: str) -> str:
     """Read a document from the source it was ingested from.
 
     Raises:
         ValueError: The source can no longer be read.
     """
     try:
-        if uri.startswith("file://"):
-            path = path_from_uri(uri)
-            if not path.exists():
-                raise FileNotFoundError(f"File not found: {path}")
-            return path.read_text(encoding="utf-8")
-        with urllib.request.urlopen(uri) as response:
-            return response.read().decode("utf-8")
+        return await read_source(uri)
     except Exception as e:
         # The gateway turns a ValueError into an MCP error reply.
         raise ValueError(f"Document no longer available at {uri}. Details: {e}") from e

@@ -92,7 +92,7 @@ uv run team-mind-mcp ingest --tenant-id user-123 ./user-docs/
 
 When the server is running, connected AI agents have two ways to add knowledge during a conversation:
 
-- **`ingest_documents`** takes `file://` URIs of local files or directories, or text supplied inline, and lets the enabled plugins process it. (Remote `http(s)` URIs are passed to plugins too, but the bundled Markdown plugin only reads local files.)
+- **`ingest_documents`** takes `file://` URIs of local files or directories, `http(s)` addresses of single pages, or text supplied inline, and lets the enabled plugins process it. (The kind of a web page is told from the end of its address, so the bundled Markdown plugin reads `https://…/guide.md` but not an HTML page.)
 - **`submit_structured`** takes finished records and stores them if they match the JSON Schema of their record type. `list_record_types` shows which types accept them.
 
 ## Building Plugins
