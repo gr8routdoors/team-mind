@@ -389,7 +389,7 @@ class StorageAdapter:
         """Update a document row inside the caller's transaction.
 
         Metadata is always replaced, except for a text that was sent in: the row may
-        hold the only copy, so it stays unless the new metadata has a
+        hold the only copy, so it stays unless the new metadata has a text as its
         ``local_payload``. An envelope field given as None keeps its stored value.
         """
         if self._conn is None:
@@ -409,7 +409,8 @@ class StorageAdapter:
             "SELECT json_extract(metadata, ?) FROM documents WHERE id = ?",
             (f"$.{SENT_TEXT}", doc_id),
         ).fetchone()
-        if sent_text is not None and "local_payload" not in metadata:
+        keeps_its_own = isinstance(metadata.get("local_payload"), str)
+        if sent_text is not None and not keeps_its_own:
             metadata = {**metadata, SENT_TEXT: sent_text}
 
         self._conn.execute(
@@ -1280,6 +1281,21 @@ class StorageAdapter:
                 "WHERE id = ?",
                 (f"$.{SENT_TEXT}", text, stored[0][0]),
             )
+
+    def read_root_metadata(self, uri: str, plugin: str) -> list[tuple[int, str]]:
+        """Return the id and metadata of each document that a plugin has under a URI.
+
+        A text that was sent in is left out, so what is returned changes only when
+        the plugin writes.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        return self._conn.execute(
+            "SELECT id, json_remove(metadata, ?) "
+            "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
+            "WHERE uri = ? AND plugin = ? AND parent_id IS NULL ORDER BY id",
+            (f"$.{SENT_TEXT}", uri, plugin),
+        ).fetchall()
 
     def _has_sent_text(self, uri: str) -> bool:
         """Whether any record under the URI holds a text that was sent in."""
