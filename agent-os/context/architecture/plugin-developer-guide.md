@@ -1274,7 +1274,7 @@ Removing a piece and adding a similar one looks the same as an edit, for example
 
 A segment that was never rated or hidden has no feedback to keep, so it takes the starting score of the new ingestion. The age that decay counts from starts again for every new segment.
 
-`restore_feedback` also makes the old segment's `feedback_log` entries point to the new one. The entries of a segment without a match keep its old `doc_id`.
+`restore_feedback` also makes the old segment's `feedback_log` entries point to the new one, also when that belongs to a document with another URI. The entries of a segment without a match keep its old `doc_id`.
 
 MarkdownPlugin does this for its paragraphs.
 

@@ -999,7 +999,16 @@ class StorageAdapter:
             if not updated.rowcount:
                 raise ValueError(f"No weight entry for doc_id={doc_id}")
             self._conn.execute(
-                "UPDATE feedback_log SET doc_id = ? WHERE doc_id = ?",
+                """
+                UPDATE feedback_log
+                SET (doc_id, uri) = (
+                    SELECT d.id, COALESCE(p.uri, d.uri)
+                    FROM documents d
+                    LEFT JOIN documents p ON p.id = d.parent_id
+                    WHERE d.id = ?
+                )
+                WHERE doc_id = ?
+                """,
                 (doc_id, feedback["doc_id"]),
             )
 

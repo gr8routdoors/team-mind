@@ -170,8 +170,9 @@ CREATE TABLE feedback_log (
 ```
 
 - The score never reads this table.
+- `doc_id` and `uri` have an index each.
 - A segment's entry has the URI of its parent, because the URI of a segment can change with every edit of the document.
-- An entry has no foreign key and outlives its record. When a re-ingested document gives the feedback of an old segment to a new one (`restore_feedback`), the entries get the `doc_id` of the new one.
+- An entry has no foreign key and outlives its record. When a re-ingested document gives the feedback of an old segment to a new one (`restore_feedback`), the entries get the `doc_id` of the new one, and the `uri` of its document.
 - A database from before this table gets it, empty, the next time it is opened.
 
 ## Composite Scoring Formula

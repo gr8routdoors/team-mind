@@ -197,6 +197,21 @@ async def test_feedback_outlives_its_record(manager_with_doc):
 
 
 @pytest.mark.asyncio
+async def test_feedback_is_found_under_the_uri_as_it_is_stored(manager_with_doc):
+    # Given a rated record whose URI an older version stored as it was given
+    mgr, adapter, _ = manager_with_doc
+    uri = "file:///my page.md"
+    doc_id = adapter.save_payload(uri, {}, [0.1] * 768, "p", "t")
+    adapter.update_weight(doc_id, 2, reason="right")
+
+    # When the feedback is listed with that spelling
+    listed = await list_feedback(FeedbackPlugin(mgr), uri=uri)
+
+    # Then it is found
+    assert [entry["reason"] for entry in listed] == ["right"]
+
+
+@pytest.mark.asyncio
 async def test_feedback_is_kept_in_its_tenant(manager_with_doc):
     # Given a record in the default tenant that is rated, and another tenant
     mgr, _, doc_id = manager_with_doc
