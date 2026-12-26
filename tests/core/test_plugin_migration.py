@@ -117,7 +117,7 @@ async def test_semantic_search_accepts_filters(tmp_path, tenants):
     )
     results_multi = json.loads(response_multi[0].text)
     plugins_found = {r["plugin"] for r in results_multi}
-    assert "markdown_plugin" in plugins_found
+    assert plugins_found == {"markdown_plugin", "other_plugin"}
 
     storage.close()
 

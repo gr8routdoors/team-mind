@@ -256,45 +256,22 @@ def test_context_built_for_existing_uri(tmp_path):
     storage.close()
 
 
-def test_version_changed_context(tmp_path):
-    """AC-005: Version Changed Context"""
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
-
-    storage.save_payload(
-        "file:///doc.md",
-        {},
-        [0.1] * 768,
-        plugin="p",
-        record_type="t",
-        content_hash="h",
-        plugin_version="1.0.0",
-    )
-
-    existing = storage.lookup_existing_docs("file:///doc.md", "p", "t")
-    prev_version = existing[0]["plugin_version"]
-
-    # Simulate version comparison
-    current_version = "2.0.0"
-    assert prev_version != current_version
-    storage.close()
-
-
 # --- STORY-004: Pipeline Provides Context ---
 
 
 class _ContextTrackingProcessor(IngestProcessor):
-    def __init__(self):
+    def __init__(self, name: str = "context_tracker", version: str = "1.0.0"):
+        self._name = name
+        self._version = version
         self.received_contexts: dict = {}
 
     @property
     def name(self) -> str:
-        return "context_tracker"
+        return self._name
 
     @property
     def version(self) -> str:
-        return "1.0.0"
+        return self._version
 
     @property
     def record_types(self) -> list[RecordTypeSpec]:
@@ -363,6 +340,60 @@ async def test_context_flags_update_vs_new(tmp_path):
 
     assert proc.received_contexts[existing_f.as_uri()].is_update is True
     assert proc.received_contexts[new_f.as_uri()].is_update is False
+
+
+async def _contexts_of_stored_page(tmp_path, stored_by: str, *processors):
+    """Ingest a page that version 1.0.0 of one plugin has stored before."""
+    page = tmp_path / "page.md"
+    page.write_text("content")
+    storage = StorageAdapter(str(tmp_path / "test.db"))
+    storage.initialize()
+    stored = storage.save_payload(
+        page.as_uri(),
+        {},
+        [0.1] * 768,
+        plugin=stored_by,
+        record_type="tracked_type",
+        content_hash="old",
+        plugin_version="1.0.0",
+    )
+    registry = PluginRegistry()
+    for processor in processors:
+        registry.register(processor, semantic_types=["*"])
+    await IngestionPipeline(registry, storage=storage).ingest([page.as_uri()])
+    storage.close()
+    return stored, [p.received_contexts[page.as_uri()] for p in processors]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("version", "changed"), [("1.0.0", False), ("2.0.0", True)])
+async def test_version_changed_context(tmp_path, version, changed):
+    """STORY-003 AC-005: Version Changed Context"""
+    # Given a page that version 1.0.0 of a plugin stored
+    # When this version of the plugin gets the page
+    processor = _ContextTrackingProcessor(version=version)
+    _, [context] = await _contexts_of_stored_page(tmp_path, processor.name, processor)
+
+    # Then its context says whether the version changed
+    assert context.plugin_version_changed is changed
+    assert context.previous_plugin_version == "1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_each_processor_gets_its_own_history(tmp_path):
+    """AC-003: Context Scoped Per Plugin"""
+    # Given a page that only one of two plugins has stored
+    knows = _ContextTrackingProcessor(name="knows")
+    new = _ContextTrackingProcessor(name="new")
+
+    # When both get the page
+    stored, [known, fresh] = await _contexts_of_stored_page(
+        tmp_path, "knows", knows, new
+    )
+
+    # Then the one sees its earlier record, and the other sees none
+    assert (known.is_update, known.previous_doc_ids) == (True, [stored])
+    assert (fresh.is_update, fresh.previous_doc_ids) == (False, [])
 
 
 @pytest.mark.asyncio

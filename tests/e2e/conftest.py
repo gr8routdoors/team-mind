@@ -27,7 +27,7 @@ from mcp.client.stdio import stdio_client
 SOURCE = Path(__file__).resolve().parents[2] / "src"
 SAMPLE_PLUGINS = Path(__file__).parent / "plugins"
 PATIENCE = timedelta(seconds=60)
-CLI = [sys.executable, "-m", "team_mind_mcp.cli"]
+CLI = (sys.executable, "-m", "team_mind_mcp.cli")
 
 
 @dataclass
@@ -108,11 +108,12 @@ class TeamMind:
     data_dir: Path
     env: dict[str, str]
     db_name: str = "database.sqlite"
+    command: tuple[str, ...] = CLI
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run the command line and wait for it to finish."""
         return subprocess.run(
-            [*CLI, *self._db_path, *args],
+            [*self.command, *self._db_path, *args],
             capture_output=True,
             text=True,
             env=self.env,
@@ -123,7 +124,9 @@ class TeamMind:
     async def server(self) -> AsyncIterator[Client]:
         """Start the server and connect to it; leaving the block stops it."""
         params = StdioServerParameters(
-            command=CLI[0], args=[*CLI[1:], *self._db_path, "start"], env=self.env
+            command=self.command[0],
+            args=[*self.command[1:], *self._db_path, "start"],
+            env=self.env,
         )
         failure: Exception | None = None
         async with (
