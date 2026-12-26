@@ -427,7 +427,7 @@ The schema describes the **`metadata` sub-document (the payload) 1:1** — nothi
 #   plugin_version, content_hash, vector, tenant
 ```
 
-An unknown payload field is accepted unless your schema sets `"additionalProperties": false`.
+An unknown payload field is accepted unless your schema sets `"additionalProperties": false` (only `_sent_text` is always refused by `submit_structured`).
 
 For `submittable` record types the registration guard actively rejects a schema that declares any of these envelope fields as a property, and rejects a second declaration of the same submittable record type (one declarer per submittable `record_type`).
 
