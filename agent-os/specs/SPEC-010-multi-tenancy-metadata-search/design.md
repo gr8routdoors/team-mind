@@ -2,7 +2,7 @@
 
 ## Overview
 
-Introduces required multi-tenancy via per-tenant SQLite database sharding and metadata search filters on the query path. Each tenant gets its own database file; a global `system.sqlite` holds the plugin registry and tenant directory. The `semantic_search` tool becomes the single composable query surface for vector similarity, metadata filtering, tenant scoping, and weight ranking. Cross-tenant queries use scatter-gather across shards.
+Introduces required multi-tenancy via per-tenant SQLite database sharding and metadata search filters on the query path. Each tenant gets its own database file; a global `system.sqlite` holds the plugin registry and tenant directory. The `semantic_search` and `retrieve_documents` tools combine vector similarity, metadata filtering, tenant scoping, and weight ranking. Cross-tenant queries use scatter-gather across shards.
 
 ## Design Amendments (vs Original Spec)
 
@@ -23,15 +23,16 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
 | TenantStorageManager | Storage | **New** — Manages per-tenant databases, scatter-gather, tenant lifecycle. |
 | system.sqlite | Storage | **New** — Global database for `registered_plugins` and `tenants` tables. |
 | Per-tenant data.sqlite | Storage | **New** — Per-tenant `documents`, `vec_documents`, `doc_weights`. |
-| StorageAdapter | Storage | **Unchanged** — Operates on a single database. No `tenant_id` parameters. |
-| StorageAdapter.retrieve_by_vector_similarity | Storage | **Extended** — `metadata_filters` parameter, optional `target_vector`. |
+| StorageAdapter | Storage | Operates on a single database. No `tenant_id` parameters. |
+| StorageAdapter.retrieve_by_vector_similarity | Storage | **Extended** — `metadata_filters` parameter. |
+| StorageAdapter.retrieve_by_weight | Storage | **New** — Retrieval without a vector, ranked by weight, with the same filters. |
 | IngestionBundle | Data Model | **Extended** — `tenant_id: str` field (default `"default"`) for routing. `storage: StorageAdapter` field injected by pipeline. |
 | IngestionEvent | Data Model | **Extended** — `tenant_id: str` field for observer awareness. |
 | IngestionPipeline.ingest | Event Loop | **Extended** — `tenant_id: str = "default"` parameter, routes to shard. |
 | MarkdownPlugin | Plugin | **Updated** — Ingestion uses `bundle.storage` instead of `self.storage`. The constructor takes `TenantStorageManager`, because `semantic_search` reads every tenant. |
 | IngestionPlugin | Plugin | **Updated** — `tenant_id` parameter on `ingest_documents` tool. |
 | semantic_search tool | Plugin (Markdown) | **Extended** — `tenant_ids` and `metadata_filters` parameters, optional `query`. |
-| FeedbackPlugin | Plugin | **Updated** — Constructor takes `TenantStorageManager` instead of `StorageAdapter`. `call_tool` resolves adapter from `tenant_id` in tool arguments via `self.tenant_manager.get_adapter(arguments["tenant_id"])`. `provide_feedback` tool schema gains required `tenant_id`. |
+| FeedbackPlugin | Plugin | **Updated** — Constructor takes `TenantStorageManager` instead of `StorageAdapter`. `call_tool` resolves the adapter from the `tenant_id` argument via `get_adapter`. `provide_feedback` tool schema gains required `tenant_id`. |
 | CLI | Entry Point | **Extended** — `--tenant-id` flag on ingest subcommand. |
 
 ## Data Model
@@ -87,15 +88,17 @@ CREATE TABLE documents (
     content_hash TEXT,
     plugin_version TEXT DEFAULT '0.0.0',
     semantic_type TEXT NOT NULL DEFAULT '',
-    media_type TEXT NOT NULL DEFAULT ''
+    media_type TEXT NOT NULL DEFAULT '',
+    parent_id INTEGER REFERENCES documents(id)  -- SPEC-011
 );
 
--- Indexes (same as current, no tenant_id)
+-- Indexes (no tenant_id)
 CREATE INDEX idx_documents_plugin ON documents(plugin);
 CREATE INDEX idx_documents_record_type ON documents(record_type);
 CREATE INDEX idx_documents_plugin_record_type ON documents(plugin, record_type);
 CREATE INDEX idx_documents_uri_plugin_record_type ON documents(uri, plugin, record_type);
 CREATE INDEX idx_documents_semantic_type ON documents(semantic_type);
+CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 
 CREATE VIRTUAL TABLE vec_documents USING vec0(
     id INTEGER PRIMARY KEY,
@@ -123,7 +126,8 @@ class TenantStorageManager:
 
     def __init__(self, base_path: str):
         self.base_path = base_path           # e.g., ~/.team-mind/
-        self._adapters: dict[str, StorageAdapter] = {}
+        self._adapters: OrderedDict[str, StorageAdapter] = OrderedDict()
+        self._in_use: Counter[str] = Counter()
         self._system_conn: sqlite3.Connection | None = None
 
     def initialize(self) -> None:
@@ -136,9 +140,13 @@ class TenantStorageManager:
         Raises ValueError if tenant is not registered in system.sqlite.
         """
 
+    def keep_open(self, tenant_id: str) -> Iterator[StorageAdapter]:
+        """Context manager: lend an adapter, and don't evict it until the end."""
+
     def create_tenant(self, tenant_id: str, metadata: dict | None = None) -> None:
         """Register a new tenant in system.sqlite. Creates tenant directory
-        and data.sqlite on first access (lazy)."""
+        and data.sqlite on first access (lazy). Raises InvalidTenantIdError
+        if the id can't name a folder of its own."""
 
     def list_tenants(self) -> list[dict]:
         """List all registered tenants from system.sqlite."""
@@ -157,7 +165,8 @@ class TenantStorageManager:
         are collected, tenant_id injected into each result dict, sorted by
         sort_key, and trimmed to limit.
 
-        When tenant_ids is None, queries all registered tenants.
+        When tenant_ids is None, queries all registered tenants. One that
+        isn't registered is skipped with a warning.
 
         sort_descending:
           - False (default): ascending sort — correct for distance-based
@@ -197,18 +206,18 @@ class TenantStorageManager:
 
 ### How processors get the tenant-specific adapter
 
-Processors (e.g., MarkdownPlugin) currently hold `self.storage: StorageAdapter` set at init time. With tenant sharding, a single plugin instance needs to write to different shards per-bundle.
+A single processor instance (e.g., MarkdownPlugin) writes to different shards per bundle, so it holds no adapter of its own.
 
 **Mechanism: `IngestionBundle` carries the adapter.**
 
 ```python
 @dataclass
 class IngestionBundle:
-    uris: list[str]
-    semantic_types: list[str]
+    uris: List[str]
+    semantic_types: list[str] = field(default_factory=list)
     tenant_id: str = "default"
-    storage: StorageAdapter | None = None  # Injected by pipeline
-    # ... existing fields ...
+    storage: "StorageAdapter | None" = None  # Injected by pipeline
+    # More fields: see IngestionBundle in ingestion.py
 ```
 
 The pipeline injects the tenant-specific adapter into the bundle before passing it to processors:
@@ -216,23 +225,22 @@ The pipeline injects the tenant-specific adapter into the bundle before passing 
 ```python
 # In IngestionPipeline.ingest():
 with self._tenant_storage(tenant_id) as adapter:  # Held open until the work is done
-    bundle.storage = adapter
+    proc_bundle = IngestionBundle(..., tenant_id=tenant_id, storage=adapter)
     ...
 
 # Processor uses bundle.storage for all storage operations:
-class MarkdownPlugin(IngestProcessor):
-    def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        storage = bundle.storage  # Tenant-specific adapter
-        storage.save_payload(uri=..., metadata=..., vector=..., ...)
+class MarkdownPlugin(ToolProvider, IngestProcessor):
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        ...
+        parent_id = bundle.storage.save_parent(uri=..., ...)  # Tenant-specific adapter
+        write_record(bundle.storage, "markdown_chunk", ..., parent_id=parent_id)
 ```
 
 **Why bundle, not constructor:**
 - A single plugin instance is registered once but processes bundles for many tenants.
 - Changing constructors would require re-instantiating plugins per tenant or injecting TenantStorageManager into every plugin.
 - The bundle is the natural per-invocation context — it already carries URIs, semantic_types, and tenant_id.
-- **No changes to the processor interface or constructor.** Processors just read `bundle.storage` instead of `self.storage`.
-
-**Migration:** Existing processors that use `self.storage` need a one-line change to use `bundle.storage`. Since there's no backward compatibility concern, this is mechanical.
+- **The processor interface has no storage in it.** Processors read `bundle.storage`. A plugin whose tools read stored data, such as MarkdownPlugin with `semantic_search`, takes the `TenantStorageManager` in its constructor for that.
 
 ### Tenant auto-creation on ingestion
 
@@ -253,42 +261,50 @@ with self.tenant_manager.keep_open(tenant_id) as adapter:
 **The rule:**
 - `get_adapter()` alone: strict — raises for unknown tenants. Callers must explicitly create tenants first.
 - `IngestionPipeline.ingest()`: auto-creates — passing `tenant_id="user-123"` just works. The pipeline handles registration transparently.
-- `semantic_search` with unknown tenant_id: returns empty results (shard doesn't exist). No error — querying a nonexistent tenant is not an error condition.
+- `semantic_search` with an unknown tenant_id: returns empty results for it, with a warning in the log. Querying a nonexistent tenant is not an error.
 
 This means a caller can do `ingest(uris, tenant_id="user-123")` without pre-registering "user-123". The pipeline creates the tenant entry in `system.sqlite` and initializes the shard on first use.
 
 ### StorageAdapter changes
 
-`StorageAdapter` is **unchanged** in its method signatures — no `tenant_id` parameter anywhere. It continues to operate on a single database file.
+`StorageAdapter` operates on a single database file, and no method has a `tenant_id` parameter. It has `metadata_filters` and `retrieve_by_weight`, described under Query Model.
 
-The only change: `StorageAdapter.initialize()` no longer creates the `registered_plugins` table. Plugin registry is managed by `TenantStorageManager` on `system.sqlite`.
+`StorageAdapter.initialize()` doesn't create the `registered_plugins` table. Plugin registry is managed by `TenantStorageManager` on `system.sqlite`.
 
 ## Query Model
 
-### retrieve_by_vector_similarity — metadata filters and optional vector
+### retrieve_by_vector_similarity and retrieve_by_weight
 
-`StorageAdapter.retrieve_by_vector_similarity` gains metadata filters and optional vector. No tenant parameters — it operates within one shard.
+`StorageAdapter` has one method for a search with a vector and one for a search without. Both take the same filters. Neither has tenant parameters, because each operates within one shard.
 
 ```python
 def retrieve_by_vector_similarity(
     self,
-    target_vector: list[float] | None = None,  # CHANGED — now optional
+    target_vector: list[float],
     limit: int = 5,
     plugins: list[str] | None = None,
     record_types: list[str] | None = None,
     metadata_filters: dict[str, str | float | bool] | None = None,  # NEW
 ) -> list[dict]:
+
+def retrieve_by_weight(                                             # NEW
+    self,
+    limit: int = 5,
+    plugins: list[str] | None = None,
+    record_types: list[str] | None = None,
+    metadata_filters: dict[str, str | float | bool] | None = None,
+) -> list[dict]:
 ```
 
 **Metadata filtering:** Each entry in `metadata_filters` becomes a WHERE clause:
 ```sql
-AND json_extract(d.metadata, '$.interest_category') = ?
-AND json_extract(d.metadata, '$.league') = ?
+AND (json_type(d.metadata, '$.league') IN ('text')
+     AND json_extract(d.metadata, '$.league') = ?)
 ```
 
-The field's JSON type is compared too, so `1`, `true` and `"1"` are three different values.
+The field's JSON type is compared too, so `1`, `true` and `"1"` are three different values. For a boolean, the type alone says the value.
 
-**Optional vector:** When `target_vector` is `None`, skip the KNN step entirely. Query documents directly from the `documents` table, ranked by composite weight score:
+**Without a vector:** `retrieve_by_weight` has no KNN step. It queries the `documents` table directly, ranked by composite weight score:
 
 ```sql
 SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata,
@@ -298,15 +314,16 @@ SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata,
             WHEN w.decay_half_life_days IS NOT NULL
                  AND w.decay_half_life_days > 0
             THEN POWER(0.5,
-                 (JULIANDAY('now') - JULIANDAY(w.created_at))
+                 (JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
                  / w.decay_half_life_days)
             ELSE 1.0
           END
-       ) AS weight_rank
+       ) AS weight_rank,
+       d.parent_id
 FROM documents d
 JOIN doc_weights w ON d.id = w.doc_id  -- a parent document has no weight
 WHERE COALESCE(w.tombstoned, 0) = 0
-  AND json_extract(d.metadata, '$.interest_category') = ?
+  -- then the conditions for plugins, record types and metadata
 ORDER BY weight_rank DESC
 LIMIT ?
 ```
@@ -317,7 +334,7 @@ LIMIT ?
 
 | Vector | Metadata | Behavior |
 |--------|----------|----------|
-| yes | omitted | Current behavior — KNN within shard. |
+| yes | omitted | KNN within shard. |
 | yes | set | KNN over the records in the shard that match the metadata. |
 | no | set | Pure metadata query within shard, ranked by weight. |
 | no | omitted | All non-tombstoned records in shard, ranked by weight. A parent document isn't one of them. |
@@ -333,7 +350,7 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
         "properties": {
             "query": {
                 "type": "string",
-                "description": "Search query text. Optional — omit for pure metadata/weight-ranked retrieval."
+                "description": "The search query text. Leave it out to rank the records by their score."
             },
             "limit": {"type": "integer", "default": 5},
             "plugins": {"type": "array", "items": {"type": "string"}},
@@ -341,15 +358,14 @@ Tenant scoping is orthogonal — the caller chooses which shard(s) to query via 
             "tenant_ids": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Tenant IDs to search within. Omit to search all tenants."
+                "description": "Search these tenants only (default: all tenants)."
             },
             "metadata_filters": {
                 "type": "object",
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
                 "description": "Return only records whose metadata has each of these fields with exactly this value. Field names can hold letters, digits and underscores."
             }
-        },
-        "required": []
+        }
     }
 }
 ```
@@ -372,18 +388,19 @@ Without a `query`, results are ranked by weight. An empty `query` is an error, b
     "inputSchema": {
         "properties": {
             "uris": {"type": "array", "items": {"type": "string"}},
+            "documents": {"type": "array", "items": {...}},  # Texts sent by value (SPEC-012)
             "semantic_types": {"type": "array", "items": {"type": "string"}},
             "reliability_hint": {"type": "number", "minimum": 0.0, "maximum": 1.0},
             "tenant_id": {
                 "type": "string",
-                "default": "default",
-                "description": "Tenant ID for data isolation. Defaults to 'default'."
+                "description": "Tenant to ingest documents into (default: 'default')."
             }
-        },
-        "required": ["uris"]
+        }
     }
 }
 ```
+
+The full schema is in `ingestion_plugin.py`. It requires nothing by itself, but a call without any item in `uris` or `documents` is an error.
 
 ### provide_feedback MCP tool
 
@@ -398,8 +415,7 @@ Without a `query`, results are ranked by weight. An empty `query` is an error, b
             "tombstone": {"type": "boolean"},
             "tenant_id": {
                 "type": "string",
-                "default": "default",
-                "description": "Tenant that owns the document."
+                "description": "Tenant that owns the document: the tenant_id of the search result."
             }
         },
         "required": ["doc_id", "signal", "tenant_id"]
@@ -412,7 +428,7 @@ Without a `query`, results are ranked by weight. An empty `query` is an error, b
 ### CLI extension
 
 ```
-team-mind ingest --tenant-id user-123 --semantic-type travel_preferences /path/to/data
+team-mind-mcp ingest --tenant-id user-123 --semantic-type travel_preferences /path/to/data
 ```
 
 `--tenant-id` defaults to `"default"` when not specified.
@@ -426,10 +442,12 @@ async def ingest(
     semantic_types: list[str] | None = None,
     reliability_hint: float | None = None,
     tenant_id: str = "default",
+    contents: dict[str, str] | None = None,
+    declared_media_types: dict[str, str] | None = None,
 ) -> IngestionBundle | None:
 ```
 
-The pipeline uses `tenant_id` to get the correct `StorageAdapter` from `TenantStorageManager` (auto-creating the tenant if unregistered), injects it into `bundle.storage`, then passes the bundle to processors. Processors use `bundle.storage` — they don't know about tenants.
+The pipeline uses `tenant_id` to get the correct `StorageAdapter` from `TenantStorageManager` (auto-creating the tenant if unregistered), injects it into `bundle.storage`, then passes the bundle to processors. Processors use `bundle.storage` and needn't know about tenants.
 
 ## Pipeline Flow
 
@@ -442,10 +460,10 @@ The pipeline uses `tenant_id` to get the correct `StorageAdapter` from `TenantSt
 3. Pipeline gets adapter: tenant_manager.get_adapter("user-123")
 4. IngestionBundle created with tenant_id="user-123", storage=adapter
 5. Pipeline routes to processors by semantic type (unchanged)
-6. For each URI, _build_contexts() uses bundle.storage:
-   bundle.storage.lookup_existing_docs(uri, plugin, record_type)
+6. For each processor and URI, _build_contexts() uses the adapter:
+   storage.lookup_existing_docs(uri, plugin, record_type)
 7. Processor uses bundle.storage for writes:
-   bundle.storage.save_payload(uri=..., metadata=..., vector=...)
+   write_record(bundle.storage, record_type, payload, uri, bundle.tenant_id, spec=...)
 8. IngestionEvent emitted with tenant_id="user-123"
 9. Observers receive event, can filter/react by tenant
 ```
@@ -503,18 +521,18 @@ Note on sort direction:
 - `IngestionPipeline.ingest()` gains `tenant_id: str = "default"` parameter.
 - Pipeline auto-creates unregistered tenants on ingestion (try/create/retry pattern).
 - Pipeline injects tenant-specific `StorageAdapter` into `bundle.storage`.
-- Processors use `bundle.storage` instead of `self.storage` — no constructor changes.
+- Processors use `bundle.storage` instead of `self.storage`.
 - *Stories:* STORY-003
 
 ### Task 4: Metadata Search Filters
 - Add `metadata_filters` parameter to `retrieve_by_vector_similarity`.
-- Generate `json_extract(d.metadata, '$.key') = ?` clauses for each filter.
+- Generate a clause for each filter that compares the value (`json_extract`) and its type (`json_type`).
 - Apply the filters before KNN, so that no matching record is out of reach.
 - *Stories:* STORY-004
 
 ### Task 5: Optional Vector Query (Weight-Ranked Retrieval)
-- Make `target_vector` optional in `retrieve_by_vector_similarity`.
-- When `None`, query `documents` table directly (no `vec_documents` join).
+- Add `retrieve_by_weight`, which takes the same filters and no vector.
+- Query `documents` table directly (no `vec_documents` join).
 - Rank by composite weight score descending.
 - *Stories:* STORY-005
 

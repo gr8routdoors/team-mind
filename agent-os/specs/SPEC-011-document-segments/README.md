@@ -10,7 +10,7 @@ Introduces a formal parent-child relationship on the `documents` table via a `pa
 - `parent_id INTEGER REFERENCES documents(id)` column on the `documents` table.
 - `save_parent()` storage method for creating parent documents (no vector, no weight).
 - `parent_id` parameter on `save_payload()` for linking segments to parents.
-- `parent_id` included in search results from `retrieve_by_vector_similarity`.
+- `parent_id` included in results from `retrieve_by_vector_similarity` and `retrieve_by_weight`.
 - `get_document_with_segments()` storage method for parent/sibling navigation.
 - Aggregate parent scoring computed at query time (AVG of children's usage_score).
 - Cascade delete: `delete_by_uri` on a parent also deletes child segments.
@@ -23,7 +23,7 @@ Introduces a formal parent-child relationship on the `documents` table via a `pa
 
 **Out of scope:**
 - Parent-level vector embeddings (composite/summary vectors) — deferred, may add later.
-- Nested segments (segments of segments) — one level of hierarchy only.
+- Nested segments (segments of segments). One level of hierarchy is the convention; storage checks only that the parent exists.
 - Segment-aware EventFilter on observers — future enhancement.
 - Permission gating on parent/segment access — future, tied to SPEC-010 tenant permissions.
 

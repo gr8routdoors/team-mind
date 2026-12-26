@@ -71,9 +71,9 @@ def write_record(
     """
 ```
 
-**Validation is universal, for free.** Because `write_record` is the one write path, *every* record — pushed externally via `submit_structured` **or** written by a plugin refining raw input — is validated against its record type's published schema. Every record type has an enforced schema, so no path can write garbage, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no weight row: the plugin validates its payload with `validate_record` and stores it with `save_parent`. Both the framework (push) and any plugin (raw/meta) call `write_record` — a single, evolvable, self-validating write contract.
+**Validation is universal, for free.** Because everything that ships writes through `write_record`, *every* record — pushed externally via `submit_structured` **or** written by a plugin refining raw input — is validated against its record type's published schema. Every record type has a schema, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no weight row: the plugin validates its payload with `validate_record` and stores it with `save_parent`. The storage methods below `write_record` validate nothing, so a plugin that calls `save_payload` itself bypasses the check. Both the framework (push) and any plugin (raw/meta) call `write_record` — a single, evolvable, self-validating write contract.
 
-**Enforcement is mandatory — no opt-out.** Every record type declares a JSON Schema and every write is validated. We are pre-release with no published plugins, so there is no legacy to grandfather; and MongoDB's `$jsonSchema` will enforce at the store anyway, so enforcing at the framework now avoids a jarring change for future adopters. Registration **rejects a record type whose schema is missing, empty, invalid, or not `"type": "object"` at its root** (a bare property map is legal JSON Schema that validates nothing). The existing MarkdownPlugin is brought into compliance as part of this spec (real schemas; `metadata` aligned to payload-only). `submittable` is a *separate* axis — it controls only external push exposure, not whether validation happens.
+**Enforcement is mandatory — no opt-out.** Every record type declares a JSON Schema and every `write_record` call validates against it. We are pre-release with no published plugins, so there is no legacy to grandfather; and MongoDB's `$jsonSchema` will enforce at the store anyway, so enforcing at the framework now avoids a jarring change for future adopters. Registration **rejects a record type whose schema is missing, empty, invalid, or not `"type": "object"` at its root** (a bare property map is legal JSON Schema that validates nothing). The existing MarkdownPlugin is brought into compliance as part of this spec (real schemas; `metadata` aligned to payload-only). `submittable` is a *separate* axis — it controls only external push exposure, not whether validation happens.
 
 ## Embedding on the push path
 
@@ -133,7 +133,7 @@ Two batch semantics, decided and fixed (for ADR-011):
 class RecordTypeSpec:
     name: str
     description: str
-    schema: dict = field(default_factory=dict)     # MANDATORY JSON Schema — enforced on every write
+    schema: dict = field(default_factory=dict)     # MANDATORY JSON Schema — enforced by write_record
     plugin: str = ""
     decay_half_life_days: float | None = None
     default_reliability: float | None = None        # existing — middle rung of the reliability ladder
@@ -141,7 +141,7 @@ class RecordTypeSpec:
     embed_source: list[str] | None = None            # NEW — field path(s) to vectorize; None = metadata-only
 ```
 
-`schema` is a **mandatory** JSON Schema, enforced on **every** write regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema and a `default_reliability` outside 0.0 to 1.0 for every record type. For `submittable` ones it also rejects envelope-field declarations. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
+`schema` is a **mandatory** JSON Schema, enforced on **every** `write_record` call regardless of `submittable`. It describes the `metadata` sub-document (payload) only and must not declare envelope fields (`id`, `uri`, `plugin`, `content_hash`, `vector`, `tenant`). A registration guard rejects a missing, invalid or non-object schema and a `default_reliability` outside 0.0 to 1.0 for every record type. For `submittable` ones it also rejects envelope-field declarations. `submittable` controls only whether external callers may push this record type via `submit_structured`; internal-only record types are still validated on every plugin write.
 
 ### Validator
 
@@ -154,7 +154,7 @@ A single function, called **inside `write_record`** — not a separate pipeline 
 
 ## Raw content by-value (one story, folded in)
 
-A small adjacent capability: let a caller supply text inline instead of a URL. `ingest_documents` takes a `documents` array beside `uris`, whose items may carry `{uri, content, media_type}`; when `content` is present the processor uses it directly (no fetch), else it fetches by reference as before. `media_type` is required when `content` is present. One `uri` with two different sources is rejected, and an item that no enabled processor accepts is reported as not stored. Each item is judged by itself, so a rejected one is named in the reply with the reason and does not stop the others. The caller may hold the only other copy, so the pipeline keeps inline text whole with the document that the processor stored, until a newer text or the source's own content takes its place, and `get_full_document` returns it from there. Everything downstream — decode, interpret, write — is unchanged and stays **in the plugin** (decoding uses standard Python libraries; there is no framework decoder). This is roughly a few lines threaded through the bundle, hence a story here rather than its own spec.
+A small adjacent capability: let a caller supply text inline instead of a URL. `ingest_documents` takes a `documents` array beside `uris`, whose items may carry `{uri, content, media_type}`; when `content` is present the processor uses it directly (no fetch), else it fetches by reference as before. `media_type` is required when `content` is present. One `uri` with two different sources is rejected, and an item that no enabled processor accepts is reported as not stored. Each item is judged by itself, so a rejected one is named in the reply with the reason and does not stop the others. The caller may hold the only other copy, so the pipeline keeps inline text whole, under `_sent_text` in the metadata of the document that the processor stored, until a newer text or the source's own content takes its place, and `get_full_document` returns it from there. Everything downstream — decode, interpret, write — is unchanged and stays **in the plugin** (decoding uses standard Python libraries; there is no framework decoder). This is roughly a few lines threaded through the bundle, hence a story here rather than its own spec.
 
 ## Reliability seeding (SPEC-007 passthrough)
 
@@ -167,7 +167,7 @@ The resolved value is passed as `initial_score` on insert, seeding `doc_weights.
 ## Storage & Serialization — `metadata` is 1:1 with the payload
 
 - **Envelope fields** — `uri`, `id`, `record_type`, `plugin`, `content_hash`, `plugin_version`, `semantic_type`, `media_type`, `parent_id` (+ vector, weights) — live on the **containing record** (columns today, Mongo top-level fields later).
-- **`metadata`** is the **sub-document**, stored **1:1 with the validated payload** (`json.dumps` into the `metadata` column; a nested sub-document in Mongo).
+- **`metadata`** is the **sub-document**, stored **1:1 with the validated payload** (`json.dumps` into the `metadata` column; a nested sub-document in Mongo). One key can come on top of the payload: `_sent_text`, which the pipeline adds when a document's text was sent by value.
 
 A record type's **JSON Schema describes exactly the `metadata` sub-document**. At Mongo scale it can be translated to a `$jsonSchema` validator (ADR-011 §1 lists what has to be translated). No storage-schema change; the only binary in the store remains the embedding vector.
 

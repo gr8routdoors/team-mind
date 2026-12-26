@@ -53,10 +53,12 @@ When an `IngestProcessor` finishes writing documents, the pipeline collects stru
 ```python
 @dataclass
 class IngestionEvent:
-    plugin: str          # Which processor wrote the data
-    record_type: str     # What record type was written
-    uris: list[str]      # Which source URIs were processed
-    doc_ids: list[int]   # IDs of the document rows created
+    plugin: str                # Which processor wrote the data
+    record_type: str           # What record type was written
+    uris: list[str]            # Which source URIs were processed
+    doc_ids: list[int]         # IDs of the document rows written
+    semantic_types: list[str]  # What the caller said the input means
+    tenant_id: str             # Which tenant was written to
 ```
 
 Observers receive a list of these events — one per (plugin, record_type) combination — so they know exactly what changed without re-querying storage.
@@ -67,7 +69,7 @@ The ingestion pipeline now runs in two phases:
 
 ```
 Phase 1: Processing (parallel)
-  URIs → IngestionBundle → broadcast to all IngestProcessors via asyncio.gather
+  URIs → IngestionBundle → routed to the matching IngestProcessors via asyncio.gather
   → Each processor writes its record types, returns IngestionEvents
 
 Phase 2: Observation (parallel, after Phase 1 completes)
@@ -81,8 +83,8 @@ Phase 2 only runs after Phase 1 fully completes. Observers are guaranteed to see
 
 The `PluginRegistry` manages all plugin lifecycle:
 
-- **Registration:** `register(plugin, semantic_types=None)` inspects the plugin via `isinstance` checks and routes it to the appropriate internal collections (`_tool_providers`, `_ingest_processors`, `_ingest_observers`). Multi-interface plugins are registered in all applicable collections. The optional `semantic_types` list controls which ingestion traffic the processor receives — a processor with no semantic types is available but idle.
-- **Semantic type routing:** The registry maps semantic types to registered processors. `get_ingest_processors(semantic_types)` returns only the processors enabled for those types (plus wildcard processors). See [ADR-007](ADR-007-semantic-type-routing.md) for the full routing model.
+- **Registration:** `register(plugin, semantic_types=None, *, supported_media_types=None, event_filter=None)` inspects the plugin via `isinstance` checks and routes it to the appropriate internal collections (`_tool_providers`, `_ingest_processors`, `_ingest_observers`). Multi-interface plugins are registered in all applicable collections. The optional `semantic_types` list controls which ingestion traffic the processor receives — a processor with no semantic types is available but idle. `supported_media_types` and `event_filter`, when given, take the place of the plugin's own.
+- **Semantic type routing:** The registry maps semantic types to registered processors. `get_processors_for_semantic_types(semantic_types)` returns only the processors enabled for those types (plus wildcard processors). See [ADR-007](ADR-007-semantic-type-routing.md) for the full routing model.
 - **Tool routing:** Maps tool names to their owning provider. Enforces uniqueness — no two plugins can register the same tool name.
 - **Unregistration:** `unregister(plugin_name)` removes a plugin from all internal collections — tools, processors, observers, record types, semantic type associations. Does not delete the plugin's data.
 - **Observer broadcast:** Exposes `get_ingest_observers()` for Phase 2 of the ingestion pipeline. Observers still receive events via broadcast (filtered by EventFilter, which now supports `semantic_types`).
@@ -207,9 +209,9 @@ One `IngestListener` interface that receives bundles and is used for both active
 
 ### Neutral
 
-- The inline Librarian concept has been retired (ADR-006). Reliability is addressed via Reliability Seeding (SPEC-007) and a future background conflict detection reaper.
+- The inline Librarian concept has been retired (ADR-006). Reliability is addressed via Reliability Seeding (SPEC-007) and the Curator, a future background process that finds duplicates and contradictions.
 - Storage is currently SQLite but the `StorageAdapter` abstraction allows migration without plugin changes.
-- **SPEC-010 (Multi-Tenancy):** The `registered_plugins` table moved from per-tenant `StorageAdapter` to `system.sqlite` (managed by `TenantStorageManager`). Plugins are registered globally once. `IngestProcessor` plugins no longer hold a `storage` reference — the pipeline injects `bundle.storage` at call time, pointing to the correct per-tenant `StorageAdapter`. Plugins are completely tenant-unaware by design. See [ADR-008](ADR-008-multi-tenancy-metadata-search.md) and [ADR-010](ADR-010-tenant-sharding.md).
+- **SPEC-010 (Multi-Tenancy):** The `registered_plugins` table moved from per-tenant `StorageAdapter` to `system.sqlite` (managed by `TenantStorageManager`). Plugins are registered globally once. `IngestProcessor` plugins no longer hold a `storage` reference — the pipeline injects `bundle.storage` at call time, pointing to the correct per-tenant `StorageAdapter`. Processors don't deal with tenants; a plugin whose tools read storage holds a `TenantStorageManager`. See [ADR-008](ADR-008-multi-tenancy-metadata-search.md) and [ADR-010](ADR-010-tenant-sharding.md).
 - **SPEC-011 (Document Segments):** The plugin chunking pattern introduced here (splitting a source into multiple rows via `process_bundle`) is now formally structured with a `parent_id` column on `documents`. Plugins that chunk content use `save_parent` + `parent_id` on `save_payload` to create an explicit parent-child hierarchy. (Since SPEC-012, segments are written with `write_record` instead of `save_payload`: see [ADR-011](ADR-011-structured-ingestion-contracts.md).) Backward compatible — existing plugins are unchanged. See [ADR-009: Document Segments](ADR-009-document-segments.md).
 
 ## Current Plugin Inventory
@@ -218,7 +220,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 |--------|-----------|-------|---------|
 | `MarkdownPlugin` | ToolProvider + IngestProcessor | `semantic_search` | Vectorizes markdown chunks, exposes semantic search |
 | `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `get_document_segments`, `retrieve_documents` | Fetches the full content of ingested documents; lists a document's segments and their combined score; weight-ranked retrieval |
-| `IngestionPlugin` | ToolProvider | `ingest_documents` | Exposes ingestion pipeline as an MCP tool; routes to correct tenant shard |
+| `IngestionPlugin` | ToolProvider | `ingest_documents`, `submit_structured` | Exposes the ingestion pipeline as MCP tools; routes to correct tenant shard |
 | `DoctypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
 | `FeedbackPlugin` | ToolProvider | `provide_feedback` | Relevance feedback signals for weighting; requires `tenant_id` (shard-scoped `doc_id`) |
 | `LifecyclePlugin` | ToolProvider | `register_plugin`, `unregister_plugin`, `list_plugins` | Runtime plugin management; operates on `system.sqlite` |
@@ -231,8 +233,8 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `src/team_mind_mcp/server.py` | `ToolProvider`, `IngestProcessor`, `IngestObserver`, `EventFilter` ABCs, `RecordTypeSpec`, `PluginRegistry`, `MCPGateway` |
 | `src/team_mind_mcp/ingestion.py` | `IngestionPipeline`, `IngestionBundle`, `IngestionEvent`, `IngestionContext`, `ResourceResolver` |
 | `src/team_mind_mcp/storage.py` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
-| `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite`, LRU adapter cache, scatter-gather |
-| `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `PluginLoader`, `load_persisted_plugins`; operates on `system.sqlite` via `TenantStorageManager` |
+| `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite` with the `registered_plugins` table, LRU adapter cache, scatter-gather |
+| `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `PluginLoader`, `load_persisted_plugins`; operates on the `registered_plugins` table in `system.sqlite` via `TenantStorageManager` |
 | `src/team_mind_mcp/markdown.py` | `MarkdownPlugin` (ToolProvider + IngestProcessor); uses `bundle.storage` in `process_bundle` |
 | `src/team_mind_mcp/retrieval.py` | `DocumentRetrievalPlugin` (ToolProvider only) |
 | `src/team_mind_mcp/ingestion_plugin.py` | `IngestionPlugin` (ToolProvider only); passes `tenant_id` to pipeline |

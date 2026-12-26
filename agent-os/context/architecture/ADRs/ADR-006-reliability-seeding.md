@@ -38,17 +38,19 @@ The caller who triggers ingestion provides a `reliability_hint` that travels wit
 await pipeline.ingest(uris, reliability_hint=0.8)
 ```
 
-**Layer 2: Plugin default (declared on DoctypeSpec)**
-Plugins declare a default reliability for their doctypes. This is the fallback when no ingest hint is provided:
+**Layer 2: Plugin default (declared on RecordTypeSpec)**
+Plugins declare a default reliability for their record types. This is the fallback when no ingest hint is provided:
 
 ```python
-DoctypeSpec(
+RecordTypeSpec(
     name="code_signature",
     default_reliability=0.9,   # Code is inherently reliable
+    ...                        # description and schema
 )
-DoctypeSpec(
+RecordTypeSpec(
     name="meeting_notes",
     default_reliability=0.5,   # Transcripts are medium reliability
+    ...
 )
 ```
 
@@ -58,7 +60,7 @@ The plugin sees both the ingest hint and its own default, then resolves the fina
 ```python
 async def process_bundle(self, bundle):
     hint = bundle.reliability_hint  # From caller (authority when present)
-    default = self.doctypes[0].default_reliability  # From doctype (fallback)
+    default = self.record_types[0].default_reliability  # From record type (fallback)
 
     # Standard resolution: hint wins, then default, then zero
     final_reliability = hint if hint is not None else (default or 0.0)
@@ -82,7 +84,7 @@ Cross-document contradiction detection runs as a **separate background process**
 - Flags contradictions for human review or auto-tombstones with low confidence
 - Can be implemented as an `IngestObserver` that queues work for background analysis, or as a standalone cron process
 
-This is deferred to a future spec. It does not block the core engine or any current Phase 3 work.
+This is deferred to a future spec (the Curator on the roadmap). It does not block the core engine or any current Phase 3 work.
 
 ## Alternatives Considered
 
@@ -129,5 +131,5 @@ Create a `doc_reliability` table separate from `doc_weights`.
 
 ### Neutral
 
-- The roadmap's "Librarian" item is replaced by "Reliability Seeding" (SPEC-007) and "Conflict Detection" (future spec, Phase 3).
+- The roadmap's "Librarian" item is replaced by "Reliability Seeding" (SPEC-007) and the "Curator" (future spec).
 - The `usage_score` field in `doc_weights` now has dual purpose: initial reliability seed + accumulated feedback. The math works the same — higher score = higher ranking.

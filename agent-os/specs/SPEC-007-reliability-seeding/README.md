@@ -2,18 +2,18 @@
 
 ## Overview
 
-Enables documents to be seeded with an initial reliability score at ingestion time. Three layers contribute: an ingest hint from the caller (always present on the bundle), a plugin default (declared on RecordTypeSpec), and a plugin override (decided at process time). The plugin always has the last word, but always has the ingest hint available to inform its decision.
+Enables documents to be seeded with an initial reliability score at ingestion time. Three layers contribute: an ingest hint from the caller (always present on the bundle), a plugin default (declared on RecordTypeSpec), and a plugin override (decided at process time). The plugin has the last word, because it chooses which hint it passes to `write_record`, and it always has the ingest hint available to inform its decision.
 
 ## Scope
 
 **In scope:**
 - `reliability_hint` on `IngestionBundle` — optional float passed by the ingestion caller.
 - `default_reliability` on `RecordTypeSpec` — optional float declared by plugins.
-- `initial_score` parameter on `save_payload` — seeds `usage_score` in `doc_weights`.
+- `initial_score` parameter on `save_payload` and `save_metadata_record` — seeds `usage_score` in `doc_weights`.
 - Update `IngestionPipeline.ingest()` to accept and propagate `reliability_hint`.
 - Update `ingest_documents` MCP tool to accept `reliability_hint`.
 - Update CLI `ingest` subcommand to accept `--reliability` flag.
-- Update MarkdownPlugin to use reliability seeding.
+- Update MarkdownPlugin to pass the hint to `write_record`.
 - Update documentation.
 
 **Out of scope:**

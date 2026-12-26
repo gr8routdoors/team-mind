@@ -2,7 +2,7 @@
 
 ## Overview
 
-Three-layer reliability seeding ensures documents enter the knowledge base with appropriate initial quality scores. The ingest hint is always available to plugins; plugins decide the final seed value.
+Three-layer reliability seeding ensures documents enter the knowledge base with appropriate initial quality scores. The ingest hint is always available to plugins, and a plugin decides which hint it passes on. `write_record` then takes that hint, or else the record type's default, or else 0.0.
 
 ## Components
 
@@ -13,7 +13,7 @@ Three-layer reliability seeding ensures documents enter the knowledge base with 
 | StorageAdapter | Abstraction | **Extended** — `initial_score` parameter on `save_payload`. |
 | IngestionPipeline | Event Loop | **Extended** — `reliability_hint` parameter on `ingest()`. |
 | IngestionPlugin | Plugin | **Extended** — `reliability_hint` parameter on `ingest_documents` MCP tool. |
-| MarkdownPlugin | Plugin | **Updated** — Uses three-layer reliability resolution. |
+| MarkdownPlugin | Plugin | **Updated** — Passes the hint to `write_record`, which resolves the layers. |
 
 ## Data Flow
 
@@ -26,26 +26,26 @@ Three-layer reliability seeding ensures documents enter the knowledge base with 
 2. Pipeline attaches hint to IngestionBundle
      bundle.reliability_hint = 0.8
 
-3. Plugin receives bundle, reads hint and its own default:
-     hint = bundle.reliability_hint          # 0.8 (from caller)
-     default = self.record_types[0].default_reliability  # 0.6 (from record_type)
+3. Plugin decides which hint to pass to write_record:
+     # Strategy A: the caller's hint (what MarkdownPlugin does)
+     hint = bundle.reliability_hint
 
-4. Plugin decides final reliability:
-     # Strategy A: prefer hint over default
-     final = hint if hint is not None else default
+     # Strategy B: the higher of the hint and its own default
+     hint = max(bundle.reliability_hint or 0, spec.default_reliability or 0)
 
-     # Strategy B: take the max
-     final = max(hint or 0, default or 0)
+     # Strategy C: ignore the caller's hint, always use domain knowledge
+     hint = 0.95  # "I know my data is highly reliable"
 
-     # Strategy C: ignore hint, always use domain knowledge
-     final = 0.95  # "I know my data is highly reliable"
+     write_record(..., spec=spec, reliability_hint=hint)
 
-5. Plugin passes final value to save_payload:
-     storage.save_payload(..., initial_score=final)
+4. write_record resolves the final value and passes it to the storage as initial_score:
+     hint, if there is one -> spec.default_reliability -> 0.0
 
-6. StorageAdapter seeds usage_score to the initial_score value:
-     INSERT INTO doc_weights (doc_id, usage_score, signal_count) VALUES (?, ?, 0)
-     # signal_count stays 0 — initial_score is not a "signal"
+5. StorageAdapter seeds usage_score to the initial_score value:
+     INSERT INTO doc_weights (doc_id, usage_score, decay_half_life_days) VALUES (?, ?, ?)
+     # signal_count starts at 0, because initial_score is not a "signal"
+
+A record that is updated in place keeps its score, so a hint has no effect on it.
 ```
 
 ### Interaction with existing weighting
@@ -71,7 +71,9 @@ class IngestionBundle:
     uris: List[str]
     events: List[IngestionEvent] = field(default_factory=list)
     contexts: Dict[str, IngestionContext] = field(default_factory=dict)
+    semantic_types: list[str] = field(default_factory=list)
     reliability_hint: float | None = None
+    # More fields: see IngestionBundle in ingestion.py
 ```
 
 ### RecordTypeSpec
@@ -85,6 +87,8 @@ class RecordTypeSpec:
     plugin: str = ""
     decay_half_life_days: float | None = None
     default_reliability: float | None = None
+    submittable: bool = False
+    embed_source: list[str] | None = None
 ```
 
 ### StorageAdapter.save_payload
@@ -92,24 +96,34 @@ class RecordTypeSpec:
 ```python
 def save_payload(
     self, uri, metadata, vector, plugin, record_type,
+    parent_id=None,
     decay_half_life_days=None,
     content_hash=None,
     plugin_version="0.0.0",
+    semantic_type="",
+    media_type="",
     initial_score: float = 0.0,
 ) -> int:
 ```
 
+`save_metadata_record`, for records without a vector, takes `initial_score` too.
+
 ### IngestionPipeline.ingest
 
 ```python
-async def ingest(self, uris, reliability_hint=None) -> IngestionBundle | None:
+async def ingest(
+    self, uris, semantic_types=None, reliability_hint=None, tenant_id="default",
+    contents=None, declared_media_types=None,
+) -> IngestionBundle | None:
 ```
 
 ### ingest_documents MCP tool
 
 ```
-ingest_documents(uris: list[str], reliability_hint?: float)
+ingest_documents(uris?, documents?, semantic_types?, reliability_hint?: float, tenant_id?)
 ```
+
+A call needs at least one item in `uris` or `documents`.
 
 ### CLI
 
@@ -136,7 +150,7 @@ team-mind-mcp ingest [targets] --reliability 0.8
 - *Stories:* STORY-004
 
 ### Task 4: MarkdownPlugin integration
-- Read hint, resolve against default, pass to save_payload.
+- Pass the bundle's hint to `write_record`, which resolves it against the default.
 - *Stories:* STORY-005
 
 ### Task 5: Documentation

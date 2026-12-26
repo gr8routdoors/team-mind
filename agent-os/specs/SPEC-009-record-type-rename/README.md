@@ -22,6 +22,7 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 
 **Out of scope:**
 - Any new functionality.
+- The class name `DoctypeDiscoveryPlugin`, which stays.
 - Changes to `registered_plugins` table (already uses `semantic_types` / `supported_media_types`, no doctype column).
 - Changes to the `SPEC-002` spec files (archived, describes the original doctype system as designed — leave as historical record).
 
@@ -36,7 +37,7 @@ Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_typ
 | Decision | Rationale |
 |----------|-----------|
 | `ALTER TABLE RENAME COLUMN` (SQLite 3.25+) | Runtime is SQLite 3.45.1 — no workaround needed. Simple, clean. |
-| No backward-compat alias | No deployed instances. Clean rename, no deprecation shim needed. |
+| No backward-compat alias | No deployed instances. Clean rename, no deprecation shim needed. Only stored data is migrated: the column, and the key `doctypes` of a stored event filter, which is read as `record_types`. |
 | `doctypes` → `record_types` (plural) | Follows established convention from Phase A: list fields are plural. |
 | `DoctypeSpec` → `RecordTypeSpec` | The spec describes what the plugin *recorded*, not the input. |
 | `list_doctypes` MCP tool → `list_record_types` | Public MCP tool name must match new terminology. |

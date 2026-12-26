@@ -2,7 +2,7 @@
 
 ## Overview
 
-Introduces required multi-tenancy via per-tenant SQLite database sharding and metadata search as a query-time filtering mechanism on the existing JSON metadata column. Each tenant gets its own database file; a global `system.sqlite` holds the plugin registry and tenant directory. The `semantic_search` tool becomes the single composable query surface for vector similarity, metadata filtering, tenant scoping, and weight ranking. Cross-tenant queries use scatter-gather across shards.
+Introduces required multi-tenancy via per-tenant SQLite database sharding and metadata search as a query-time filtering mechanism on the existing JSON metadata column. Each tenant gets its own database file; a global `system.sqlite` holds the plugin registry and tenant directory. The `semantic_search` and `retrieve_documents` tools combine vector similarity, metadata filtering, tenant scoping, and weight ranking. Cross-tenant queries use scatter-gather across shards.
 
 ## Scope
 
@@ -10,10 +10,10 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
 - `TenantStorageManager` class managing per-tenant SQLite databases, scatter-gather queries, and tenant lifecycle.
 - `system.sqlite` with `registered_plugins` (moved from per-database) and `tenants` tables.
 - Per-tenant `data.sqlite` files with `documents`, `vec_documents`, and `doc_weights` tables (no `tenant_id` column).
-- `StorageAdapter` unchanged — operates on a single database, no tenant awareness.
+- `StorageAdapter` stays unaware of tenants and operates on a single database.
 - `tenant_id` threaded through `IngestionBundle`, `IngestionEvent`, and `IngestionPipeline.ingest()` for routing to the correct shard.
-- Metadata search via `json_extract` filters on `retrieve_by_vector_similarity`.
-- Optional vector query — pure metadata/weight-ranked retrieval when `target_vector` is `None`.
+- Metadata search via `json_extract` filters on `retrieve_by_vector_similarity` and `retrieve_by_weight`.
+- Retrieval without a vector: `retrieve_by_weight` ranks by weight, with or without metadata filters.
 - `semantic_search` MCP tool extended with `tenant_ids` and `metadata_filters` parameters, `query` made optional.
 - `ingest_documents` MCP tool extended with `tenant_id` parameter (defaults to `"default"`).
 - `provide_feedback` MCP tool extended with required `tenant_id` parameter.
@@ -43,7 +43,7 @@ Introduces required multi-tenancy via per-tenant SQLite database sharding and me
 | Per-tenant SQLite sharding | Column filter vs file sharding vs bucket sharding | KNN post-filter is provably incorrect at 1K+ tenants. File sharding makes KNN correct by construction. See ADR-010. |
 | Required tenancy with default tenant | Required vs optional | Eliminates null/empty ambiguity. Every document has an owner. `"default"` for single-tenant deployments. |
 | Global system.sqlite | Per-database vs global plugin registry | Plugins are global — register once, available across all tenants. Tenant directory enables scatter-gather enumeration. |
-| StorageAdapter unchanged | Add tenant params vs route externally | StorageAdapter operates on one database. Tenant routing is TenantStorageManager's concern. Clean separation. |
+| StorageAdapter without tenant parameters | Add tenant params vs route externally | StorageAdapter operates on one database. Tenant routing is TenantStorageManager's concern. Clean separation. |
 | Extend semantic_search | New tool vs extend existing | Preserves weighting, decay, composite scoring. One composable query surface. |
 | Metadata equality filters | Equality-only vs rich operators | Simple, sufficient for current needs. Rich operators can be added later. |
 | Sequential scatter-gather (MVP) | Sequential vs parallel | SQLite connections are single-threaded. Parallel is a future optimization. |

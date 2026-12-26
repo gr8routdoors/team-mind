@@ -8,15 +8,15 @@ Introduces the three-type model (semantic type, media type, record type) and sem
 
 **In scope:**
 - `semantic_type` and `media_type` columns on the `documents` table.
-- `semantic_type` field on `IngestionBundle` (set by caller, propagated to plugins).
-- `semantic_type` field on `IngestionEvent` (set by processor, propagated to observers).
+- `semantic_types` field on `IngestionBundle` (set by caller, propagated to plugins).
+- `semantic_types` field on `IngestionEvent` (set by processor, propagated to observers).
 - `semantic_types` field on `EventFilter` (observers can filter by semantic type).
 - `supported_media_types` property on `IngestProcessor` (declares parsing capabilities).
 - `semantic_types` and `supported_media_types` columns on `registered_plugins` table.
-- Registration-time semantic type configuration (updateable without plugin reinstall).
-- Pipeline routes to plugins registered for the bundle's semantic type.
+- Registration-time semantic type configuration (to change it, unregister the plugin and register it again; for the built-in markdown plugin, edit `~/.team-mind.toml` and restart).
+- Pipeline routes to plugins registered for any of the bundle's semantic types, and to wildcard plugins.
 - Pipeline filters URIs within a bundle by plugin's supported media types.
-- `ingest_documents` MCP tool and CLI accept `semantic_type` parameter.
+- `ingest_documents` MCP tool accepts a `semantic_types` list, and the CLI a repeatable `--semantic-type` flag.
 - Update MarkdownPlugin with `supported_media_types` and semantic type awareness.
 - Update documentation.
 
@@ -36,9 +36,9 @@ Introduces the three-type model (semantic type, media type, record type) and sem
 | Decision | Options Considered | Rationale |
 |----------|-------------------|-----------|
 | Additive first, rename later | All-at-once vs phased | Isolates new functionality from mechanical refactor. Reduces risk. |
-| Semantic type on bundle, not per-URI | Per-URI vs per-bundle | A bundle represents a single ingestion request with one semantic context. Individual URIs within may have different media types but share semantic type. |
-| Media type auto-detected from extension | Explicit only vs auto-detect | File extensions are a reliable heuristic. Explicit hint can override. |
-| Fallback to broadcast when no semantic type | Require semantic type vs optional | Backward compatible — existing code that doesn't specify semantic_type gets broadcast behavior. |
+| Semantic type on bundle, not per-URI | Per-URI vs per-bundle | A bundle represents a single ingestion request with one semantic context. Individual URIs within may have different media types but share the semantic types. |
+| Media type auto-detected from extension | Explicit only vs auto-detect | File extensions are a reliable heuristic. For a text sent by value, the caller declares the media type. |
+| Wildcard plugins only when no semantic type | Require semantic type vs broadcast vs wildcard only | Without a semantic type, only plugins enabled with `["*"]` get the bundle. The built-in markdown plugin is one of them by default. |
 
 ## Stories
 

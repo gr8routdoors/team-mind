@@ -28,7 +28,7 @@ Adds a `parent_id` column to the `documents` table, enabling formal parent-child
 | StorageAdapter.delete_by_id | Storage | **New** — Delete a single document by ID, cascade if parent. |
 | MarkdownPlugin | Plugin | **Updated** — Creates parent per source file, segments per paragraph. |
 | Plugin Developer Guide | Docs | **Updated** — Segment patterns, examples, fix stale references. |
-| System Overview | Docs | **Updated** — Segment model, development status. |
+| System Overview | Docs | **Updated** — Segment model. |
 | README.md | Docs | **Updated** — Development status. |
 | ADR-002, ADR-003 | Docs | **Updated** — Cross-references to ADR-009. |
 
@@ -50,9 +50,9 @@ CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 
 | `parent_id` | Has children? | Type | Vector? | Weight? |
 |-------------|---------------|------|---------|---------|
-| NULL | No | Standalone document (today's behavior) | Yes | Yes |
+| NULL | No | Standalone document | If its record type declares `embed_source` | Yes |
 | NULL | Yes | Parent document | No | No (computed) |
-| Non-null | — | Segment (child) | Yes | Yes |
+| Non-null | — | Segment (child) | If its record type declares `embed_source` | Yes |
 
 ### StorageAdapter.save_parent
 
@@ -108,7 +108,7 @@ When `parent_id` is provided:
 - Store `parent_id` on the inserted document row.
 
 When `parent_id` is `None` (default):
-- Behavior is identical to today — standalone document.
+- The document is standalone.
 
 ### StorageAdapter retrieval extensions — parent_id in results
 
@@ -122,16 +122,16 @@ Both retrieval methods must include `parent_id` in results for consistent format
 # In BOTH methods' SELECT clauses, append at end:
 # ..., d.parent_id
 
-# In the result dict (both methods):
+# In the result dict:
 {
     "id": ...,
     "uri": ...,
     "plugin": ...,
     "record_type": ...,
     "metadata": ...,
-    "score": ...,
+    "score": ...,                    # retrieve_by_vector_similarity only
     "usage_score": ...,
-    "final_rank": ...,
+    "final_rank": ...,               # "weight_rank" in retrieve_by_weight
     "parent_id": row[-1],            # LAST column — None for standalone/parent, int for segment
 }
 ```
@@ -162,6 +162,7 @@ def get_document_with_segments(self, doc_id: int) -> dict:
                 "metadata": {"profile_type": "sports"},
                 "aggregate_score": 2.8,
                 "segment_count": 5,
+                "tombstoned": False,
             },
             "segments": [
                 {
@@ -180,13 +181,13 @@ def get_document_with_segments(self, doc_id: int) -> dict:
 Implementation:
 1. Fetch the document row for `doc_id`.
 2. If it has `parent_id` → use `parent_id` as the root. Otherwise, `doc_id` is the root.
-3. Fetch all children of the root: `SELECT ... FROM documents WHERE parent_id = ? ORDER BY s.id`.
+3. Fetch all children of the root: `SELECT ... FROM documents WHERE parent_id = ? ORDER BY d.id`.
 4. Join with `doc_weights` for scores, exclude tombstoned.
 5. Compute aggregate score: `AVG(usage_score)` over non-tombstoned children.
 6. Return structured dict.
 
-**Segment ordering contract:** Segments are returned in insertion order via `ORDER BY s.id`. Since `id` is `INTEGER PRIMARY KEY AUTOINCREMENT`, sequential inserts produce monotonically increasing IDs. Plugins control segment order by inserting in the desired sequence — the order you call `save_payload` is the order segments are retrievable in. This is reliable because:
-- `save_payload` is synchronous (not async) — no race conditions on ID assignment.
+**Segment ordering contract:** Segments are returned in insertion order via `ORDER BY d.id`. Since `id` is `INTEGER PRIMARY KEY AUTOINCREMENT`, sequential inserts produce monotonically increasing IDs. Plugins control segment order by inserting in the desired sequence — the order you call `write_record` is the order segments are retrievable in. A segment that is updated in place keeps its position. This is reliable because:
+- `write_record` is synchronous (not async) — no race conditions on ID assignment.
 - SQLite is single-writer — no interleaving from concurrent inserts.
 - Wipe-and-replace deletes the entire parent tree and re-creates it — no partial re-insertion that would break ID ordering.
 
@@ -286,7 +287,7 @@ Plugins choose their own suffix scheme. MarkdownPlugin uses `#chunk-N` (zero-ind
 
 ## MarkdownPlugin Migration
 
-### Current behavior (pre-segments)
+### Behavior before segments
 
 ```python
 # Creates N orphaned rows per source file, all sharing the same URI
@@ -301,16 +302,20 @@ for chunk in chunks:
     )
 ```
 
-### New behavior (with segments)
+### Behavior with segments
 
 ```python
 # Create parent document for the source file
-parent_id = storage.save_parent(
+payload = {"source_uri": uri, "chunk_count": len(chunks)}
+errors = validate_record(payload, source_spec.schema)
+if errors:
+    raise RecordValidationError("markdown_source", errors)
+parent_id = bundle.storage.save_parent(
     uri=uri,
     plugin=self.name,
     record_type="markdown_source",      # New record type for parent
-    metadata={"source_uri": uri, "chunk_count": len(chunks)},
-    content_hash=current_hash,
+    metadata=payload,
+    content_hash=source_hash,           # Hash of the whole source
     plugin_version=self.version,
     semantic_type=semantic_type,
     media_type=media_type,
@@ -318,18 +323,18 @@ parent_id = storage.save_parent(
 
 # Create segment per paragraph chunk
 for i, chunk in enumerate(chunks):
-    storage.save_payload(
-        uri=f"{uri}#chunk-{i}",         # URI convention: parent URI + segment suffix
-        metadata={"chunk": chunk, "plugin": self.name},
-        vector=embed(chunk),
-        plugin=self.name,
-        record_type="markdown_chunk",
+    write_record(                       # Validates, embeds and hashes the chunk
+        bundle.storage,
+        "markdown_chunk",
+        {"chunk": chunk},
+        f"{uri}#chunk-{i}",             # URI convention: parent URI + segment suffix
+        bundle.tenant_id,
+        spec=chunk_spec,
+        reliability_hint=bundle.reliability_hint,
         parent_id=parent_id,            # Link to parent
-        content_hash=current_hash,
-        plugin_version=self.version,
         semantic_type=semantic_type,
         media_type=media_type,
-        initial_score=initial_score,
+        plugin_version=self.version,
     )
 ```
 
@@ -349,11 +354,11 @@ for i, chunk in enumerate(chunks):
 
 ### Pipeline context building
 
-`_build_contexts` in `IngestionPipeline` is unchanged. The idempotency key is still `(uri, plugin, record_type)` — tenant scoping is structural (per-tenant database file, per ADR-010). Parent documents and their segments can have different record types (e.g., `markdown_source` vs. `markdown_chunk`), so they get separate contexts.
+`_build_contexts` in `IngestionPipeline` is unchanged. The idempotency key is still `(uri, plugin, record_type)` — tenant scoping is structural (per-tenant database file, per ADR-010). There is one context per ingested URI and processor, over all the record types that the processor declares. It describes the document stored under the ingested URI, which is the parent; the segments' own URIs (`{uri}#chunk-N`) get no context.
 
 ### IngestionEvent
 
-No changes to `IngestionEvent` structure. Plugins should emit **one event per record type**: one event with `record_type="markdown_source"` containing the parent's `doc_id`, and one event with `record_type="markdown_chunk"` containing the segment `doc_ids`. This is consistent with how events work today — each event has a single `record_type` field. Observers that need to distinguish parents from segments can filter by `record_type` or query the document's `parent_id`.
+No changes to `IngestionEvent` structure. Plugins should emit **one event per record type**: one event with `record_type="markdown_source"` containing the parent's `doc_id`, and one event with `record_type="markdown_chunk"` containing the segment `doc_ids`. Each event has a single `record_type` field. Observers that need to distinguish parents from segments can filter by `record_type` or query the document's `parent_id`.
 
 ## Documentation Updates (STORY-009)
 
@@ -362,7 +367,7 @@ No changes to `IngestionEvent` structure. Plugins should emit **one event per re
 | Document | Updates needed |
 |----------|---------------|
 | **Plugin Developer Guide** | Add "Working with Segments" section. Update "Chunks are a plugin concept" to describe segments as the framework-level formalization. Fix stale `doctype`/`DoctypeSpec` references → `record_type`/`RecordTypeSpec` throughout code examples. Add ADR-008, ADR-009, SPEC-010, SPEC-011 to reference table. |
-| **System Overview** | Add segments to architecture description. Update development status (SPEC-006 through SPEC-011). Add segment model to Three-Type Model section or as a new section. |
+| **System Overview** | Add segments to architecture description. Add segment model to Three-Type Model section or as a new section. |
 | **README.md** | Update development status section. SPEC-006 → complete. SPEC-007 → complete. SPEC-008 → complete. SPEC-009 → complete. Add SPEC-010 and SPEC-011. |
 | **ADR-002** | Add cross-reference to ADR-009 in "See also" and "Neutral" consequences. Note that segments formalize the plugin chunking pattern. |
 | **ADR-003** | Add cross-reference to ADR-009 in "See also". Note in "Neutral" consequences that segments formalize the "unit of weighting is the row" principle with explicit parent-child hierarchy. |
@@ -435,9 +440,9 @@ These are corrected as part of STORY-009 alongside the new segment documentation
 - Update plugin developer guide (segments section + stale reference fixes).
 - Add mermaid diagrams to system overview and/or design docs:
   - Parent-child document hierarchy (parent → segments, standalone).
-  - Ingestion flow with segments (save_parent → save_payload with parent_id).
+  - Ingestion flow with segments (save_parent → write_record with parent_id).
   - Segment navigation flow (get_document_with_segments).
-- Update system overview (segments model, development status).
+- Update system overview (segments model).
 - Update README (development status).
 - Add cross-references to ADR-002, ADR-003.
 - *Stories:* STORY-009
@@ -448,7 +453,7 @@ These are corrected as part of STORY-009 alongside the new segment documentation
 - *Stories:* STORY-010
 
 ### Task 11: Segment Ordering Documentation
-- Update plugin developer guide: document that save_payload insertion order = retrieval order.
+- Update plugin developer guide: document that the order of `write_record` calls is the retrieval order.
 - Update ADR-009: note ordering guarantee on `get_document_with_segments`.
 - Clarify that `retrieve_by_vector_similarity` and `retrieve_by_weight` rank by relevance, not position.
 - *Stories:* STORY-011

@@ -29,13 +29,13 @@ You don't build these — they're shared infrastructure:
 - **The `vec_documents` table** — Vector embeddings linked to document rows. Used for semantic (KNN) search.
 - **The `doc_weights` table** — Per-document relevance scores, decay configuration, and tombstone flag. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
-- **The `IngestionPipeline`** — Two-phase pipeline: broadcasts bundles to processors (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
+- **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
 - **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.storage`. Tools ask it for an adapter (see below).
 - **Cross-plugin queries** — Any plugin can query by `plugins` and/or `record_types` lists. If your data is useful to others, they can discover it via `list_record_types` and query it via `semantic_search`.
 
 ### Tenant Transparency
 
-**Plugins are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.storage` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.storage` — the pipeline and `TenantStorageManager` handle all tenant routing.
+**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.storage` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.storage` — the pipeline and `TenantStorageManager` handle all tenant routing.
 
 Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.storage` and nothing else.
 
@@ -286,7 +286,7 @@ When documents are ingested, the pipeline runs in two phases:
 
 ```
 Phase 1 — Processing (parallel):
-  Raw URIs → IngestionBundle → broadcast to all IngestProcessors
+  Raw URIs → IngestionBundle → routed to the matching IngestProcessors
   → Each processor writes documents, returns IngestionEvents
 
 Phase 2 — Observation (parallel, after Phase 1 completes):
@@ -322,7 +322,7 @@ The `documents` table is shared, but your data is yours:
 **Key points:**
 - The `plugin` column marks ownership. `write_record` takes it from `spec.plugin`, so set that to your plugin's `name`. The lower-level storage methods take it as `plugin=`.
 - The `record_type` column is whatever you declared in your `record_types` property. One plugin can have multiple record types.
-- The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is exactly the validated payload, 1:1.
+- The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is the validated payload, 1:1. The pipeline adds one key, `_sent_text`, to a document whose text was sent by value.
 - The `uri` column identifies the record. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).
 - **A record's identity is `(uri, plugin, record_type)`.** `write_record` keeps one record per identity: a second write to the same three updates the first. When one source yields several records of one type, give each its own URI (`file:///d.md#chunk-0`, `file:///d.md#chunk-1`).
 - **File URIs reach your processor percent-escaped**, as `Path.as_uri()` writes them (`file:///my%20notes.md`), also when they come with inline content. A caller may leave spaces and accents as they are, but has to write a `#`, `?` or `%` in a name as `%23`, `%3F` or `%25`. To open a file URI, use `path_from_uri` from `team_mind_mcp.file_uris`, not the text after `file://`.
@@ -378,7 +378,7 @@ This distinction determines what you should put in first-class columns vs. what 
 | **Purpose** | Framework routing, identity, system behavior | Domain-specific attributes for query-time filtering |
 | **Who controls** | Framework / pipeline | Your plugin |
 | **Examples** | `plugin`, `record_type`, `semantic_type`, `media_type` | `interest_category`, `league`, `destination`, `price_range` |
-| **How to filter** | Dedicated WHERE clause (fast, indexed) | `json_extract` (per-query) |
+| **How to filter** | `plugins` and `record_types` arguments (fast, indexed); there is no search filter on the other two | `json_extract` (per-query) |
 
 **The rule:** If the framework/pipeline needs it to make routing or identity decisions, it's a column. If only your plugin's consumers need it at query time for filtering, it belongs in `metadata`.
 
@@ -389,7 +389,7 @@ SPEC-008 (ADR-007) introduces three distinct type concepts. If you're building a
 | Type | What it answers | Set by | Example |
 |------|----------------|--------|---------|
 | **Semantic type** | "What does this data *mean*?" | Ingestion caller | `architecture_docs`, `payment_service` |
-| **Media type** | "How is this data *encoded*?" | Plugin (auto-detected) | `text/markdown`, `text/x-java` |
+| **Media type** | "How is this data *encoded*?" | File extension, or the caller for text sent by value | `text/markdown`, `text/x-java` |
 | **Record type** | "What did the plugin *produce*?" | Plugin, at write time | `markdown_chunk`, `code_signature` |
 
 Previously called `doctype`, record type is the plugin-scoped output concept. Semantic type and media type are new columns on `documents` added in SPEC-008.
@@ -401,7 +401,7 @@ Keep these distinct when you author record types. **`record_type` is not `semant
 As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two rules now hold for **every** record type you declare — submittable or not:
 
 1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
-2. **It is enforced on every write.** Every write goes through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output.
+2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The lower-level storage methods, such as `save_payload`, validate nothing.
 
 The schema describes the **`metadata` sub-document (the payload) 1:1** — nothing else. Envelope fields live on the containing record and **must not** appear as schema properties:
 
@@ -593,7 +593,7 @@ Registered plugins exist in one of two states:
 
 **Key rule: no semantic types = no processing.** A registered plugin with no semantic type associations is available but idle. This is intentional — newly installed plugins don't automatically process all content. An admin must explicitly enable processing for specific semantic types.
 
-`["*"]` is a wildcard that opts the plugin into processing all semantic types (respecting media type filtering). It must be explicitly configured — it is not the default.
+`["*"]` is a wildcard that opts the plugin into processing all semantic types (respecting media type filtering). It must be explicitly configured — it is not the default. Only the built-in Markdown plugin starts with it, when there is no `~/.team-mind.toml`; otherwise that file decides.
 
 ## Declaring Your Media Type Capabilities
 
@@ -606,7 +606,7 @@ class MyPlugin(IngestProcessor):
         return ["text/markdown", "text/plain"]
 ```
 
-Even in wildcard mode, your plugin only receives URIs matching these media types. Media type is auto-detected from file extension or can be explicitly hinted by the ingestion caller.
+Even in wildcard mode, your plugin only receives URIs matching these media types. The media type comes from the file extension. For text sent by value, the caller declares it.
 
 ## Registering Your Plugin
 
@@ -898,7 +898,7 @@ There is **one row per document**, not one row per feedback event. The running a
 
 ### Idempotent ingestion (content hashing & plugin versioning)
 
-When the pipeline broadcasts a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. It tells your processor what is already stored under **that exact URI**: `is_update`, `previous_doc_ids`, `previous_content_hash`, `previous_plugin_version`, and `plugin_version_changed`. The platform can't tell whether the content changed, because only your plugin reads it, so `content_changed` is `None`: comparing is your job.
+When the pipeline hands your processor a bundle, it provides an `IngestionContext` for each URI in `bundle.contexts[uri]`. It tells your processor what is already stored under **that exact URI**: `is_update`, `previous_doc_ids`, `previous_content_hash`, `previous_plugin_version`, and `plugin_version_changed`. The platform can't tell whether the content changed, because only your plugin reads it, so `content_changed` is `None`: comparing is your job.
 
 What to do depends on how many records a source yields.
 
@@ -1076,7 +1076,7 @@ A tenant whose data can't be read is left out with a warning in the log, if anot
 
 ### Chunks are a plugin concept, not a core concept
 
-The platform has no concept of "chunks." Every row in the `documents` table is just a document — the platform doesn't know or care whether a row represents a whole file, a paragraph, a sentence, or a function signature. If your plugin splits a source file into 10 chunks, that's 10 document rows. If another plugin stores one row per file, that's fine too. The platform treats all rows identically.
+How to split a source is your plugin's business. The platform doesn't know or care whether a row in the `documents` table represents a whole file, a paragraph, a sentence, or a function signature. What it does know is which rows belong together: a plugin that splits a source stores a parent row and links the pieces to it as segments. The parent has no vector and no weight, deleting it deletes its segments, and the segments can be read as a group. See [Working with Segments](#working-with-segments-spec-011).
 
 ## Working with Segments (SPEC-011)
 
@@ -1177,7 +1177,7 @@ with bundle.storage.transaction():
 
 > **Write a source in one `transaction()`.** The parent's hash marks the source as done. If a segment failed after the parent was stored, the next ingestion would see an unchanged source and skip it, so the missing content would never arrive. In one transaction, the parent and all its segments are stored together or not at all.
 
-`save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first, so no path stores an unvalidated payload. Every other write goes through `write_record`.
+`save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first. `save_parent` doesn't check it, so don't leave that call out. Every other write goes through `write_record`.
 
 ### Wipe-and-replace with segments
 
