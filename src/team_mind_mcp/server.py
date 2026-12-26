@@ -243,6 +243,18 @@ class PluginRegistry:
                 )
             submittable_names.add(spec.name)
 
+    def _guard_tool_names(self, names: list[str]) -> None:
+        """Reject tools whose name is taken, or used twice.
+
+        Raises:
+            ValueError: A tool can't be registered.
+        """
+        for position, name in enumerate(names):
+            if name in self._tool_routes:
+                raise ValueError(f"Tool collision: {name} is already registered.")
+            if name in names[:position]:
+                raise ValueError(f"Tool collision: {name} is declared twice.")
+
     def register(
         self,
         plugin: Any,
@@ -260,24 +272,29 @@ class PluginRegistry:
                 place of those it declares.
             event_filter: The events that an observer hears, in place of those it
                 declares.
+
+        Raises:
+            ValueError: The plugin declares a record type or a tool that can't be
+                registered. Nothing of it is then registered.
         """
-        # Validate declared record types up front so a rejected plugin leaves no
-        # partial state behind (SPEC-012 STORY-001).
+        # Everything is checked first, so a rejected plugin leaves no partial state
+        # behind (SPEC-012 STORY-001).
         declared_record_types = (
             plugin.record_types
             if isinstance(plugin, (ToolProvider, IngestProcessor))
             else []
         )
         self._guard_record_types(declared_record_types, plugin.name)
+        tool_names = (
+            [tool.name for tool in plugin.get_tools()]
+            if isinstance(plugin, ToolProvider)
+            else []
+        )
+        self._guard_tool_names(tool_names)
 
         if isinstance(plugin, ToolProvider):
             self._tool_providers[plugin.name] = plugin
-            for tool in plugin.get_tools():
-                if tool.name in self._tool_routes:
-                    raise ValueError(
-                        f"Tool collision: {tool.name} is already registered."
-                    )
-                self._tool_routes[tool.name] = plugin
+            self._tool_routes.update(dict.fromkeys(tool_names, plugin))
 
         if isinstance(plugin, IngestProcessor):
             self._ingest_processors.append(plugin)
