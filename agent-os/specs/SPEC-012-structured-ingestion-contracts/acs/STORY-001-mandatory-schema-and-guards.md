@@ -43,7 +43,7 @@
 **Given** a submittable record type whose JSON Schema declares a property named `uri` (an envelope field)
 **When** the plugin is registered
 **Then** registration raises an error naming the disallowed envelope field
-**And** the same holds for `id`, `plugin`, `content_hash`, `vector`, and `tenant`.
+**And** the same holds for `id`, `plugin`, `record_type`, `parent_id`, `semantic_type`, `media_type`, `plugin_version`, `content_hash`, `vector`, and `tenant`.
 
 ---
 
