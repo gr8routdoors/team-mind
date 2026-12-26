@@ -1,0 +1,238 @@
+"""Adding plugins to the running server, and what they can do there.
+
+Roadmap items: plugin data contracts, plugin developer guide, plugin lifecycle
+management, semantic type routing, record type rename, document segments.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+from known_gaps import known_gap
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def log(tmp_path: Path) -> Path:
+    """The file that the EventLog plugin writes to."""
+    path = tmp_path / "events.jsonl"
+    path.touch()
+    return path
+
+
+def logged(log: Path) -> list[str]:
+    """The record type of each event an EventLog plugin was told about."""
+    return [json.loads(line)["record_type"] for line in log.read_text().splitlines()]
+
+
+async def test_every_record_type_can_be_discovered(team_mind):
+    # Given a server with an added plugin
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+
+        # When the record types are listed
+        listed = (await client.call("list_record_types")).data
+
+        # Then built-in and added ones are there, each with its schema
+        by_name = {record_type["name"]: record_type for record_type in listed}
+        assert set(by_name) == {"markdown_source", "markdown_chunk", "journal_entry"}
+        assert all(record_type["schema"] for record_type in listed)
+
+
+async def test_a_search_can_be_limited_to_a_plugin_or_record_type(team_mind, notes):
+    # Given records from two plugins
+    (notes / "a.md").write_text("Alpha")
+    record = {
+        "record_type": "journal_entry",
+        "uri": "journal://1",
+        "payload": {"text": "Alpha"},
+    }
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+        await client.ingest(notes)
+        await client.call("submit_structured", records=[record])
+        assert len(await client.search("Alpha")) == 2
+
+        # When the search is limited
+        by_plugin = await client.search("Alpha", plugins=["journal"])
+        by_type = await client.search("Alpha", record_types=["markdown_chunk"])
+
+        # Then only the matching kind comes back
+        assert [r["record_type"] for r in by_plugin] == ["journal_entry"]
+        assert [r["plugin"] for r in by_type] == ["markdown_plugin"]
+
+
+async def test_an_added_plugin_survives_a_restart_until_removed(team_mind):
+    # Given a plugin added in one run of the server
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+        assert "count_journal_entries" in await client.tools()
+
+    # When the server starts again, then its tool is there
+    async with team_mind.server() as client:
+        assert "count_journal_entries" in await client.tools()
+
+        # And when it is removed, then its tool is gone
+        await client.call("unregister_plugin", plugin_name="journal")
+        assert "count_journal_entries" not in await client.tools()
+
+    # And it stays gone
+    async with team_mind.server() as client:
+        assert "count_journal_entries" not in await client.tools()
+
+
+async def test_an_added_tool_can_read_stored_records(team_mind):
+    # Given a plugin that stores records and has a tool to count them
+    record = {
+        "record_type": "journal_entry",
+        "uri": "journal://1",
+        "payload": {"text": "Today"},
+    }
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+        await client.call("submit_structured", records=[record])
+
+        # When its tool is called
+        reply = await client.call("count_journal_entries")
+
+        # Then it sees what is stored
+        assert reply.text == "1"
+
+
+async def test_content_goes_only_to_plugins_for_its_semantic_type(team_mind, notes):
+    # Given a plugin that handles contracts only
+    (notes / "a.md").write_text("Alpha")
+    (notes / "b.md").write_text("Beta")
+    async with team_mind.server() as client:
+        await client.add_plugin("FileNames", semantic_types=["contracts"])
+
+        # When one file is ingested as a contract and one is not
+        await client.ingest(notes / "a.md", semantic_types=["contracts"])
+        await client.ingest(notes / "b.md", semantic_types=["recipes"])
+
+        # Then the plugin saw the contract only, and markdown handled both
+        names = await client.search("Alpha", plugins=["file_names"])
+        assert [r["metadata"]["name"] for r in names] == ["a.md"]
+        chunks = await client.search("Alpha", plugins=["markdown_plugin"])
+        assert [r["metadata"]["chunk"] for r in chunks] == ["Alpha", "Beta"]
+
+
+async def test_an_observer_hears_what_was_stored(team_mind, notes, log):
+    # Given an observer
+    (notes / "a.md").write_text("Alpha")
+    async with team_mind.server() as client:
+        await client.add_plugin("EventLog", config={"path": str(log)})
+
+        # When a file is ingested
+        await client.ingest(notes)
+
+        # Then the observer is told about the document and its paragraph
+        assert logged(log) == ["markdown_source", "markdown_chunk"]
+
+
+@known_gap("an event filter given at registration is ignored")
+async def test_an_observer_hears_only_what_it_asked_for(team_mind, notes, log):
+    # Given an observer added for journal entries only
+    (notes / "a.md").write_text("Alpha")
+    async with team_mind.server() as client:
+        await client.add_plugin(
+            "EventLog",
+            config={"path": str(log)},
+            event_filter={"record_types": ["journal_entry"]},
+        )
+
+        # When a markdown file is ingested
+        await client.ingest(notes)
+
+        # Then the observer is not told
+        assert logged(log) == []
+
+
+@known_gap("the file types given at registration are ignored")
+async def test_a_plugin_gets_only_the_file_types_it_was_added_for(team_mind, notes):
+    # Given a plugin added for Python files only
+    (notes / "a.md").write_text("Alpha")
+    (notes / "b.py").write_text("print('hello')")
+    async with team_mind.server() as client:
+        await client.add_plugin(
+            "FileNames", semantic_types=["*"], supported_media_types=["text/x-python"]
+        )
+
+        # When a markdown and a Python file are ingested
+        await client.ingest(notes)
+
+        # Then it saw the Python file only
+        names = await client.search("b.py", plugins=["file_names"])
+        assert [record["metadata"]["name"] for record in names] == ["b.py"]
+
+
+@known_gap("when one plugin fails, the reply says that nothing was stored")
+async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, notes):
+    # Given a plugin that breaks on everything
+    (notes / "a.md").write_text("Alpha")
+    async with team_mind.server() as client:
+        await client.add_plugin("AlwaysFails", semantic_types=["*"])
+
+        # When a file is ingested that the markdown plugin stores
+        reply = await client.ingest(notes)
+        assert len(await client.search("Alpha")) == 1
+
+        # Then the reply does not say that nothing was stored
+        assert "Failed to queue any items" not in reply.text
+
+
+@known_gap("a clash of tool names leaves the plugin half added")
+async def test_a_refused_plugin_leaves_nothing_behind(team_mind):
+    # Given a plugin that offers a tool whose name is taken
+    async with team_mind.server() as client:
+        # When it is added
+        reply = await client.call(
+            "register_plugin", module_path="sample_plugins.SearchImpostor"
+        )
+
+        # Then it is refused and none of its tools are offered
+        assert reply.is_error
+        assert "impostor_action" not in await client.tools()
+
+
+async def test_paragraphs_are_stored_as_segments_of_their_document(team_mind):
+    # Given text with two paragraphs, sent in as one document
+    note = {
+        "uri": "note://1",
+        "content": "Alpha\n\nBeta",
+        "media_type": "text/markdown",
+    }
+    async with team_mind.server() as client:
+        await client.call("ingest_documents", documents=[note])
+        [first, second] = await client.search("Alpha")
+        assert first["parent_id"] == second["parent_id"]
+
+        # When one paragraph is rated and the document is read
+        await client.rate(first, 4)
+        document = (await client.call("get_full_document", uri="note://1")).data
+
+        # Then it holds both in order, with their combined score
+        assert [s["metadata"]["chunk"] for s in document["segments"]] == [
+            "Alpha",
+            "Beta",
+        ]
+        assert document["parent"]["aggregate_score"] == 2
+
+
+@known_gap("no tool returns a file's segments and combined score")
+async def test_a_files_segments_can_be_read(team_mind, notes):
+    # Given an ingested file with two paragraphs
+    page = notes / "a.md"
+    page.write_text("Alpha\n\nBeta")
+    async with team_mind.server() as client:
+        await client.ingest(page)
+
+        # When its segments are asked for
+        reply = await client.call("get_document_segments", uri=page.as_uri())
+
+        # Then both come back with a combined score
+        assert not reply.is_error
+        chunks = [s["metadata"]["chunk"] for s in reply.data["segments"]]
+        assert chunks == ["Alpha", "Beta"]
+        assert reply.data["parent"]["aggregate_score"] == 0

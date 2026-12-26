@@ -10,14 +10,14 @@ from pathlib import Path
 
 # Provide tests for AC-001, AC-002, AC-003 (STORY-006)
 # Testing AC-001
-def test_cli_global_db_path_argument():
+def test_cli_global_db_path_argument(tmp_path):
     """
     AC-001: Global Database Path Configuration
     """
     # Assuming the CLI correctly outputs "Ingesting targets into <DB_PATH>..."
     # when we specify a custom db path with a dry-run/fake target
 
-    custom_db_path = "/tmp/team-mind-custom.sqlite"
+    custom_db_path = str(tmp_path / "custom.sqlite")
 
     result = subprocess.run(
         [
@@ -38,11 +38,11 @@ def test_cli_global_db_path_argument():
     assert custom_db_path in result.stderr
 
 
-def test_cli_environment_variable_fallback():
+def test_cli_environment_variable_fallback(tmp_path):
     """
     AC-002: Environment Variable Fallback
     """
-    custom_db_path = "/tmp/team-mind-env.sqlite"
+    custom_db_path = str(tmp_path / "env.sqlite")
 
     env = os.environ.copy()
     env["PYTHONPATH"] = "src"

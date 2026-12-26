@@ -1,0 +1,117 @@
+"""Sending finished records in, checked against their type's schema.
+
+Roadmap item: structured ingestion contracts.
+"""
+
+import pytest
+from known_gaps import known_gap
+
+pytestmark = pytest.mark.asyncio
+
+
+def entry(uri: str, text: object = "Today") -> dict:
+    """A journal record; any text that is not a string breaks its schema."""
+    return {"record_type": "journal_entry", "uri": uri, "payload": {"text": text}}
+
+
+async def test_a_record_is_stored_found_and_read_back_whole(team_mind):
+    # Given a plugin that declares the record type
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+
+        # When a record is sent in
+        record = entry("journal://1")
+        [result] = (await client.call("submit_structured", records=[record])).data
+
+        # Then it is stored, found, and reads back as it was sent
+        assert result["status"] == "written"
+        [found] = await client.search("Today")
+        assert found["metadata"] == record["payload"]
+        whole = (await client.call("get_full_document", uri="journal://1")).data
+        assert whole["parent"]["metadata"] == record["payload"]
+
+
+async def test_sending_a_record_again_updates_it(team_mind):
+    # Given a stored record that someone has rated
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+        await client.call("submit_structured", records=[entry("journal://1")])
+        [before] = await client.search("Today")
+        await client.rate(before, 4)
+
+        # When a new version is sent in under the same address
+        await client.call("submit_structured", records=[entry("journal://1", "Later")])
+
+        # Then the same record holds the new text and keeps its rating
+        [after] = await client.search("Later")
+        assert after["metadata"] == {"text": "Later"}
+        assert (after["id"], after["usage_score"]) == (before["id"], 4)
+
+
+async def test_an_invalid_record_does_not_stop_the_others(team_mind):
+    # Given one valid record and one that breaks the schema
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+
+        # When both are sent in together
+        records = [entry("journal://bad", text=7), entry("journal://good")]
+        [bad, good] = (await client.call("submit_structured", records=records)).data
+
+        # Then only the valid one is stored, and the other says why it was not
+        assert (bad["status"], good["status"]) == ("error", "written")
+        assert "text" in bad["errors"][0]
+        assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
+
+
+@known_gap("a record with no address refuses every record sent with it")
+async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
+    # Given one complete record and one with no address
+    nameless = {"record_type": "journal_entry", "payload": {"text": "Lost"}}
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+
+        # When both are sent in together
+        await client.call(
+            "submit_structured", records=[nameless, entry("journal://good")]
+        )
+
+        # Then the complete one is stored
+        assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
+
+
+@known_gap("a record saved under a web address is fetched from the web instead")
+async def test_a_record_saved_under_a_web_address_reads_back(team_mind, website):
+    # Given a record saved under an address where nothing is served
+    _, address = website
+    record = entry(f"{address}/entry/1")
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+        await client.call("submit_structured", records=[record])
+
+        # When it is read back
+        whole = await client.call("get_full_document", uri=record["uri"])
+
+        # Then Team Mind answers from its own copy
+        assert not whole.is_error
+        assert "Today" in whole.text
+
+
+@known_gap("only one of the records that share an address comes back")
+async def test_records_that_share_an_address_all_read_back(team_mind):
+    # Given two plugins that each saved something under one address
+    async with team_mind.server() as client:
+        await client.add_plugin("Journal")
+        note = {
+            "uri": "note://1",
+            "content": "Alpha",
+            "media_type": "text/markdown",
+        }
+        await client.call("ingest_documents", documents=[note])
+        await client.call("submit_structured", records=[entry("note://1")])
+
+        # When that address is read back
+        whole = await client.call("get_full_document", uri="note://1")
+
+        # Then both are in the reply
+        assert "Alpha" in whole.text
+        assert "Today" in whole.text
