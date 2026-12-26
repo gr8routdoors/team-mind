@@ -86,7 +86,7 @@ class IngestionEvent:
 @dataclass
 class EventFilter:
     plugins: list[str] | None = None
-    doctypes: list[str] | None = None
+    record_types: list[str] | None = None
     semantic_types: list[str] | None = None                        # NEW
 ```
 

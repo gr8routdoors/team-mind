@@ -1,6 +1,7 @@
 import importlib
 import json
 import logging
+from jsonschema import Draft202012Validator
 from mcp.types import Tool, TextContent
 from team_mind_mcp.server import (
     ToolProvider,
@@ -14,6 +15,15 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 logger = logging.getLogger(__name__)
 
 _LIST_OF_NAMES = {"type": "array", "items": {"type": "string"}}
+_EVENT_FILTER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "plugins": _LIST_OF_NAMES,
+        "record_types": _LIST_OF_NAMES,
+        "semantic_types": _LIST_OF_NAMES,
+    },
+    "additionalProperties": False,
+}
 
 
 class PluginLoader:
@@ -86,17 +96,17 @@ def _stored_event_filter(plugin_name: str, stored: dict | None) -> EventFilter |
     renamed = {
         "record_types" if name == "doctypes" else name: value
         for name, value in stored.items()
+        if value is not None
     }
-    try:
+    if Draft202012Validator(_EVENT_FILTER_SCHEMA).is_valid(renamed):
         return EventFilter(**renamed)
-    except TypeError:
-        logger.warning(
-            "The stored event filter of plugin '%s' is not used, because it has "
-            "unknown fields: %s",
-            plugin_name,
-            stored,
-        )
-        return None
+    logger.warning(
+        "The stored event filter of plugin '%s' is not used, because it can't be "
+        "understood: %s",
+        plugin_name,
+        stored,
+    )
+    return None
 
 
 class LifecyclePlugin(ToolProvider):
@@ -127,18 +137,13 @@ class LifecyclePlugin(ToolProvider):
                             "description": "Optional plugin-specific configuration.",
                         },
                         "event_filter": {
-                            "type": "object",
-                            "properties": {
-                                "plugins": _LIST_OF_NAMES,
-                                "record_types": _LIST_OF_NAMES,
-                                "semantic_types": _LIST_OF_NAMES,
-                            },
-                            "additionalProperties": False,
+                            **_EVENT_FILTER_SCHEMA,
                             "description": (
                                 "For an observer: hear only of records from "
                                 "these plugins, of these record types, with any "
-                                "of these semantic types, in place of the filter "
-                                "that the plugin declares."
+                                "of these semantic types. A field that is left out "
+                                "lets everything through. Takes the place of the "
+                                "filter that the plugin declares."
                             ),
                         },
                         "semantic_types": {

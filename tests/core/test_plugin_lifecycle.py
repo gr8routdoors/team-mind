@@ -514,7 +514,9 @@ DECLARED = EventFilter(plugins=["markdown_plugin"])
         ({"semantic_types": ["recipes"]}, EventFilter(semantic_types=["recipes"])),
         # Stored by earlier versions, which accepted any field.
         ({"doctypes": ["note"]}, EventFilter(record_types=["note"])),
+        ({"plugins": None, "record_types": ["n"]}, EventFilter(record_types=["n"])),
         ({"record_type": ["note"]}, DECLARED),
+        ({"record_types": "notebook"}, DECLARED),
     ],
 )
 def test_a_stored_event_filter_never_lets_more_through_than_it_says(

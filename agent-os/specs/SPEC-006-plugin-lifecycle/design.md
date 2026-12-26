@@ -24,7 +24,7 @@ This spec adds runtime plugin management: dynamic registration/unregistration, f
 @dataclass
 class EventFilter:
     plugins: list[str] | None = None
-    doctypes: list[str] | None = None
+    record_types: list[str] | None = None
 ```
 
 Matching semantics (same as all our other filters):

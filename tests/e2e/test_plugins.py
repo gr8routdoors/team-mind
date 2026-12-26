@@ -21,6 +21,11 @@ def log(tmp_path: Path) -> Path:
     return path
 
 
+async def _plugin_names(client) -> set[str]:
+    """The names of the plugins that the server has."""
+    return {plugin["name"] for plugin in (await client.call("list_plugins")).data}
+
+
 def logged(log: Path) -> list[str]:
     """The record type of each event an EventLog plugin was told about."""
     return [json.loads(line)["record_type"] for line in log.read_text().splitlines()]
@@ -131,6 +136,21 @@ async def test_an_observer_hears_what_was_stored(team_mind, notes, log):
         assert logged(log) == ["markdown_source", "markdown_chunk"]
 
 
+async def test_a_plugin_cannot_be_added_for_no_file_types_at_all(team_mind):
+    # Given a running server
+    async with team_mind.server() as client:
+        # When a processor is added with an empty list of file types
+        reply = await client.call(
+            "register_plugin",
+            module_path="sample_plugins.FileNames",
+            supported_media_types=[],
+        )
+
+        # Then the caller is told, rather than getting a plugin that never runs
+        assert reply.is_error
+        assert "file_names" not in await _plugin_names(client)
+
+
 async def test_a_misspelled_event_filter_is_refused(team_mind, log):
     # Given a running server
     async with team_mind.server() as client:
@@ -228,8 +248,7 @@ async def test_an_option_that_a_plugin_has_no_use_for_is_refused(
         assert reply.is_error
         [name] = option
         assert f"takes no {name}" in reply.text
-        listed = (await client.call("list_plugins")).data
-        assert not {"file_names", "event_log"} & {found["name"] for found in listed}
+        assert not {"file_names", "event_log"} & await _plugin_names(client)
 
 
 async def test_one_failing_plugin_does_not_hide_what_others_stored(team_mind, notes):
