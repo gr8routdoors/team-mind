@@ -1243,7 +1243,7 @@ class StorageAdapter:
         if self._conn is None:
             raise RuntimeError("Database not initialized")
 
-        if text is None and not self._has_sent_text(uri):
+        if text is None and self.read_sent_text(uri) is None:
             return  # Most sources: nothing to remove, so no write lock to wait for.
         with self.transaction():
             # Left to itself, SQLite reads every row of the plugin.
@@ -1256,7 +1256,7 @@ class StorageAdapter:
             ).fetchall()
             if not stored:
                 return
-            if not replace and self._has_sent_text(uri):
+            if not replace and self.read_sent_text(uri) is not None:
                 return
             self._conn.execute(
                 "UPDATE documents SET metadata = json_remove(metadata, ?) "
@@ -1273,14 +1273,16 @@ class StorageAdapter:
                 (f"$.{SENT_TEXT}", text, stored[0][0]),
             )
 
-    def _has_sent_text(self, uri: str) -> bool:
-        """Whether any record under the URI holds a text that was sent in."""
+    def read_sent_text(self, uri: str) -> str | None:
+        """Return the text that was sent in for a URI, or None if none is kept."""
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
         row = self._conn.execute(
-            "SELECT 1 FROM documents "
-            "WHERE uri = ? AND json_extract(metadata, ?) IS NOT NULL",
-            (uri, f"$.{SENT_TEXT}"),
+            "SELECT json_extract(metadata, ?1) FROM documents "
+            "WHERE uri = ?2 AND json_extract(metadata, ?1) IS NOT NULL",
+            (f"$.{SENT_TEXT}", uri),
         ).fetchone()
-        return row is not None
+        return row and row[0]
 
     def find_root_documents(self, uri: str) -> list[int]:
         """Return the ids of the documents stored under a URI, oldest first.

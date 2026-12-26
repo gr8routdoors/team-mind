@@ -12,6 +12,7 @@ Note: AC-004 (the mandatory-schema guard applied to ALL record types) lives in
 import asyncio
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 
 import pytest
 
@@ -290,6 +291,43 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     assert events == []
     assert _chunks(storage) == [("Same.",)]
     assert len(_rows(storage, "SELECT id FROM documents WHERE uri = 'note://1'")) == 1
+
+
+@pytest.mark.parametrize(
+    "first", [{}, {"contents": {"note://1": "First."}}], ids=["from a file", "sent in"]
+)
+@pytest.mark.asyncio
+async def test_a_text_sent_in_during_a_batch_is_kept(
+    storage, tmp_path, monkeypatch, tenants, first
+):
+    # Given a batch that takes a while, and another program next to it
+    (tmp_path / "a.md").write_text("From the file.")
+    [uri] = first.get("contents", [(tmp_path / "a.md").as_uri()])
+    media_types = {uri: "text/markdown"}
+    registry = PluginRegistry()
+    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+    other = StorageAdapter(storage.db_path)
+    other.initialize()
+    go_on = storage.let_others_write
+
+    async def send_newer_text():
+        monkeypatch.setattr(storage, "let_others_write", go_on)
+        await IngestionPipeline(registry, storage=other).ingest(
+            [uri], contents={uri: "Newer."}, declared_media_types=media_types
+        )
+
+    # When the other program sends in a text for a source that is already stored
+    monkeypatch.setattr(storage, "let_others_write", send_newer_text)
+    # The other program has its own copy of the plugin, which doesn't wait.
+    monkeypatch.setattr(MarkdownPlugin, "_turn_for", lambda *_: nullcontext())
+    await IngestionPipeline(registry, storage=storage).ingest(
+        [uri], **first, declared_media_types=media_types
+    )
+    other.close()
+
+    # Then the end of the batch leaves that text in place
+    assert _chunks(storage) == [("Newer.",)]
+    assert storage.read_sent_text(uri) == "Newer."
 
 
 @pytest.mark.asyncio

@@ -226,9 +226,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         bundle, uri, chunks, vectors, source_hash, media_type
                     )
                     self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
-                    if uri in bundle.contents:
-                        # The pipeline does this too, but only after the last source.
-                        bundle.storage.keep_sent_text(uri, self.name, content)
+                    # The pipeline does this too, but only after the last source.
+                    sent_text = bundle.contents.get(uri)
+                    bundle.storage.keep_sent_text(uri, self.name, sent_text)
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
                 bundle.failures[uri] = f"it could not be stored: {error}"

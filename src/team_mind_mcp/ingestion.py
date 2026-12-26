@@ -373,8 +373,14 @@ class IngestionPipeline:
         text sent in earlier is dropped once the processor reports that it stored
         the URI's content from the source. No report can mean that the source
         couldn't be read, and then the text may be the only copy.
+
+        Another program may send in a text while the processor works. It is newer
+        than what the processor read, so it stays.
         """
         storage = bundle.storage
+        kept_before = {}
+        if storage is not None:
+            kept_before = {uri: storage.read_sent_text(uri) for uri in bundle.uris}
         try:
             events = await processor.process_bundle(bundle)
         except BaseException:
@@ -383,12 +389,16 @@ class IngestionPipeline:
                     storage.keep_sent_text(uri, processor.name, text, replace=False)
             raise
         if storage is not None:
-            for uri, text in bundle.contents.items():
-                if uri not in bundle.failures:
-                    storage.keep_sent_text(uri, processor.name, text)
             reported = {uri for event in events or [] for uri in event.uris}
-            for uri in reported.intersection(bundle.uris) - bundle.contents.keys():
-                storage.keep_sent_text(uri, processor.name, None)
+            for uri, before in kept_before.items():
+                text = bundle.contents.get(uri)
+                if uri in bundle.failures or (text is None and uri not in reported):
+                    continue
+                if text is None and before is None:
+                    continue  # Most sources: nothing to remove, so no write lock.
+                with storage.transaction():
+                    if storage.read_sent_text(uri) in (before, text):
+                        storage.keep_sent_text(uri, processor.name, text)
         return events
 
     async def _run_processors(
