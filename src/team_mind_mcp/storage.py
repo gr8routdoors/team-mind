@@ -898,6 +898,21 @@ class StorageAdapter:
             )
         return results
 
+    def find_root_documents(self, uri: str) -> list[int]:
+        """Return the ids of the documents stored under a URI, oldest first.
+
+        A segment's URI finds the document that the segment belongs to.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+
+        rows = self._conn.execute(
+            "SELECT DISTINCT COALESCE(parent_id, id) AS root_id "
+            "FROM documents WHERE uri = ? ORDER BY root_id",
+            (uri,),
+        )
+        return [row[0] for row in rows]
+
     def get_document_with_segments(self, doc_id: int) -> dict:
         """Return a parent document with all its non-tombstoned child segments.
 

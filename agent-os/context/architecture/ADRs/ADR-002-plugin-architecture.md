@@ -217,7 +217,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | Plugin | Interfaces | Tools | Purpose |
 |--------|-----------|-------|---------|
 | `MarkdownPlugin` | ToolProvider + IngestProcessor | `semantic_search` | Vectorizes markdown chunks, exposes semantic search |
-| `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `retrieve_documents` | Fetches full document content from URI pointers; weight-ranked retrieval |
+| `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `get_document_segments`, `retrieve_documents` | Fetches full document content from URI pointers; lists a document's segments and their combined score; weight-ranked retrieval |
 | `IngestionPlugin` | ToolProvider | `ingest_documents` | Exposes ingestion pipeline as an MCP tool; routes to correct tenant shard |
 | `DoctypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
 | `FeedbackPlugin` | ToolProvider | `provide_feedback` | Relevance feedback signals for weighting; requires `tenant_id` (shard-scoped `doc_id`) |
