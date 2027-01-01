@@ -126,8 +126,8 @@ class DocumentRetrievalPlugin(ToolProvider):
                 description=(
                     "Search stored documents. Use 'vector' mode for semantic "
                     "similarity (requires query_text), or 'weight' mode for "
-                    "recency/usage ranked retrieval (no query_text needed). Each result names the "
-                    "tenant that it belongs to."
+                    "recency/usage ranked retrieval (no query_text needed). Each "
+                    "result names the tenant that it belongs to."
                 ),
                 inputSchema={
                     "type": "object",
