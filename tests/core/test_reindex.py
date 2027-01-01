@@ -147,7 +147,7 @@ def test_a_database_in_use_is_reported_without_a_traceback(
     def fail(*_: object) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr("team_mind_mcp.reindex.reindex", fail)
+    monkeypatch.setattr("team_mind_mcp.cli.reindex", fail)
 
     # When the command to rebuild it runs
     status = run_reindex(tmp_path / "database.sqlite")

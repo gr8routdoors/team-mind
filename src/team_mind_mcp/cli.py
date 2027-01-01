@@ -1,14 +1,19 @@
+"""The command line: ``team-mind-mcp start``, ``ingest`` and ``reindex``."""
+
 import argparse
 import os
 import shlex
 import sqlite3
 import sys
+import tomllib
 from pathlib import Path, PurePath
 from typing import Any, TypedDict
 
 import anyio
+from mcp.server.stdio import stdio_server
 
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
+from team_mind_mcp.embedding import ModelNotAvailableError
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.file_uris import files_in, path_from_uri
 from team_mind_mcp.ingestion import IngestionPipeline
@@ -19,6 +24,7 @@ from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.media_types import MEDIA_TYPE_MAP
 from team_mind_mcp.registry import PluginRegistry
+from team_mind_mcp.reindex import reindex
 from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import MCPGateway
@@ -34,18 +40,18 @@ class PluginSettings(TypedDict):
 
 
 def load_cli_config(config_path: Path | None = None) -> dict[str, PluginSettings]:
-    """Load the plugins' settings from ``~/.team-mind.toml``, by plugin name."""
-    import tomllib
+    """Load the plugins' settings from ``~/.team-mind.toml``, by plugin name.
 
+    Without that file, the Markdown plugin takes documents of any semantic type.
+    """
     if config_path is None:
         config_path = Path.home() / ".team-mind.toml"
     if not config_path.exists():
-        # Built-in defaults: MarkdownPlugin handles everything
         return {"markdown_plugin": {"semantic_types": ["*"]}}
-    with open(config_path, "rb") as f:
-        data = tomllib.load(f)
-    # Parse each section: semantic_types can be a list or comma-separated string
-    result: dict[str, PluginSettings] = {}
+
+    with open(config_path, "rb") as config_file:
+        data = tomllib.load(config_file)
+    settings: dict[str, PluginSettings] = {}
     for plugin_name, section in data.items():
         if not is_json_object(section):
             print(
@@ -54,24 +60,25 @@ def load_cli_config(config_path: Path | None = None) -> dict[str, PluginSettings
                 file=sys.stderr,
             )
             continue
-        raw: Any = section.get("semantic_types", [])
-        if isinstance(raw, str):
-            types = [t.strip() for t in raw.split(",") if t.strip()]
-        elif is_json_array(raw):
-            types = raw
-        else:
-            types = []
-        result[plugin_name] = {"semantic_types": types}
-    return result
+        settings[plugin_name] = {
+            "semantic_types": _listed(section.get("semantic_types"))
+        }
+    return settings
+
+
+def _listed(value: Any) -> list[str]:
+    """Read a setting that is a list, or a text with commas between the items."""
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return value if is_json_array(value) else []
 
 
 def get_default_db_path() -> Path:
-    """Returns the default database path, prioritizing the environment variable."""
+    """The path in ``TEAM_MIND_DB_PATH``, or else one in the home folder."""
     env_path = os.environ.get("TEAM_MIND_DB_PATH")
     if env_path:
         return Path(env_path).expanduser().resolve()
 
-    # Fallback to ~/.team-mind/database.sqlite
     default_dir = Path.home() / ".team-mind"
     default_dir.mkdir(parents=True, exist_ok=True)
     return default_dir / "database.sqlite"
@@ -128,41 +135,28 @@ def _register_markdown_plugin(
 
 
 async def run_server(db_path: Path) -> int:
-    """Initializes the database, registers plugins, and starts the MCP stdio loop."""
+    """Serve MCP over standard input and output, until the client hangs up."""
     print(f"Team Mind MCP Server initializing... (DB: {db_path})", file=sys.stderr)
     tenant_manager = _open_database(db_path)
-
-    # Initialize Gateway and Registry
     gateway = MCPGateway()
+    registry = gateway.registry
 
-    # Register core plugins
-    retrieval_plugin = DocumentRetrievalPlugin(tenant_manager, gateway.registry)
-    ingestion_plugin = IngestionPlugin(gateway.registry, tenant_manager=tenant_manager)
-
-    discovery_plugin = DoctypeDiscoveryPlugin(gateway.registry)
-    feedback_plugin = FeedbackPlugin(tenant_manager)
-    lifecycle_plugin = LifecyclePlugin(gateway.registry, tenant_manager)
-    tenant_plugin = TenantPlugin(tenant_manager)
-
-    _register_markdown_plugin(tenant_manager, gateway.registry)
-    gateway.registry.register(retrieval_plugin)
-    gateway.registry.register(ingestion_plugin)
-    gateway.registry.register(discovery_plugin)
-    gateway.registry.register(feedback_plugin)
-    gateway.registry.register(lifecycle_plugin)
-    gateway.registry.register(tenant_plugin)
-
-    # Load dynamically registered plugins from persistence table
-    load_persisted_plugins(tenant_manager, gateway.registry)
-
-    # Import the stdio server here to prevent overhead on simple CLI commands
-    from mcp.server.stdio import stdio_server
+    _register_markdown_plugin(tenant_manager, registry)
+    for plugin in (
+        DocumentRetrievalPlugin(tenant_manager, registry),
+        IngestionPlugin(registry, tenant_manager=tenant_manager),
+        DoctypeDiscoveryPlugin(registry),
+        FeedbackPlugin(tenant_manager),
+        LifecyclePlugin(registry, tenant_manager),
+        TenantPlugin(tenant_manager),
+    ):
+        registry.register(plugin)
+    load_persisted_plugins(tenant_manager, registry)
 
     async with stdio_server() as (read_stream, write_stream):
         await gateway.server.run(
             read_stream, write_stream, gateway.server.create_initialization_options()
         )
-
     return 0
 
 
@@ -176,9 +170,6 @@ def _register_ingesting_plugins(tenant_manager: TenantStorageManager) -> PluginR
 
 def run_reindex(db_path: Path) -> int:
     """Rebuild what search uses, from the records that are stored."""
-    from team_mind_mcp.embedding import ModelNotAvailableError
-    from team_mind_mcp.reindex import reindex
-
     tenant_manager = _open_database(db_path)
     registry = _register_ingesting_plugins(tenant_manager)
     print("Rebuilding the search index...", file=sys.stderr)
@@ -205,28 +196,24 @@ def run_reindex(db_path: Path) -> int:
 
 
 async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
-    """Executes the offline ingestion pipeline against targets."""
-    tenant_id = getattr(args, "tenant_id", "default") or "default"
+    """Take in files, folders and web pages, and say what became of them."""
+    tenant_id = args.tenant_id or "default"
     print(f"Ingesting targets into {db_path} (tenant: {tenant_id})...", file=sys.stderr)
-
     tenant_manager = _open_database(db_path)
-
-    # Needs Plugins initialized so pipeline has somewhere to send data
     registry = _register_ingesting_plugins(tenant_manager)
-
     pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 
-    final_uris, all_found = _resolve_targets(args)
-    print(f"Resolved {len(final_uris)} URIs.", file=sys.stderr)
-    if not final_uris:
+    uris, all_found = _resolve_targets(args)
+    print(f"Resolved {len(uris)} URIs.", file=sys.stderr)
+    if not uris:
         print("There is nothing to ingest.", file=sys.stderr)
         return 1
 
     try:
         bundle = await pipeline.ingest(
-            final_uris,
+            uris,
             semantic_types=args.semantic_types,
-            reliability_hint=getattr(args, "reliability_hint", None),
+            reliability_hint=args.reliability_hint,
             tenant_id=tenant_id,
         )
     except InvalidTenantIdError as error:
@@ -329,14 +316,12 @@ def _reliability(text: str) -> float:
     """Read the value of ``--reliability``."""
     try:
         return require_reliability(float(text), "a reliability")
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
-def main() -> int:
-    """Entry point for the team-mind-mcp CLI."""
+def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Team Mind MCP Server & Utilities")
-
     parser.add_argument(
         "--db-path",
         type=str,
@@ -349,16 +334,13 @@ def main() -> int:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # Start Command
     subparsers.add_parser("start", help="Start the MCP stdio server")
 
-    # Reindex Command
     subparsers.add_parser(
         "reindex",
         help="Rebuild the search index from the stored records, after an update",
     )
 
-    # Ingest Command
     ingest_parser = subparsers.add_parser(
         "ingest", help="Bulk ingest files or URIs into the database"
     )
@@ -404,13 +386,20 @@ def main() -> int:
         help="Tenant to ingest documents into (default: 'default').",
     )
 
-    # Temporary fallback for testing/backwards compatibility if no args provided
+    return parser
+
+
+def main() -> int:
+    """Run the command that the command line names, and return its exit code.
+
+    Without any arguments, the program only says what it is.
+    """
     if len(sys.argv) == 1:
         print("Team Mind MCP Server initializing...")
         return 0
 
+    parser = _argument_parser()
     args = parser.parse_args()
-
     db_path = (
         Path(args.db_path).expanduser().resolve()
         if args.db_path
@@ -425,10 +414,7 @@ def main() -> int:
         return anyio.run(run_server, db_path)
     if args.command == "ingest":
         return anyio.run(run_ingest, db_path, args)
-    if args.command == "reindex":
-        return run_reindex(db_path)
-
-    return 1
+    return run_reindex(db_path)
 
 
 if __name__ == "__main__":

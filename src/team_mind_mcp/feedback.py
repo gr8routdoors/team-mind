@@ -106,11 +106,14 @@ class FeedbackPlugin(ToolProvider):
         ]
 
     async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
+        if name == "provide_feedback":
+            return self._provide_feedback(arguments)
         if name == "list_feedback":
             return self._list_feedback(arguments)
-        if name != "provide_feedback":
-            raise ValueError(f"Unsupported tool: {name}")
+        raise ValueError(f"Unsupported tool: {name}")
 
+    def _provide_feedback(self, arguments: JsonObject) -> list[TextContent]:
+        """Rate a record, and answer with its new score."""
         doc_id: float | None = arguments.get("doc_id")
         signal: float | None = arguments.get("signal")
         reason: str | None = arguments.get("reason")
@@ -119,28 +122,21 @@ class FeedbackPlugin(ToolProvider):
 
         if doc_id is None or signal is None:
             raise ValueError("doc_id and signal are required")
-
         # JSON has one kind of number, so a client may write 3 as 3.0.
         if not -5 <= signal <= 5 or signal != int(signal):
             raise ValueError("Signal must be an integer from -5 to +5")
 
-        try:
-            adapter = self.tenant_manager.get_adapter(tenant_id)
-            feedback = adapter.update_weight(
-                doc_id=int(doc_id),
-                signal=int(signal),
-                tombstone=tombstone,
-                reason=reason,
-            )
-            result: JsonObject = {**feedback}
-            if reason:
-                result["reason"] = reason
-            return [TextContent(type="text", text=json.dumps(result, indent=2))]
-        except ValueError:
-            raise
+        storage = self.tenant_manager.get_adapter(tenant_id)
+        feedback = storage.update_weight(
+            doc_id=int(doc_id), signal=int(signal), tombstone=tombstone, reason=reason
+        )
+        result: JsonObject = {**feedback}
+        if reason:
+            result["reason"] = reason
+        return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
     def _list_feedback(self, arguments: JsonObject) -> list[TextContent]:
-        """Handle the list_feedback tool call."""
+        """List the ratings of a document and its segments, newest first."""
         tenant_id: str = arguments["tenant_id"]
         uri: str = arguments["uri"]
         limit: int = arguments.get("limit", _DEFAULT_LIMIT)
