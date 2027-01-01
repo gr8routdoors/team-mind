@@ -2,368 +2,165 @@
 SPEC-011 / STORY-007: Delete Operations (Cascade + delete_by_id)
 """
 
+from typing import NamedTuple
+
 import pytest
+from stored import (
+    NOTHING,
+    WHOLE_RECORD,
+    Parts,
+    count_parts,
+    save_parent,
+    save_record,
+)
 
 from team_mind_mcp.storage import StorageAdapter
 
-VECTOR_DIM = 768
+PAGE = "file:///docs/guide.md"
 
 
-def make_vector(val: float = 0.1) -> list[float]:
-    return [val] * VECTOR_DIM
+class Document(NamedTuple):
+    """The ids of a stored document and its segments."""
+
+    parent: int
+    segments: list[int]
 
 
 @pytest.fixture
-def adapter(tmp_path):
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
-    yield storage
-    storage.close()
+def document(storage: StorageAdapter) -> Document:
+    """A document at ``PAGE`` with three segments, each with a URI of its own."""
+    parent = save_parent(storage, PAGE)
+    segments = [
+        save_record(storage, f"{PAGE}#{number}", parent_id=parent)
+        for number in range(3)
+    ]
+    return Document(parent, segments)
 
 
-def _doc_exists(adapter: StorageAdapter, doc_id: int) -> bool:
-    assert adapter._conn is not None
-    row = adapter._conn.execute(
-        "SELECT id FROM documents WHERE id = ?", (doc_id,)
-    ).fetchone()
-    return row is not None
+# --- delete_by_uri ---
 
 
-def _vec_exists(adapter: StorageAdapter, doc_id: int) -> bool:
-    assert adapter._conn is not None
-    row = adapter._conn.execute(
-        "SELECT id FROM vec_documents WHERE id = ?", (doc_id,)
-    ).fetchone()
-    return row is not None
-
-
-def _weight_exists(adapter: StorageAdapter, doc_id: int) -> bool:
-    assert adapter._conn is not None
-    row = adapter._conn.execute(
-        "SELECT doc_id FROM doc_weights WHERE doc_id = ?", (doc_id,)
-    ).fetchone()
-    return row is not None
-
-
-# ---------------------------------------------------------------------------
-# AC-001: delete_by_uri with a parent document cascades to children
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_uri_parent_cascades_to_children(adapter):
+def test_deleting_a_document_by_uri_deletes_its_segments(
+    storage: StorageAdapter, document: Document
+) -> None:
     """
-    AC-001: delete_by_uri with a URI matching a parent document deletes the
-    parent AND all its child segments (weights, vectors, document rows).
-    Returns total count (parent + children).
+    AC-001: delete_by_uri on a parent deletes it and all its segments.
     """
-    # Given a parent document with two child segments
-    parent_id = adapter.save_parent(
-        uri="file:///docs/readme.md",
-        plugin="markdown",
-        record_type="document",
-    )
-    child1_id = adapter.save_payload(
-        uri="file:///docs/readme.md",
-        metadata={"chunk": 1},
-        vector=make_vector(0.1),
-        plugin="markdown",
-        record_type="segment",
-        parent_id=parent_id,
-    )
-    child2_id = adapter.save_payload(
-        uri="file:///docs/readme.md",
-        metadata={"chunk": 2},
-        vector=make_vector(0.2),
-        plugin="markdown",
-        record_type="segment",
-        parent_id=parent_id,
-    )
+    # Given a document with three segments
+    # When it is deleted by its URI
+    count = storage.delete_by_uri(PAGE, "notes", "document")
 
-    # When delete_by_uri is called with the parent's URI/plugin/record_type
-    count = adapter.delete_by_uri(
-        uri="file:///docs/readme.md",
-        plugin="markdown",
-        record_type="document",
-    )
-
-    # Then the total deleted count is 1 (parent) + 2 (children) = 3
-    assert count == 3
-
-    # And the parent row is gone
-    assert not _doc_exists(adapter, parent_id)
-
-    # And both children rows are gone
-    assert not _doc_exists(adapter, child1_id)
-    assert not _doc_exists(adapter, child2_id)
-
-    # And children weights and vectors are gone
-    assert not _weight_exists(adapter, child1_id)
-    assert not _weight_exists(adapter, child2_id)
-    assert not _vec_exists(adapter, child1_id)
-    assert not _vec_exists(adapter, child2_id)
+    # Then all four are counted, and no row, weight or vector is left
+    assert count == 1 + len(document.segments)
+    assert count_parts(storage) == NOTHING
 
 
-# ---------------------------------------------------------------------------
-# AC-002: delete_by_uri with a URI matching a segment directly
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_uri_segment_deletes_only_that_segment(adapter):
+def test_deleting_a_segment_by_uri_deletes_only_that_segment(
+    storage: StorageAdapter, document: Document
+) -> None:
     """
-    AC-002: delete_by_uri with a URI matching a segment directly (no children
-    of its own) deletes only that segment. Returns count of 1.
+    AC-002: delete_by_uri on a segment's own URI deletes only that segment.
     """
-    # Given a standalone segment (no parent_id, no children)
-    seg_id = adapter.save_payload(
-        uri="file:///docs/note.md#para1",
-        metadata={"chunk": 1},
-        vector=make_vector(0.1),
-        plugin="markdown",
-        record_type="segment",
-    )
+    # Given a document with three segments
+    first, *others = document.segments
 
-    # When delete_by_uri is called on that segment's URI
-    count = adapter.delete_by_uri(
-        uri="file:///docs/note.md#para1",
-        plugin="markdown",
-        record_type="segment",
-    )
+    # When one segment is deleted by its URI
+    count = storage.delete_by_uri(f"{PAGE}#0", "notes", "note")
 
-    # Then count is 1
+    # Then only that one is gone
     assert count == 1
-
-    # And the segment row is gone
-    assert not _doc_exists(adapter, seg_id)
-    assert not _weight_exists(adapter, seg_id)
-    assert not _vec_exists(adapter, seg_id)
+    assert count_parts(storage, first) == NOTHING
+    assert count_parts(storage, document.parent) == Parts(documents=1)
+    assert [count_parts(storage, other) for other in others] == [WHOLE_RECORD] * 2
 
 
-# ---------------------------------------------------------------------------
-# AC-003: delete_by_uri with a standalone document behaves as before
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_uri_standalone_document_deletes_just_that_document(adapter):
+def test_deleting_a_standalone_record_by_uri_deletes_just_that(
+    storage: StorageAdapter,
+) -> None:
     """
-    AC-003: delete_by_uri with a URI matching a standalone document behaves
-    identically to before — deletes just that document. Returns count of 1.
+    AC-003: delete_by_uri on a record without segments deletes just that record.
     """
-    # Given a standalone document (no parent_id, no children)
-    doc_id = adapter.save_payload(
-        uri="file:///docs/standalone.md",
-        metadata={"title": "Standalone"},
-        vector=make_vector(0.5),
-        plugin="markdown",
-        record_type="document",
-    )
+    # Given a record with neither a parent nor segments, and another one
+    record = save_record(storage, "note://1")
+    other = save_record(storage, "note://2")
 
-    # When delete_by_uri is called
-    count = adapter.delete_by_uri(
-        uri="file:///docs/standalone.md",
-        plugin="markdown",
-        record_type="document",
-    )
+    # When it is deleted by its URI
+    count = storage.delete_by_uri("note://1", "notes", "note")
 
-    # Then count is 1
+    # Then it is gone, and the other one stays
     assert count == 1
-
-    # And the document is gone
-    assert not _doc_exists(adapter, doc_id)
-    assert not _weight_exists(adapter, doc_id)
-    assert not _vec_exists(adapter, doc_id)
+    assert count_parts(storage, record) == NOTHING
+    assert count_parts(storage, other) == WHOLE_RECORD
 
 
-# ---------------------------------------------------------------------------
-# AC-004: delete_by_id on a parent cascades to all children
-# ---------------------------------------------------------------------------
+# --- delete_by_id ---
 
 
-def test_delete_by_id_parent_cascades_all_children(adapter):
+def test_deleting_a_document_by_id_deletes_its_segments(
+    storage: StorageAdapter, document: Document
+) -> None:
     """
-    AC-004: delete_by_id(doc_id) when called on a parent cascades: deletes all
-    children's weights, vectors, and rows, then the parent. Returns total count.
+    AC-004: delete_by_id on a parent deletes all its segments, then the parent.
+    AC-007: it returns how many were deleted: the parent and each segment.
     """
-    # Given a parent with three children
-    parent_id = adapter.save_parent(
-        uri="file:///docs/guide.md",
-        plugin="markdown",
-        record_type="document",
-    )
-    child_ids = []
-    for i in range(3):
-        cid = adapter.save_payload(
-            uri="file:///docs/guide.md",
-            metadata={"chunk": i},
-            vector=make_vector(i * 0.1),
-            plugin="markdown",
-            record_type="segment",
-            parent_id=parent_id,
-        )
-        child_ids.append(cid)
+    # Given a document with three segments
+    # When it is deleted by its id
+    count = storage.delete_by_id(document.parent)
 
-    # When delete_by_id is called on the parent
-    count = adapter.delete_by_id(parent_id)
-
-    # Then total count = 1 parent + 3 children = 4
-    assert count == 4
-
-    # And parent is gone
-    assert not _doc_exists(adapter, parent_id)
-
-    # And all children are gone (docs, weights, vectors)
-    for cid in child_ids:
-        assert not _doc_exists(adapter, cid)
-        assert not _weight_exists(adapter, cid)
-        assert not _vec_exists(adapter, cid)
+    # Then all four are counted, and no row, weight or vector is left
+    assert count == 1 + len(document.segments)
+    assert count_parts(storage) == NOTHING
 
 
-# ---------------------------------------------------------------------------
-# AC-005: delete_by_id on a segment deletes only that segment
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_id_segment_deletes_only_that_segment(adapter):
+def test_deleting_a_segment_by_id_deletes_only_that_segment(
+    storage: StorageAdapter, document: Document
+) -> None:
     """
-    AC-005: delete_by_id(doc_id) when called on a segment deletes only that
-    segment. Parent and siblings are unaffected.
+    AC-005: delete_by_id on a segment leaves its parent and siblings alone.
     """
-    # Given a parent with two children
-    parent_id = adapter.save_parent(
-        uri="file:///docs/faq.md",
-        plugin="markdown",
-        record_type="document",
-    )
-    seg1_id = adapter.save_payload(
-        uri="file:///docs/faq.md",
-        metadata={"chunk": 1},
-        vector=make_vector(0.1),
-        plugin="markdown",
-        record_type="segment",
-        parent_id=parent_id,
-    )
-    seg2_id = adapter.save_payload(
-        uri="file:///docs/faq.md",
-        metadata={"chunk": 2},
-        vector=make_vector(0.2),
-        plugin="markdown",
-        record_type="segment",
-        parent_id=parent_id,
-    )
+    # Given a document with three segments
+    first, *others = document.segments
 
-    # When delete_by_id is called on seg1
-    count = adapter.delete_by_id(seg1_id)
+    # When one segment is deleted by its id
+    count = storage.delete_by_id(first)
 
-    # Then count is 1
+    # Then only that one is gone
     assert count == 1
-
-    # And seg1 is gone
-    assert not _doc_exists(adapter, seg1_id)
-    assert not _weight_exists(adapter, seg1_id)
-    assert not _vec_exists(adapter, seg1_id)
-
-    # And parent is unaffected
-    assert _doc_exists(adapter, parent_id)
-
-    # And sibling seg2 is unaffected
-    assert _doc_exists(adapter, seg2_id)
-    assert _weight_exists(adapter, seg2_id)
-    assert _vec_exists(adapter, seg2_id)
+    assert count_parts(storage, first) == NOTHING
+    assert count_parts(storage, document.parent) == Parts(documents=1)
+    assert [count_parts(storage, other) for other in others] == [WHOLE_RECORD] * 2
 
 
-# ---------------------------------------------------------------------------
-# AC-006: delete_by_id on a standalone document deletes just that document
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_id_standalone_deletes_just_that_document(adapter):
+def test_deleting_a_standalone_record_by_id_deletes_just_that(
+    storage: StorageAdapter,
+) -> None:
     """
-    AC-006: delete_by_id(doc_id) when called on a standalone document deletes
-    just that document.
+    AC-006: delete_by_id on a record without segments deletes just that record.
+    AC-007: it returns how many were deleted: one.
     """
-    # Given a standalone document (no parent, no children)
-    doc_id = adapter.save_payload(
-        uri="file:///docs/solo.md",
-        metadata={"title": "Solo"},
-        vector=make_vector(0.3),
-        plugin="markdown",
-        record_type="document",
-    )
+    # Given a record with neither a parent nor segments, and another one
+    record = save_record(storage, "note://1")
+    other = save_record(storage, "note://2")
 
-    # When delete_by_id is called
-    count = adapter.delete_by_id(doc_id)
+    # When it is deleted by its id
+    count = storage.delete_by_id(record)
 
-    # Then count is 1
+    # Then it is gone, and the other one stays
     assert count == 1
-
-    # And the document is gone
-    assert not _doc_exists(adapter, doc_id)
-    assert not _weight_exists(adapter, doc_id)
-    assert not _vec_exists(adapter, doc_id)
+    assert count_parts(storage, record) == NOTHING
+    assert count_parts(storage, other) == WHOLE_RECORD
 
 
-# ---------------------------------------------------------------------------
-# AC-007: delete_by_id returns total count of deleted documents
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_id_returns_correct_total_count(adapter):
+def test_deleting_an_unknown_id_does_nothing(storage: StorageAdapter) -> None:
     """
-    AC-007: delete_by_id returns the total count of deleted documents
-    (1 for segment/standalone, 1 + N children for parent).
+    AC-008: delete_by_id returns 0 and does nothing when the id does not exist.
     """
-    # Given a parent with 5 children
-    parent_id = adapter.save_parent(
-        uri="file:///docs/big.md",
-        plugin="markdown",
-        record_type="document",
-    )
-    for i in range(5):
-        adapter.save_payload(
-            uri="file:///docs/big.md",
-            metadata={"chunk": i},
-            vector=make_vector(i * 0.05),
-            plugin="markdown",
-            record_type="segment",
-            parent_id=parent_id,
-        )
+    # Given a store with one record
+    record = save_record(storage)
 
-    # When delete_by_id is called on the parent
-    count = adapter.delete_by_id(parent_id)
+    # When an id that isn't there is deleted
+    count = storage.delete_by_id(99999)
 
-    # Then count is 6 (1 parent + 5 children)
-    assert count == 6
-
-    # Given a standalone document
-    solo_id = adapter.save_payload(
-        uri="file:///docs/solo2.md",
-        metadata={},
-        vector=make_vector(0.9),
-        plugin="markdown",
-        record_type="document",
-    )
-
-    # When delete_by_id is called on the standalone
-    solo_count = adapter.delete_by_id(solo_id)
-
-    # Then count is 1
-    assert solo_count == 1
-
-
-# ---------------------------------------------------------------------------
-# AC-008: delete_by_id returns 0 when doc_id does not exist
-# ---------------------------------------------------------------------------
-
-
-def test_delete_by_id_returns_zero_for_nonexistent_doc(adapter):
-    """
-    AC-008: delete_by_id returns 0 and does nothing when doc_id does not exist.
-    """
-    # Given a doc_id that does not exist in the database
-    nonexistent_id = 99999
-
-    # When delete_by_id is called
-    count = adapter.delete_by_id(nonexistent_id)
-
-    # Then count is 0
+    # Then nothing is
     assert count == 0
+    assert count_parts(storage, record) == WHOLE_RECORD

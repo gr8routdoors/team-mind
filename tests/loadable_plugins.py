@@ -1,44 +1,22 @@
-"""Sample plugins for testing dynamic loading. Not part of production."""
+"""Plugins that tests load by their module path, as a user's own would be."""
 
-from mcp.types import TextContent, Tool
+from stand_ins import StandInObserver, StandInProcessor, StandInToolProvider
 
-from team_mind_mcp.server import (
-    IngestObserver,
-    IngestProcessor,
-    ToolProvider,
-)
+TOOL_PLUGIN = f"{__name__}.SampleToolPlugin"
+OBSERVER = f"{__name__}.SampleObserverPlugin"
+PROCESSOR = f"{__name__}.SampleIngestProcessor"
 
 
-class SampleToolPlugin(ToolProvider):
-    @property
-    def name(self) -> str:
-        return "sample_tool"
-
-    def get_tools(self):
-        return [
-            Tool(
-                name="sample_action",
-                description="A sample action.",
-                inputSchema={"type": "object", "properties": {}},
-            )
-        ]
-
-    async def call_tool(self, name, arguments):
-        return [TextContent(type="text", text="ok")]
+class SampleToolPlugin(StandInToolProvider):
+    def __init__(self) -> None:
+        super().__init__("sample_tool", tools=["sample_action"])
 
 
-class SampleObserverPlugin(IngestObserver):
-    @property
-    def name(self) -> str:
-        return "sample_observer"
+class SampleObserverPlugin(StandInObserver):
+    def __init__(self) -> None:
+        super().__init__("sample_observer")
 
 
-class SampleIngestProcessor(IngestProcessor):
-    """Sample ingest processor for testing semantic type routing."""
-
-    @property
-    def name(self) -> str:
-        return "sample_ingest_processor"
-
-    async def process_bundle(self, bundle) -> list:
-        return []
+class SampleIngestProcessor(StandInProcessor):
+    def __init__(self) -> None:
+        super().__init__("sample_ingest_processor")
