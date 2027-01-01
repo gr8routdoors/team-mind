@@ -108,9 +108,9 @@ specs:
   SPEC-013:
     name: Storage Interface
     slug: storage-interface
-    status: in_design
+    status: in_progress
     created: 2027-01-01
     stories: 7
-    stories_complete: 0
+    stories_complete: 1
 
 # Next spec number: 014

@@ -1,6 +1,6 @@
 # SPEC-013: Storage Interface — Design
 
-> **PROPOSED,** not built. Names and signatures can still move while it is built. The promises shouldn't.
+> **AGREED, and being built.** Names and signatures can still move while it is built. The promises shouldn't.
 
 ## The shape
 
@@ -179,7 +179,7 @@ In SQLite and Postgres a saved record can be found at once. MongoDB's search ind
 
 ### Texts that were sent in
 
-When a text is sent in, rather than an address to read, Team Mind may hold the only copy. It is kept with what the plugin made of it, in the same step. Today `storage.py` calls back into `sent_texts.py` on each write, and that finds the ingest at work through a context variable. The text sits among the metadata of one of the plugin's records, under a reserved name, and moves to another one when that record goes.
+When a text is sent in, rather than an address to read, Team Mind may hold the only copy. It is kept with what the plugin made of it, in the same step. Today storage calls back into `sent_texts.py` on each write, and that finds the ingest at work through a context variable. The text sits among the metadata of one of the plugin's records, under a reserved name, and moves to another one when that record goes.
 
 In the interface a sent text is a thing of its own. It belongs to **what one plugin stored under one URI,** and goes when the last of those records goes. So it never has to move.
 

@@ -96,7 +96,7 @@ def save_payload(
     decay_half_life_days=None,
     content_hash: str | None = None,
     plugin_version: str = "0.0.0",
-    # More fields of the row follow: see src/team_mind_mcp/storage.py
+    # More fields of the row follow: see src/team_mind_mcp/storage/records.py
 ) -> int:
 
 def lookup_existing_docs(

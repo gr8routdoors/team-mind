@@ -83,7 +83,7 @@ Key observations:
 
 The Python re-ranking approach is a viable fallback but offers no performance advantage and adds code complexity. Keep it as a documented alternative in case future sqlite-vec versions change the MATCH operator behavior.
 
-**Searches use this query pattern (STORY-005). `retrieve_by_vector_similarity` in `src/team_mind_mcp/storage.py` has the whole query:**
+**Searches use this query pattern (STORY-005). `find_nearest` in `src/team_mind_mcp/storage/sqlite/search.py` has the whole query:**
 ```sql
 SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, v.distance,
        COALESCE(w.usage_score, 0.0) AS usage_score,

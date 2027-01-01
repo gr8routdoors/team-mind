@@ -1,6 +1,6 @@
 # SPEC-013: Storage Interface
 
-> **PROPOSED.** Nothing here is built. It waits for Devon to look at the design, above all at the choices under [Costly to change later](#costly-to-change-later).
+> **AGREED, and being built.** Devon agreed to the design on January 1, 2027, with the choices under [Costly to change later](#costly-to-change-later). `stories.yml` shows which parts are done.
 
 ## Background (for readers new to Team Mind)
 
@@ -50,7 +50,7 @@ The reasons, and what was turned down, are in `design.md` and ADR-012.
 
 **References:**
 
-- `src/team_mind_mcp/storage.py`, `tenant_manager.py`: what is replaced.
+- `src/team_mind_mcp/storage/`, `tenant_manager.py`: what is replaced.
 - `src/team_mind_mcp/toolkit.py`, `sent_texts.py`, `markdown.py`, `reindex.py`, `retrieval.py`, `feedback.py`, `lifecycle.py`: the callers.
 - `agent-os/product/roadmap.md`, sections 2 and 3.
 - ADR-003 (relevance weighting), ADR-004 (idempotent ingestion), ADR-009 (segments), ADR-010 (one file per tenant), ADR-011 (`write_record`).
@@ -63,7 +63,7 @@ See `stories.yml`. Each is one or more pull requests, and restructures code with
 
 | ID | Story | Status |
 |----|-------|--------|
-| STORY-001 | Split the SQLite code by what it does | failing |
+| STORY-001 | Split the SQLite code by what it does | passing |
 | STORY-002 | Read and search through the interface | failing |
 | STORY-003 | Rate and hide through the interface | failing |
 | STORY-004 | Store a source with one call | failing |

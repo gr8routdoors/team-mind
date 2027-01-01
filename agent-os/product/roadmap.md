@@ -37,7 +37,7 @@
 - **Reliability Seeding:** Three-layer initial quality scoring — ingest hint (from caller), plugin-declared default on `RecordTypeSpec`, platform default (0.0). Seeds `usage_score` at ingestion time so high-quality sources rank higher immediately. Replaces the original inline Librarian concept (ADR-006). *(SPEC-007 — WORKS)*
 - **Multi-Tenancy & Metadata Search:** Per-tenant SQLite file sharding via `TenantStorageManager`. Each tenant gets its own `data.sqlite` shard — KNN operates on exactly the right dataset by construction. Scatter-gather cross-tenant queries. Metadata search via `json_extract` equality filters on the existing `metadata` column. Optional vector query (weight-ranked retrieval when query is omitted). Plugin developer guide updated: plugins are tenant-unaware, use `bundle.storage`. *(SPEC-010 — WORKS)*
 - **Document Segments:** Formal parent-child hierarchy on the `documents` table via `parent_id` column. Parents are metadata containers (no vector, no weight). Segments are searchable, ratable children. Aggregate parent scoring computed at query time (AVG of children). Cascade delete for parents, surgical `delete_by_id` for segments. URI convention for segment naming. Segment ordering guaranteed by insertion order (`ORDER BY id`). MarkdownPlugin migrated to parent-child model. *(SPEC-011 — WORKS)*
-  - *Still to do:* `delete_by_id` and `get_parent_aggregate_score` are built and tested, but nothing in Team Mind uses them. Decide whether they stay. (The combined score that people see comes from `get_document_segments`.)
+  - *Still to do:* `delete_by_id` is built and tested, but nothing in Team Mind uses it. It goes when deletes move behind the storage interface (SPEC-013).
 - **Structured Ingestion Contracts:** A validated write path that lets external providers — AI agents or deterministic tools — push **pre-refined records** into the catalog, validated against a JSON Schema at the boundary. Shipped as `submit_structured` (batch) plus a canonical `write_record` toolkit that is the **single validation choke point** (framework and plugins both write through it; every record written through it is schema-validated). **First schema enforcement** — `RecordTypeSpec.schema` is now mandatory and enforced, not advisory. Clarified the three-type model (`media_type` / `semantic_type` / `record_type`); `metadata` stored 1:1 with the payload for MongoDB portability. IDL is JSON Schema (Protobuf/Pydantic rejected). Raw-content-by-value folded in; framework-owned decoding rejected. Foundational primitive for Meta-Plugins and agent-populated plugins. *(SPEC-012 — WORKS; see ADR-011)*
 
 ### 1. Fix Outstanding Issues
@@ -72,13 +72,13 @@
 6. **Words** *(done, apart from the storage code, which step 4 rewrites)*: names (including the last uses of `doctype`), comments and the living docs.
 7. **Turn on the strict checks** *(done)*: add Ruff, the format check and Pyright strict to the tests that already run on every pull request, on Python 3.11 and 3.13.
 
-*How the interface works is **PROPOSED**. The design is SPEC-013, with the decisions in ADR-012, and waits for Devon's answer before it is built:*
+*The design is SPEC-013, with the decisions in ADR-012. Devon agreed to it on January 1, 2027, and it is being built:*
 
 - **It speaks in Team Mind's terms,** for example: save a record, look up what is stored for a source, find by meaning, filter, rate, hide, delete. Search by words and by sound joins it when that is built. No SQL, connections, database rows or database errors come through it.
 - **It offers whole steps instead of transactions.** The main one replaces a source's document and segments, and carries over the ratings and hidden marks of the pieces that stayed.
 - **It says when a saved record can be found,** because MongoDB's search catches up a moment later. Hidden records never come back.
 - **One shared set of storage tests** that every store must pass.
-- **The questions that are costly to change later** each have a recommendation: filters, ids and order, tenants, asynchronous calls, size and closeness, and ranking.
+- **The questions that are costly to change later** are settled: filters, ids and order, tenants, asynchronous calls, size and closeness, and ranking.
 
 - *Done when:*
   - Ruff, formatting and Pyright strict report zero for source and tests, with no ignore list.

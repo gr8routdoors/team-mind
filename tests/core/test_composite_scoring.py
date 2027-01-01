@@ -17,6 +17,8 @@ from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.scoring import SCORE_INFLUENCE
+from team_mind_mcp.storage.sqlite.vectors import MOST_NEIGHBORS
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -104,7 +106,7 @@ def test_a_half_life_halves_what_counts_of_a_score(
     [found] = storage.retrieve_by_vector_similarity(ANY_VECTOR, limit=1)
 
     # Then the score still reads 4, and the ranking counts what is left of it
-    weighed = (found["score"] - found["final_rank"]) / storage.WEIGHT_INFLUENCE
+    weighed = (found["score"] - found["final_rank"]) / SCORE_INFLUENCE
     assert found["usage_score"] == 4
     assert weighed == pytest.approx(counted, abs=0.001)
 
@@ -149,7 +151,7 @@ def test_a_large_limit_is_served_up_to_the_engines_own(storage: StorageAdapter) 
     save_record(storage, "note://1")
 
     # When as many are asked for as one search can find, then it is returned
-    most = storage.MAX_NEIGHBORS
+    most = MOST_NEIGHBORS
     assert find_uris(storage, limit=most) == ["note://1"]
 
     # And when more are asked for, then the caller is told the most there can be
