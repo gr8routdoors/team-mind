@@ -46,14 +46,58 @@ _DOCUMENT_SCHEMA: JsonSchema = {
 
 @dataclass
 class _RequestedItems:
-    """The items of one ``ingest_documents`` call, sorted out for the pipeline."""
+    """The items of one ``ingest_documents`` call, sorted out for the pipeline.
 
-    uris: list[str]
+    An item that can't be used is rejected by itself, with a reason.
+    """
+
+    uris: list[str] = field(default_factory=list[str])
     contents: dict[str, str] = field(default_factory=dict[str, str])
     declared_media_types: dict[str, str] = field(default_factory=dict[str, str])
     rejected: dict[str, str] = field(default_factory=dict[str, str])
 
-    def reject(self, uri: str, reason: str) -> None:
+    def add_uri(self, number: int, uri: Any) -> None:
+        """Add an item of ``uris``, whose text is to be read from its address."""
+        if isinstance(uri, str) and uri:
+            self.uris.append(source_uri(uri))
+        else:
+            reason = "it has to be a string that isn't empty"
+            self.rejected[f"item {number} of uris"] = reason
+
+    def add_document(self, number: int, document: Any) -> None:
+        """Add an item of ``documents``, which may come with its text.
+
+        A text needs a media type (SPEC-012 STORY-006 AC-002). Only one text can be
+        kept under a URI, so if several are given, or a text and a reference, the
+        caller has to say which one counts.
+        """
+        errors = validate_record(document, _DOCUMENT_SCHEMA)
+        if not errors and not document["uri"]:
+            errors = ["it has an empty uri"]
+        if errors:
+            self.rejected[f"item {number} of documents"] = "; ".join(errors)
+            return
+
+        content: str | None = document.get("content")
+        media_type = normalize_media_type(document.get("media_type") or "")
+        address_of = source_uri if content is None else canonical_uri
+        uri = address_of(document["uri"])
+        if content is not None and not media_type:
+            self._reject(uri, "media_type is required with inline content")
+        elif uri in self.uris and self.contents.get(uri) != content:
+            self._reject(
+                uri,
+                "it is listed more than once with different sources; "
+                "give one content or one reference",
+            )
+        elif uri not in self.rejected:
+            self.uris.append(uri)
+            if content is not None:
+                self.contents[uri] = content
+            if media_type:
+                self.declared_media_types[uri] = media_type
+
+    def _reject(self, uri: str, reason: str) -> None:
         """Leave a URI out of the ingestion, whatever was asked of it so far."""
         self.uris = [kept for kept in self.uris if kept != uri]
         self.contents.pop(uri, None)
@@ -62,7 +106,7 @@ class _RequestedItems:
 
 
 class IngestionPlugin(ToolProvider):
-    """Exposes the internal ingestion loop to external MCP Clients."""
+    """Lets MCP clients add documents and finished records."""
 
     lists_judged_by_item: ClassVar[Mapping[str, Set[str]]] = {
         "ingest_documents": {"uris", "documents"},
@@ -176,55 +220,6 @@ class IngestionPlugin(ToolProvider):
             return await self._call_submit_structured(arguments)
         raise ValueError(f"Unsupported tool: {name}")
 
-    @staticmethod
-    def _normalize_documents(uris: list[Any], documents: list[Any]) -> _RequestedItems:
-        """Fold ``uris`` (by-reference) and ``documents`` (by-value) into one form.
-
-        An item that cannot be used is rejected by itself. That is one that isn't
-        what the tool's schema asks for, one with an empty ``uri``, one that supplies
-        ``content`` but no ``media_type`` (SPEC-012 STORY-006 AC-002), or one ``uri``
-        given two different sources (two contents, or a content and a reference). The
-        uri is the identity key, so only one of them could be kept, and the caller
-        has to say which.
-        """
-        items = _RequestedItems(uris=[])
-        for number, uri in enumerate(uris, start=1):
-            if isinstance(uri, str) and uri:
-                items.uris.append(source_uri(uri))
-            else:
-                reason = "it has to be a string that isn't empty"
-                items.rejected[f"item {number} of uris"] = reason
-
-        for number, item in enumerate(documents, start=1):
-            errors = validate_record(item, _DOCUMENT_SCHEMA)
-            if not errors and not item["uri"]:
-                errors = ["it has an empty uri"]
-            if errors:
-                items.rejected[f"item {number} of documents"] = "; ".join(errors)
-                continue
-            content: str | None = item.get("content")
-            if content is None:
-                uri = source_uri(item["uri"])
-            else:
-                uri = canonical_uri(item["uri"])
-            media_type = normalize_media_type(item.get("media_type") or "")
-            if content is not None and not media_type:
-                items.reject(uri, "media_type is required with inline content")
-            elif uri in items.uris and items.contents.get(uri) != content:
-                items.reject(
-                    uri,
-                    "it is listed more than once with different sources; "
-                    "give one content or one reference",
-                )
-            elif uri not in items.rejected:
-                items.uris.append(uri)
-                if content is not None:
-                    items.contents[uri] = content
-                if media_type:
-                    items.declared_media_types[uri] = media_type
-
-        return items
-
     async def _call_ingest_documents(self, arguments: JsonObject) -> list[TextContent]:
         uris: list[Any] = arguments.get("uris") or []
         documents: list[Any] = arguments.get("documents") or []
@@ -232,48 +227,35 @@ class IngestionPlugin(ToolProvider):
             raise ValueError(
                 "At least one URI or document is required for ingest_documents"
             )
+        items = _RequestedItems()
+        for number, uri in enumerate(uris, start=1):
+            items.add_uri(number, uri)
+        for number, document in enumerate(documents, start=1):
+            items.add_document(number, document)
 
-        semantic_types: list[str] | None = arguments.get("semantic_types")
-        reliability_hint: float | None = arguments.get("reliability_hint")
-        tenant_id: str = arguments.get("tenant_id", "default")
-
-        items = self._normalize_documents(uris, documents)
         try:
             bundle = await self.pipeline.ingest(
                 items.uris,
-                semantic_types=semantic_types,
-                reliability_hint=reliability_hint,
-                tenant_id=tenant_id,
+                semantic_types=arguments.get("semantic_types"),
+                reliability_hint=arguments.get("reliability_hint"),
+                tenant_id=arguments.get("tenant_id", "default"),
                 contents=items.contents,
                 declared_media_types=items.declared_media_types,
             )
-        except Exception as e:
-            return [
-                TextContent(
-                    type="text",
-                    text=f"{describe_ingestion(None, items.rejected)} Error: {e}",
-                )
-            ]
-        return [
-            TextContent(type="text", text=describe_ingestion(bundle, items.rejected))
-        ]
+        except Exception as error:
+            text = f"{describe_ingestion(None, items.rejected)} Error: {error}"
+        else:
+            text = describe_ingestion(bundle, items.rejected)
+        return [TextContent(type="text", text=text)]
 
     async def _call_submit_structured(self, arguments: JsonObject) -> list[TextContent]:
-        records: list[Any] = arguments.get("records", [])
-        tenant_id: str = arguments.get("tenant_id", "default")
-
         try:
-            # Empty batch is rejected inside the pipeline (at least one record
-            # required); a per-record error stays inside the results list.
             results = await self.pipeline.ingest_structured(
-                records, tenant_id=tenant_id
+                arguments.get("records", []),
+                tenant_id=arguments.get("tenant_id", "default"),
             )
-        except Exception as e:
-            return [
-                TextContent(
-                    type="text",
-                    text=f"submit_structured failed: {e!s}",
-                )
-            ]
-
-        return [TextContent(type="text", text=json.dumps(results))]
+        except Exception as error:
+            text = f"submit_structured failed: {error}"
+        else:
+            text = json.dumps(results)
+        return [TextContent(type="text", text=text)]

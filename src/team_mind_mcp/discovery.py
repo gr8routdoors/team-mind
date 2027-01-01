@@ -49,26 +49,18 @@ class DoctypeDiscoveryPlugin(ToolProvider):
         if name != "list_record_types":
             raise ValueError(f"Unsupported tool: {name}")
 
-        plugin_filter: list[str] | None = arguments.get("plugins")
-        record_type_filter: list[str] | None = arguments.get("record_types")
-
-        catalog = self.registry.get_record_type_catalog()
-
-        # Apply filters
-        if plugin_filter is not None:
-            catalog = [dt for dt in catalog if dt.plugin in plugin_filter]
-        if record_type_filter is not None:
-            catalog = [dt for dt in catalog if dt.name in record_type_filter]
-
-        result = [
+        plugins: list[str] | None = arguments.get("plugins")
+        record_types: list[str] | None = arguments.get("record_types")
+        found = [
             {
-                "plugin": dt.plugin,
-                "name": dt.name,
-                "description": dt.description,
-                "schema": dt.schema,
-                "submittable": dt.submittable,
+                "plugin": spec.plugin,
+                "name": spec.name,
+                "description": spec.description,
+                "schema": spec.schema,
+                "submittable": spec.submittable,
             }
-            for dt in catalog
+            for spec in self.registry.get_record_type_catalog()
+            if (plugins is None or spec.plugin in plugins)
+            and (record_types is None or spec.name in record_types)
         ]
-
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+        return [TextContent(type="text", text=json.dumps(found, indent=2))]
