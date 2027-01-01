@@ -19,7 +19,7 @@
 
 ### AC-001: IngestProcessor ABC Exists
 
-**Given** the `server.py` module
+**Given** the `plugins.py` module
 **When** `IngestProcessor` is imported
 **Then** it is an abstract base class with `name` and `process_bundle` methods
 
@@ -27,7 +27,7 @@
 
 ### AC-002: IngestListener No Longer Importable
 
-**Given** the `server.py` module
+**Given** the `plugins.py` module
 **When** an attempt is made to import `IngestListener`
 **Then** an `ImportError` is raised
 

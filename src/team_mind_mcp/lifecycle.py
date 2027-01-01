@@ -9,14 +9,14 @@ from jsonschema import Draft202012Validator
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.json_types import JsonObject, JsonSchema
-from team_mind_mcp.server import (
+from team_mind_mcp.plugins import (
     EventFilter,
     IngestObserver,
     IngestProcessor,
     Plugin,
-    PluginRegistry,
     ToolProvider,
 )
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 logger = logging.getLogger(__name__)

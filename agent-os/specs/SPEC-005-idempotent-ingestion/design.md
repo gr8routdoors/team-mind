@@ -113,7 +113,7 @@ class IngestionBundle:
     uris: list[str]
     events: list[IngestionEvent] = field(default_factory=list)
     contexts: dict[str, IngestionContext] = field(default_factory=dict)
-    # Later specs add more fields: see src/team_mind_mcp/ingestion.py
+    # Later specs add more fields: see src/team_mind_mcp/plugins.py
 ```
 
 ## Execution Plan

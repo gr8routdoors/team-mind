@@ -9,8 +9,8 @@ from stored import save_record
 from tool_calls import ask
 
 from team_mind_mcp.embedding import embed_text
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.server import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

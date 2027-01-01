@@ -9,7 +9,8 @@ from mcp.types import TextContent, Tool
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, enclosing_uris
 from team_mind_mcp.json_types import JsonObject, JsonSchema
-from team_mind_mcp.server import PluginRegistry, ToolProvider
+from team_mind_mcp.plugins import ToolProvider
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import (
     SENT_TEXT,

@@ -55,7 +55,8 @@ The driver is the **Service Profile Plugin** (Phase 4): rather than build a plug
 
 - `src/team_mind_mcp/ingestion.py` — `IngestionPipeline` (adds `ingest_structured`), Phase 2 observer dispatch (`_broadcast_events`, fires by `record_type`).
 - `src/team_mind_mcp/storage.py` — `save_payload` / `update_payload` / `save_metadata_record` / `update_metadata` (the writes the toolkit wraps); `doc_weights` (reliability seeding).
-- `src/team_mind_mcp/server.py` — `RecordTypeSpec` (gains `submittable`, `embed_source`), `EventFilter.record_types` (existing subscription), `PluginRegistry` (declarer uniqueness).
+- `src/team_mind_mcp/plugins.py` — `RecordTypeSpec` (gains `submittable`, `embed_source`), `EventFilter.record_types` (existing subscription).
+- `src/team_mind_mcp/registry.py` — `PluginRegistry` (declarer uniqueness).
 - `src/team_mind_mcp/discovery.py` — `list_record_types` (surfaces submittable schemas).
 - SPEC-007 (reliability seeding), SPEC-008 / ADR-007 (three-type model), SPEC-005 (idempotency), SPEC-010 (metadata search), SPEC-011 (segments).
 - Roadmap Phase 3 "Structured Ingestion Contracts"; Phase 4 "Service Profile Plugin(s)".

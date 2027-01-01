@@ -16,9 +16,10 @@ from files import write_file
 from stand_ins import StandInObserver
 from stored import read_records
 
-from team_mind_mcp import server
+from team_mind_mcp import plugins
 from team_mind_mcp.ingestion import IngestionPipeline
-from team_mind_mcp.server import IngestObserver, IngestProcessor, PluginRegistry
+from team_mind_mcp.plugins import IngestObserver, IngestProcessor
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 
 
@@ -52,7 +53,7 @@ def test_a_plugin_needs_a_name(
 
 def test_the_listener_interface_is_gone() -> None:
     """SPEC-003 / STORY-002 / AC-002: IngestListener No Longer Importable"""
-    assert not hasattr(server, "IngestListener")
+    assert not hasattr(plugins, "IngestListener")
 
 
 async def test_a_processor_with_only_a_name_takes_any_file_and_stores_nothing(

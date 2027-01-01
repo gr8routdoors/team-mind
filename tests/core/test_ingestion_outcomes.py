@@ -9,8 +9,9 @@ import pytest
 from files import write_file
 from stand_ins import StandInObserver, StandInProcessor
 
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
+from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 
 
 class UnevenProcessor(StandInProcessor):

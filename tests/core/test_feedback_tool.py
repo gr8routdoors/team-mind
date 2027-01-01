@@ -10,7 +10,7 @@ from stored import read_weight, save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

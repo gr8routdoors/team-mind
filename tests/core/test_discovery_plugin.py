@@ -8,7 +8,8 @@ from stand_ins import StandInProcessor, StandInToolProvider, open_record_type
 from tool_calls import ask
 
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
-from team_mind_mcp.server import PluginRegistry, RecordTypeSpec
+from team_mind_mcp.plugins import RecordTypeSpec
+from team_mind_mcp.registry import PluginRegistry
 
 
 @pytest.fixture

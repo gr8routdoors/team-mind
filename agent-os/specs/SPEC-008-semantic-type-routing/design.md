@@ -65,7 +65,7 @@ class IngestionBundle:
     events: List[IngestionEvent] = field(default_factory=list)
     contexts: Dict[str, IngestionContext] = field(default_factory=dict)
     semantic_types: list[str] = field(default_factory=list)        # NEW — plural
-    # More fields: see IngestionBundle in ingestion.py
+    # More fields: see IngestionBundle in plugins.py
 ```
 
 ### IngestionEvent extension

@@ -4,7 +4,8 @@ import sqlite3
 from collections.abc import Generator, Mapping
 from contextlib import closing, contextmanager
 
-from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.storage import StorageAdapter
 
 

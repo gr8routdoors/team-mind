@@ -12,7 +12,7 @@ from stand_ins import StandInProcessor
 from stored import NOTHING, count_parts, read_records
 
 from team_mind_mcp.ingestion import IngestionPipeline
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

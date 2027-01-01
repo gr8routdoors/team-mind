@@ -14,9 +14,10 @@ from stand_ins import StandInProcessor, open_record_type
 from stored import read_records, save_parent, save_record
 
 from team_mind_mcp.embedding import content_hash
-from team_mind_mcp.ingestion import IngestionContext, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.server import IngestProcessor, PluginRegistry
+from team_mind_mcp.plugins import IngestionContext, IngestProcessor
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 
 # --- STORY-001: Content Hash & Plugin Version Columns ---

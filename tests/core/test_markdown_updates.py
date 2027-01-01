@@ -16,9 +16,10 @@ from ingesting import another_program_writing, ingest
 from stored import read_records, read_weight, save_parent
 
 from team_mind_mcp.embedding import content_hash, embed_in_background
-from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.plugins import IngestionBundle
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

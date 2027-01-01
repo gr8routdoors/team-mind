@@ -10,14 +10,10 @@ from files import write_file
 from stand_ins import StandInProcessor
 from tool_calls import ask_for_text
 
-from team_mind_mcp.ingestion import (
-    IngestionBundle,
-    IngestionEvent,
-    IngestionPipeline,
-    ResourceResolver,
-)
+from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 

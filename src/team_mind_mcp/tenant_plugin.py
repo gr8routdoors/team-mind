@@ -3,7 +3,7 @@ import json
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.json_types import JsonObject
-from team_mind_mcp.server import ToolProvider
+from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
