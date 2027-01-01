@@ -1,8 +1,11 @@
+"""Adds and removes plugins while the server runs, and brings them back at start."""
+
 import contextlib
 import importlib
 import inspect
 import json
 import logging
+from dataclasses import asdict
 from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
@@ -38,50 +41,74 @@ _EVENT_FILTER_SCHEMA: JsonSchema = {
 }
 
 
-class PluginLoader:
-    """Imports and instantiates plugins from module paths."""
+def load_plugin(
+    module_path: str,
+    storage: TenantStorageManager | None = None,
+    config: JsonObject | None = None,
+) -> Plugin:
+    """Import a plugin's class, and create the plugin.
 
-    @staticmethod
-    def load(
-        module_path: str,
-        storage: TenantStorageManager | None = None,
-        config: JsonObject | None = None,
-    ) -> Plugin:
-        """Load a plugin class from a dotted module path.
+    Args:
+        module_path: Where the class is, as ``package.module.ClassName``.
+        storage: Given to the plugin if it takes one.
+        config: The plugin's other options, by name.
 
-        module_path format: "package.module.ClassName"
-        """
-        parts = module_path.rsplit(".", 1)
-        if len(parts) != 2:
+    Raises:
+        ValueError: There is no such class, or it doesn't take this config.
+    """
+    module_name, dot, class_name = module_path.rpartition(".")
+    if not dot:
+        raise ValueError(
+            f"Invalid module_path: {module_path}. Expected 'module.ClassName'."
+        )
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError as error:
+        raise ValueError(f"Could not import module '{module_name}': {error}") from error
+    plugin_class = getattr(module, class_name, None)
+    if plugin_class is None:
+        raise ValueError(f"Class '{class_name}' not found in module '{module_name}'.")
+    return _instantiate(plugin_class, storage, config or {})
+
+
+def plugin_type(plugin: Plugin) -> str:
+    """What a plugin can do, as its record and the answers to callers say it."""
+    interfaces: dict[str, type] = {
+        "tool_provider": ToolProvider,
+        "ingest_processor": IngestProcessor,
+        "ingest_observer": IngestObserver,
+    }
+    names = [name for name, type_ in interfaces.items() if isinstance(plugin, type_)]
+    return ",".join(names) or "unknown"
+
+
+def _tool_names(plugin: Plugin) -> list[str]:
+    if not isinstance(plugin, ToolProvider):
+        return []
+    return [tool.name for tool in plugin.get_tools()]
+
+
+def _refuse_options_without_use(plugin: Plugin, arguments: JsonObject) -> None:
+    """Refuse options of ``register_plugin`` that are for another kind of plugin.
+
+    Raises:
+        ValueError: There is such an option.
+    """
+    if arguments.get("event_filter") is not None and not isinstance(
+        plugin, IngestObserver
+    ):
+        raise ValueError(
+            f"Plugin '{plugin.name}' is not an observer, so it takes no event_filter."
+        )
+    for option in _TYPE_OPTIONS:
+        if option in arguments and not isinstance(plugin, IngestProcessor):
             raise ValueError(
-                f"Invalid module_path: {module_path}. Expected 'module.ClassName'."
+                f"Plugin '{plugin.name}' processes no files, so it takes no {option}."
             )
 
-        module_name, class_name = parts
-        try:
-            module = importlib.import_module(module_name)
-        except ImportError as e:
-            raise ValueError(f"Could not import module '{module_name}': {e}") from e
 
-        cls = getattr(module, class_name, None)
-        if cls is None:
-            raise ValueError(
-                f"Class '{class_name}' not found in module '{module_name}'."
-            )
-
-        return _instantiate(cls, storage, config or {})
-
-    @staticmethod
-    def get_plugin_type(plugin: Plugin) -> str:
-        """Determine the plugin type string from its interfaces."""
-        types: list[str] = []
-        if isinstance(plugin, ToolProvider):
-            types.append("tool_provider")
-        if isinstance(plugin, IngestProcessor):
-            types.append("ingest_processor")
-        if isinstance(plugin, IngestObserver):
-            types.append("ingest_observer")
-        return ",".join(types) if types else "unknown"
+def _answer(result: JsonObject | list[JsonObject]) -> list[TextContent]:
+    return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
 def _stored_event_filter(
@@ -226,58 +253,35 @@ class LifecyclePlugin(ToolProvider):
         if not module_path:
             raise ValueError("module_path is required")
 
-        # Load and instantiate
-        plugin = PluginLoader.load(module_path, storage=self.storage, config=config)
-
-        if event_filter is not None and not isinstance(plugin, IngestObserver):
-            raise ValueError(
-                f"Plugin '{plugin.name}' is not an observer, so it takes no "
-                "event_filter."
-            )
-        for option in _TYPE_OPTIONS:
-            if option in arguments and not isinstance(plugin, IngestProcessor):
-                raise ValueError(
-                    f"Plugin '{plugin.name}' processes no files, so it takes no "
-                    f"{option}."
-                )
-
+        plugin = load_plugin(module_path, storage=self.storage, config=config)
+        _refuse_options_without_use(plugin, arguments)
         if self.registry.is_registered(plugin.name):
             return self._change_types(plugin, arguments)
 
-        # Register
         self.registry.register(
             plugin,
             semantic_types=semantic_types,
             supported_media_types=supported_media_types,
-            event_filter=(
-                EventFilter(**event_filter) if event_filter is not None else None
-            ),
+            event_filter=None if event_filter is None else EventFilter(**event_filter),
         )
-
-        # Persist
-        plugin_type = PluginLoader.get_plugin_type(plugin)
         self.storage.save_plugin_record(
             plugin_name=plugin.name,
-            plugin_type=plugin_type,
+            plugin_type=plugin_type(plugin),
             module_path=module_path,
             config=config,
             event_filter_json=event_filter,
             semantic_types=semantic_types,
             supported_media_types=supported_media_types,
         )
-
-        tools_registered: list[str] = []
-        if isinstance(plugin, ToolProvider):
-            tools_registered = [t.name for t in plugin.get_tools()]
-
-        result = {
-            "status": "registered",
-            "plugin_name": plugin.name,
-            "plugin_type": plugin_type,
-            "tools_registered": tools_registered,
-            "semantic_types": semantic_types,
-        }
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+        return _answer(
+            {
+                "status": "registered",
+                "plugin_name": plugin.name,
+                "plugin_type": plugin_type(plugin),
+                "tools_registered": _tool_names(plugin),
+                "semantic_types": semantic_types,
+            }
+        )
 
     def _change_types(self, plugin: Plugin, arguments: JsonObject) -> list[TextContent]:
         """Give a registered processor the types it is registered with now.
@@ -290,7 +294,9 @@ class LifecyclePlugin(ToolProvider):
         """
         registered = f"Plugin '{plugin.name}' is already registered."
         records = self.storage.get_enabled_plugin_records()
-        record = next((r for r in records if r["plugin_name"] == plugin.name), None)
+        record = next(
+            (each for each in records if each["plugin_name"] == plugin.name), None
+        )
         if record is None or record["module_path"] != arguments["module_path"]:
             raise ValueError(registered)
         changed = {
@@ -327,13 +333,14 @@ class LifecyclePlugin(ToolProvider):
         self.registry.set_processor_types(
             plugin.name, semantic_types, supported_media_types
         )
-        result = {
-            "status": "updated",
-            "plugin_name": plugin.name,
-            "semantic_types": semantic_types,
-            "supported_media_types": supported_media_types,
-        }
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+        return _answer(
+            {
+                "status": "updated",
+                "plugin_name": plugin.name,
+                "semantic_types": semantic_types,
+                "supported_media_types": supported_media_types,
+            }
+        )
 
     async def _unregister(self, arguments: JsonObject) -> list[TextContent]:
         plugin_name: str | None = arguments.get("plugin_name")
@@ -341,24 +348,27 @@ class LifecyclePlugin(ToolProvider):
             raise ValueError("plugin_name is required")
 
         processors = self.registry.get_ingest_processors()
-        processor = next((p for p in processors if p.name == plugin_name), None)
+        processor = next(
+            (each for each in processors if each.name == plugin_name), None
+        )
         removed_tools = self.registry.unregister(plugin_name)
         if not self.storage.disable_plugin_record(plugin_name) and processor:
             # A built-in processor has no record before it is removed.
             built_in = type(processor)
             self.storage.save_plugin_record(
                 plugin_name=plugin_name,
-                plugin_type=PluginLoader.get_plugin_type(processor),
+                plugin_type=plugin_type(processor),
                 module_path=f"{built_in.__module__}.{built_in.__qualname__}",
                 enabled=False,
             )
 
-        result = {
-            "status": "unregistered",
-            "plugin_name": plugin_name,
-            "tools_removed": removed_tools,
-        }
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
+        return _answer(
+            {
+                "status": "unregistered",
+                "plugin_name": plugin_name,
+                "tools_removed": removed_tools,
+            }
+        )
 
     def _status(self, plugin: Plugin) -> JsonObject:
         """Whether the plugin is enabled, and what a processor is enabled for."""
@@ -368,58 +378,25 @@ class LifecyclePlugin(ToolProvider):
         return {"enabled": bool(semantic_types), "semantic_types": semantic_types}
 
     async def _list(self) -> list[TextContent]:
-        plugins: list[JsonObject] = []
+        return _answer(
+            [self._describe(plugin) for plugin in self.registry.get_plugins()]
+        )
 
-        # Core plugins (from registry)
-        seen: set[str] = set()
-        for provider in self.registry.get_tool_providers():
-            tools = [t.name for t in provider.get_tools()]
-            plugins.append(
-                {
-                    "name": provider.name,
-                    "plugin_type": PluginLoader.get_plugin_type(provider),
-                    "tools": tools,
-                    **self._status(provider),
-                    "source": "runtime",
-                }
+    def _describe(self, plugin: Plugin) -> JsonObject:
+        """A plugin in the list. One that only observes also shows what it hears."""
+        description: JsonObject = {
+            "name": plugin.name,
+            "plugin_type": plugin_type(plugin),
+            "tools": _tool_names(plugin),
+            **self._status(plugin),
+        }
+        if not isinstance(plugin, (ToolProvider, IngestProcessor)):
+            event_filter = self.registry.get_event_filter(plugin)
+            description["event_filter"] = (
+                None if event_filter is None else asdict(event_filter)
             )
-            seen.add(provider.name)
-
-        for proc in self.registry.get_ingest_processors():
-            if proc.name not in seen:
-                plugins.append(
-                    {
-                        "name": proc.name,
-                        "plugin_type": PluginLoader.get_plugin_type(proc),
-                        "tools": [],
-                        **self._status(proc),
-                        "source": "runtime",
-                    }
-                )
-                seen.add(proc.name)
-
-        for obs in self.registry.get_ingest_observers():
-            if obs.name not in seen:
-                ef = self.registry.get_event_filter(obs)
-                plugins.append(
-                    {
-                        "name": obs.name,
-                        "plugin_type": PluginLoader.get_plugin_type(obs),
-                        "tools": [],
-                        **self._status(obs),
-                        "event_filter": {
-                            "plugins": ef.plugins,
-                            "record_types": ef.record_types,
-                            "semantic_types": ef.semantic_types,
-                        }
-                        if ef
-                        else None,
-                        "source": "runtime",
-                    }
-                )
-                seen.add(obs.name)
-
-        return [TextContent(type="text", text=json.dumps(plugins, indent=2))]
+        description["source"] = "runtime"
+        return description
 
 
 def _storage_arguments(
@@ -497,7 +474,7 @@ def load_persisted_plugins(
 
     for record in records:
         try:
-            plugin = PluginLoader.load(
+            plugin = load_plugin(
                 record["module_path"],
                 storage=storage,
                 config=record.get("config"),
@@ -512,10 +489,10 @@ def load_persisted_plugins(
             )
             loaded += 1
             logger.info(f"Loaded persisted plugin: {record['plugin_name']}")
-        except Exception as e:
+        except Exception as error:
             logger.warning(
                 f"Failed to load plugin '{record['plugin_name']}' "
-                f"from '{record['module_path']}': {e}"
+                f"from '{record['module_path']}': {error}"
             )
 
     return loaded

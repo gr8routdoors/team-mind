@@ -11,7 +11,9 @@ import anyio
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.file_uris import files_in, path_from_uri
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.json_types import is_json_array, is_json_object
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 from team_mind_mcp.markdown import MarkdownPlugin
@@ -211,9 +213,6 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     # Needs Plugins initialized so pipeline has somewhere to send data
     registry = _register_ingesting_plugins(tenant_manager)
-
-    from team_mind_mcp.ingestion import IngestionPipeline
-    from team_mind_mcp.ingestion_report import describe_ingestion
 
     pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 

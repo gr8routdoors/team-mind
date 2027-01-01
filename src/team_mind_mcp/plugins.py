@@ -202,6 +202,17 @@ class EventFilter:
     record_types: list[str] | None = None
     semantic_types: list[str] | None = None
 
+    def lets_by(self, event: IngestionEvent) -> bool:
+        """Whether the observer wants to hear of this event."""
+        return (
+            (self.plugins is None or event.plugin in self.plugins)
+            and (self.record_types is None or event.record_type in self.record_types)
+            and (
+                self.semantic_types is None
+                or any(name in self.semantic_types for name in event.semantic_types)
+            )
+        )
+
 
 class IngestObserver(ABC):
     """Base interface for plugins that react to completed ingestion.

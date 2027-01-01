@@ -14,7 +14,7 @@ This spec adds runtime plugin management: dynamic registration/unregistration, f
 | registered_plugins | Storage | **New** — Table persisting dynamic plugin roster. |
 | PluginRegistry | Core Manager | **Extended** — `unregister()` method, and an event filter that can be given at registration. |
 | LifecyclePlugin | Plugin | **New** — MCP tools for register/unregister/list. |
-| PluginLoader | Utility | **New** — Imports and instantiates plugins from module paths. |
+| load_plugin | Function | **New** — Imports and instantiates plugins from module paths. |
 
 ## Data Model
 
@@ -163,7 +163,7 @@ def unregister(self, plugin_name: str) -> list[str]:
 - *Stories:* STORY-003
 
 ### Task 3: MCP Tools + Loader
-- Build PluginLoader utility (import by module_path, instantiate).
+- Build `load_plugin` (import by module_path, instantiate).
 - Build LifecyclePlugin with register/unregister/list tools.
 - Integrate with persistence table.
 - *Stories:* STORY-004

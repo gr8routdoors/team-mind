@@ -111,7 +111,7 @@ def get_record_type_catalog(self) -> list[RecordTypeSpec]:
 def get_record_types_for_plugin(self, plugin_name: str) -> list[RecordTypeSpec]:
     """What record types does a specific plugin declare?"""
 
-def get_plugins_for_record_type(self, record_type_name: str) -> list[str]:
+def get_plugins_for_record_type(self, record_type: str) -> list[str]:
     """Which plugins produce a given record type?"""
 ```
 

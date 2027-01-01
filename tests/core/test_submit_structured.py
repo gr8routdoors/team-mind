@@ -433,6 +433,28 @@ async def test_an_observer_that_fails_does_not_hide_what_was_written(
     assert "Observer 'failing_observer' failed" in caplog.text
 
 
+class ForgetfulObserver(StandInObserver):
+    """Empties the events that it hears."""
+
+    async def on_ingest_complete(self, events: list[IngestionEvent]) -> None:
+        for event in events:
+            event.doc_ids.clear()
+
+
+async def test_an_observer_that_changes_its_events_leaves_the_answer_alone(
+    ingestion: IngestionPlugin, registry: PluginRegistry, storage: StorageAdapter
+) -> None:
+    # Given an observer that takes the ids out of the events
+    registry.register(ForgetfulObserver())
+
+    # When a record is submitted
+    [result] = await ask(ingestion, "submit_structured", records=[profile_of("a")])
+
+    # Then the answer still has the record's id
+    [stored] = read_records(storage)
+    assert written_id(result) == stored.id
+
+
 async def test_an_observer_that_is_cancelled_cancels_the_call(
     pipeline: IngestionPipeline, registry: PluginRegistry
 ) -> None:

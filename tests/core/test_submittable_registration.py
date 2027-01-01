@@ -13,7 +13,7 @@ from team_mind_mcp.registry import PluginRegistry
 
 
 def _assert_nothing_is_registered(registry: PluginRegistry) -> None:
-    assert registry.get_tool_providers() == []
+    assert registry.get_plugins() == []
     assert registry.get_record_type_catalog() == []
     assert registry.get_submittable_spec("note") is None
 

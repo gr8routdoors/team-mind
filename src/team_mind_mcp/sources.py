@@ -1,18 +1,91 @@
-"""Reads the text of a document from the place that its URI names."""
+"""Finds the documents that a URI leads to, and reads their text."""
 
 import asyncio
 import time
+from collections.abc import Container
 from http.client import HTTPResponse
+from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
-from team_mind_mcp.file_uris import path_from_uri
+from team_mind_mcp.file_uris import canonical_uri, files_in, path_from_uri
 
 _SECONDS_TO_WAIT = 30
 _MOST_BYTES = 20_000_000
 _BLOCK = 65_536
 _HTML = ("text/html", "application/xhtml+xml")
 _ALLOWED_IN_ADDRESS = "/:@!$&'()*+,;=~?%"
+
+
+def find_sources(
+    uris: list[str], inline_uris: Container[str]
+) -> tuple[list[str], dict[str, str]]:
+    """Find what there is to ingest at each URI, so one bad item costs only itself.
+
+    A document that is reached more than once, such as a file that is listed next to
+    its own folder, is returned once, at its first position.
+
+    Args:
+        uris: Where to look, in order.
+        inline_uris: URIs that came with a text. They only name that text, so they
+            needn't lead anywhere, and are returned as they are.
+
+    Returns:
+        The documents, and the reason for each URI that can't be used, also for one
+        inside a folder.
+    """
+    found: list[str] = []
+    failures: dict[str, str] = {}
+    for uri in uris:
+        if uri in inline_uris:
+            found.append(uri)
+            continue
+        try:
+            documents, unreadable = sources_at(uri)
+        except (ValueError, OSError) as error:
+            failures[uri] = str(error)
+            continue
+        found += documents
+        failures.update(
+            (entry, reason)
+            for entry, reason in unreadable.items()
+            if entry not in inline_uris
+        )
+    return list(dict.fromkeys(found)), failures
+
+
+def sources_at(uri: str) -> tuple[list[str], dict[str, str]]:
+    """List a web page, a file, or the files in a folder and its subfolders.
+
+    Returns:
+        The documents, each under its canonical URI, and the reason for each thing in
+        a folder that can't be read. Anything else, such as a pipe, gives neither.
+
+    Raises:
+        ValueError: The URI isn't one of a page, a file or a folder.
+        OSError: There is nothing there, or the folder can't be listed.
+    """
+    scheme = urlsplit(uri).scheme
+    if scheme in ("http", "https"):
+        return [uri], {}
+    if scheme != "file":
+        raise ValueError(f"Unsupported URI schema: {scheme} in {uri}")
+
+    path = path_from_uri(uri)
+    # A relative path would be looked up in the server's own folder.
+    if not path.is_absolute() or not path.exists():
+        raise FileNotFoundError(f"URI path does not exist: {uri}")
+    if path.is_file():
+        return [canonical_uri(uri)], {}
+    if not path.is_dir():
+        return [], {}
+
+    next(path.iterdir(), None)  # Raises if it can't be listed.
+    unreadable: dict[Path, OSError] = {}
+    documents = [canonical_uri(file.as_uri()) for file in files_in(path, unreadable)]
+    return documents, {
+        canonical_uri(entry.as_uri()): str(error) for entry, error in unreadable.items()
+    }
 
 
 async def read_source(uri: str, *, accept_html: bool = True) -> str:

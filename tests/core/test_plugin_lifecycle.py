@@ -22,8 +22,9 @@ from tool_calls import ask
 
 from team_mind_mcp.lifecycle import (
     LifecyclePlugin,
-    PluginLoader,
     load_persisted_plugins,
+    load_plugin,
+    plugin_type,
 )
 from team_mind_mcp.plugins import (
     EventFilter,
@@ -588,11 +589,29 @@ async def test_list_plugins_says_what_is_enabled(
     assert listed.pop("event_filter", None) is None
     assert listed == {
         "name": plugin.name,
-        "plugin_type": PluginLoader.get_plugin_type(plugin),
+        "plugin_type": plugin_type(plugin),
         "tools": tool_names(registry),
         **status,
         "source": "runtime",
     }
+
+
+class WithOnlyAName:
+    """Loads, but offers nothing that Team Mind could use."""
+
+    name = "only_a_name"
+
+
+async def test_a_plugin_that_can_do_nothing_is_of_an_unknown_type(
+    lifecycle: LifecyclePlugin,
+) -> None:
+    # When a class that is none of the kinds of plugin is registered
+    registered = await ask(
+        lifecycle, "register_plugin", module_path=f"{__name__}.WithOnlyAName"
+    )
+
+    # Then the answer says that its type is unknown
+    assert registered["plugin_type"] == "unknown"
 
 
 def test_a_plugin_that_names_a_tool_twice_is_refused(registry: PluginRegistry) -> None:
@@ -672,7 +691,7 @@ def test_a_plugin_gets_its_config_and_the_storage_it_takes(
 ) -> None:
     # Given a plugin class that takes a setting, and perhaps the storage
     # When it is loaded with a config
-    loaded = PluginLoader.load(
+    loaded = load_plugin(
         f"{__name__}.{plugin.__name__}", storage=tenants, config={"colour": "blue"}
     )
 
@@ -688,7 +707,7 @@ def test_the_storage_does_not_take_the_place_of_a_setting(
 ) -> None:
     # Given a plugin class that doesn't take the storage
     # When it is loaded without its first setting
-    loaded = PluginLoader.load(
+    loaded = load_plugin(
         f"{__name__}.WithAnOptionalSetting", storage=tenants, config=config
     )
 
@@ -706,20 +725,18 @@ def test_a_config_that_does_not_fit_is_refused(
     # Given a plugin class that takes the storage and a colour
     # When it is loaded with anything else, then the caller is told what
     with pytest.raises(ValueError, match=f"'{name}'"):
-        PluginLoader.load(
-            f"{__name__}.StoringAndConfigured", storage=tenants, config=config
-        )
+        load_plugin(f"{__name__}.StoringAndConfigured", storage=tenants, config=config)
 
 
 def test_a_missing_setting_is_named(tenants: TenantStorageManager) -> None:
     # Given a plugin class that needs a setting
     # When it is loaded without a config, then the caller is told what is missing
     with pytest.raises(ValueError, match=r"missing .* 'colour'"):
-        PluginLoader.load(f"{__name__}.WithARequiredSetting", storage=tenants)
+        load_plugin(f"{__name__}.WithARequiredSetting", storage=tenants)
 
 
 def test_a_mistake_in_a_plugin_is_not_hidden(tenants: TenantStorageManager) -> None:
     # Given a plugin whose constructor fails
     # When it is loaded, then its own error comes through
     with pytest.raises(TypeError, match="a mistake in the plugin"):
-        PluginLoader.load(f"{__name__}.Broken", storage=tenants)
+        load_plugin(f"{__name__}.Broken", storage=tenants)

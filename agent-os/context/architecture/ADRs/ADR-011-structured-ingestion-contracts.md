@@ -87,7 +87,7 @@ Three rules follow: (1) `snake_case` payload keys; (2) 1:1, no aliasing; (3) **n
 
 The response is a per-record result list: `{uri, record_type, status: "written", doc_id}` on success, or `{..., status: "error", errors: [...]}` for a record that was not written. A single record is a one-element list.
 
-`submit_structured` is a thin external caller of `write_record`: the pipeline entry (`IngestionPipeline.ingest_structured`) resolves the submittable spec per record, builds an idempotency context, calls `write_record`, collects an event, and after the loop broadcasts events to observers. The endpoint itself carries no validation or write logic.
+`submit_structured` is a thin external caller of `write_record`: the pipeline entry (`IngestionPipeline.ingest_structured`) resolves the submittable spec per record, calls `write_record` (which finds a row to update by itself), collects an event, and after the loop broadcasts events to observers. The endpoint itself carries no validation or write logic.
 
 ### 6. Reliability seeding passthrough; observers fire by `record_type`
 
