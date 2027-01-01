@@ -3,7 +3,7 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from weakref import WeakValueDictionary
@@ -12,6 +12,7 @@ from mcp.types import TextContent, Tool
 
 from team_mind_mcp.embedding import content_hash, embed_in_background
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
+from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.media_types import get_media_type
 from team_mind_mcp.retrieval import (
     METADATA_FILTERS_OPTION,
@@ -21,7 +22,7 @@ from team_mind_mcp.retrieval import (
 from team_mind_mcp.revisions import match_pieces
 from team_mind_mcp.server import IngestProcessor, RecordTypeSpec, ToolProvider
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import SegmentFeedback, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     RecordValidationError,
@@ -150,11 +151,11 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             )
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name != "semantic_search":
             raise ValueError(f"Unsupported tool: {name}")
 
-        query = arguments.get("query")
+        query: str | None = arguments.get("query")
         if query is not None and not query.strip():
             raise ValueError(
                 "query is empty; leave it out to rank the records by their score"
@@ -182,7 +183,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             return await self._process(bundle)
 
     @asynccontextmanager
-    async def _turn_for(self, bundle: IngestionBundle) -> AsyncIterator[None]:
+    async def _turn_for(self, bundle: IngestionBundle) -> AsyncGenerator[None]:
         """Wait until nothing else works on these URIs, and keep them until the end."""
         async with AsyncExitStack() as turns:
             # In one order for all, so that no two requests wait for each other.
@@ -254,7 +255,13 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         uri, plugin=self.name, record_type="markdown_source"
                     )
                     parent_id, chunk_ids = self._store(
-                        bundle, uri, chunks, vectors, source_hash, media_type
+                        bundle.storage,
+                        bundle,
+                        uri,
+                        chunks,
+                        vectors,
+                        source_hash,
+                        media_type,
                     )
                     self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
                     if uri not in bundle.contents:
@@ -304,7 +311,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
     def _keep_feedback(
         self,
         storage: StorageAdapter,
-        old_segments: list[dict],
+        old_segments: list[SegmentFeedback],
         chunks: list[str],
         chunk_ids: list[int],
     ) -> None:
@@ -321,6 +328,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
 
     def _store(
         self,
+        storage: StorageAdapter,
         bundle: IngestionBundle,
         uri: str,
         chunks: list[str],
@@ -330,7 +338,8 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
     ) -> tuple[int, list[int]]:
         """Store a source as a parent document with a segment for each chunk.
 
-        Returns the parent's id and the segments' ids.
+        ``storage`` is the bundle's, which is known to be there by now. Returns the
+        parent's id and the segments' ids.
         """
         # A plugin that was never registered has specs without a plugin name.
         specs = {
@@ -344,7 +353,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             errors = validate_record(payload, specs["markdown_source"].schema)
             if errors:
                 raise RecordValidationError("markdown_source", errors)
-        parent_id = bundle.storage.save_parent(
+        parent_id = storage.save_parent(
             uri=uri,
             plugin=self.name,
             record_type="markdown_source",
@@ -356,7 +365,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         )
         chunk_ids = [
             write_record(
-                bundle.storage,
+                storage,
                 "markdown_chunk",
                 {"chunk": chunk},
                 f"{uri}#chunk-{number}",

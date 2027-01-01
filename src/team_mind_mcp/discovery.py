@@ -2,6 +2,7 @@ import json
 
 from mcp.types import TextContent, Tool
 
+from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 
 
@@ -43,12 +44,12 @@ class DoctypeDiscoveryPlugin(ToolProvider):
             )
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name != "list_record_types":
             raise ValueError(f"Unsupported tool: {name}")
 
-        plugin_filter = arguments.get("plugins")
-        record_type_filter = arguments.get("record_types")
+        plugin_filter: list[str] | None = arguments.get("plugins")
+        record_type_filter: list[str] | None = arguments.get("record_types")
 
         catalog = self.registry.get_record_type_catalog()
 

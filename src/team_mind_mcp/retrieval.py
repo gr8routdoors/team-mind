@@ -1,15 +1,25 @@
 import asyncio
 import json
 import urllib.parse
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, TypedDict, Unpack
 
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, enclosing_uris
+from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
+from team_mind_mcp.storage import (
+    SENT_TEXT,
+    DocumentWithSegments,
+    MetadataFilters,
+    ParentDocument,
+    Segment,
+    SimilarityHit,
+    StorageAdapter,
+)
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 _LIVE_SCHEMES = ("file", "http", "https")
@@ -21,14 +31,14 @@ _DEFAULT_LIMIT = 10
 _FULL_TEXT_KEYS = (SENT_TEXT, "local_payload")
 
 # The option of a search tool that says where to look.
-TENANT_IDS_OPTION = {
+TENANT_IDS_OPTION: JsonSchema = {
     "type": "array",
     "items": {"type": "string"},
     "description": "Search these tenants only (default: all tenants).",
 }
 
 # The option of a search tool that keeps to records with certain metadata.
-METADATA_FILTERS_OPTION = {
+METADATA_FILTERS_OPTION: JsonSchema = {
     "type": "object",
     "additionalProperties": {"type": ["string", "number", "boolean"]},
     "description": (
@@ -38,7 +48,7 @@ METADATA_FILTERS_OPTION = {
 }
 
 # The option of a tool that reads what one tenant has stored under a URI.
-_TENANT_ID_OPTION = {
+_TENANT_ID_OPTION: JsonSchema = {
     "type": "string",
     "default": "default",
     "description": (
@@ -48,14 +58,22 @@ _TENANT_ID_OPTION = {
 }
 
 
+class SearchFilters(TypedDict, total=False):
+    """What the records that a search finds have in common."""
+
+    plugins: list[str] | None
+    record_types: list[str] | None
+    metadata_filters: MetadataFilters | None
+
+
 async def search_tenants(
     tenant_manager: TenantStorageManager,
     query: str | None,
     *,
     limit: int,
     tenant_ids: list[str] | None = None,
-    **filters: Any,
-) -> list[dict]:
+    **filters: Unpack[SearchFilters],
+) -> list[JsonObject]:
     """The best records of several tenants, without the whole texts they hold.
 
     Args:
@@ -80,7 +98,7 @@ async def search_tenants(
         vector = await asyncio.to_thread(embed_text, query)
         outdated: list[StorageAdapter] = []
 
-        def search(storage: StorageAdapter) -> list[dict]:
+        def search(storage: StorageAdapter) -> list[SimilarityHit]:
             if storage.has_outdated_vectors():
                 outdated.append(storage)
                 return []
@@ -197,10 +215,10 @@ class DocumentRetrievalPlugin(ToolProvider):
             ),
         ]
 
-    async def _retrieve_documents(self, arguments: dict) -> list[TextContent]:
+    async def _retrieve_documents(self, arguments: JsonObject) -> list[TextContent]:
         """Handle the retrieve_documents tool call."""
         by_weight = arguments.get("query_mode") == "weight"
-        query_text = arguments.get("query_text")
+        query_text: str | None = arguments.get("query_text")
 
         if not by_weight and not (query_text or "").strip():
             raise ValueError("query_text is required for vector mode")
@@ -213,30 +231,30 @@ class DocumentRetrievalPlugin(ToolProvider):
         )
         return [TextContent(type="text", text=json.dumps(listed))]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name == "retrieve_documents":
             return await self._retrieve_documents(arguments)
         if name not in ("get_document_segments", "get_full_document"):
             raise ValueError(f"Unsupported tool: {name}")
 
-        uri = arguments.get("uri")
-        address, documents = self._find_stored(
-            uri, arguments.get("tenant_id", "default")
-        )
+        uri: str | None = arguments.get("uri")
+        tenant_id: str = arguments.get("tenant_id", "default")
+        address, documents = self._find_stored(uri, tenant_id)
         if name == "get_document_segments":
             document = _pick_segments(documents)
             return [TextContent(type="text", text=json.dumps(document))]
         texts = await self._read(address, documents)
         return [TextContent(type="text", text=text) for text in texts]
 
-    def _find_stored(self, uri: str | None, tenant_id: str) -> tuple[str, list[dict]]:
+    def _find_stored(
+        self, uri: str | None, tenant_id: str
+    ) -> tuple[str, list[DocumentWithSegments]]:
         """Return the documents that a tenant has stored under a URI, oldest first.
 
         A segment's URI finds the document that the segment belongs to. A file URI
         also finds what is stored under its canonical spelling, and that comes first.
         If nothing is stored under the URI of a part, what it is a part of is looked
-        up. The address where the documents were found comes with them. Each has the
-        shape of ``StorageAdapter.get_document_with_segments``.
+        up. The address where the documents were found comes with them.
 
         Raises:
             ValueError: The URI is missing, nothing is stored under it, or there is
@@ -259,7 +277,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             f"Nothing has been ingested under {uri} in the tenant {tenant_id!r}"
         )
 
-    async def _read(self, uri: str, documents: list[dict]) -> list[str]:
+    async def _read(self, uri: str, documents: list[DocumentWithSegments]) -> list[str]:
         """Return the full text of everything stored under a URI.
 
         What was retracted is left out while anything else is stored there.
@@ -268,7 +286,8 @@ class DocumentRetrievalPlugin(ToolProvider):
             ValueError: All that is left is a source that can't be read any more.
         """
         kept = [d for d in documents if not d["parent"]["tombstoned"]] or documents
-        answers, failures = [], []
+        answers: list[str] = []
+        failures: list[ValueError] = []
         for stored in _by_address(uri, documents):
             records = [document for document in stored if document in kept]
             answers += [text for d in records for text in _segment_texts(uri, d)]
@@ -288,7 +307,9 @@ class DocumentRetrievalPlugin(ToolProvider):
             raise failures[0]
         return list(dict.fromkeys(answers))
 
-    def _find_pointers(self, records: list[dict], stored: list[dict]) -> list[dict]:
+    def _find_pointers(
+        self, records: list[DocumentWithSegments], stored: list[DocumentWithSegments]
+    ) -> list[DocumentWithSegments]:
         """Return the records that only point to the text they were ingested from.
 
         A plugin that keeps a text of its own under the address doesn't need the
@@ -307,7 +328,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             and record["parent"]["plugin"] not in keepers
         ]
 
-    def _was_ingested(self, parent: dict) -> bool:
+    def _was_ingested(self, parent: ParentDocument) -> bool:
         """Whether a plugin stored the document from what its URI stands for.
 
         Only an ``IngestProcessor`` does. A record type that callers can submit
@@ -321,7 +342,7 @@ class DocumentRetrievalPlugin(ToolProvider):
         )
 
 
-def _pick_segments(documents: list[dict]) -> dict:
+def _pick_segments(documents: list[DocumentWithSegments]) -> JsonObject:
     """Return the oldest document that has segments, or else the oldest one."""
     document = next((d for d in documents if d["segments"]), documents[0])
     [parent, *segments] = without_full_text([document["parent"], *document["segments"]])
@@ -339,12 +360,14 @@ def _is_live(uri: str) -> bool:
     return address.scheme in _LIVE_SCHEMES
 
 
-def _by_address(uri: str, documents: list[dict]) -> list[list[dict]]:
+def _by_address(
+    uri: str, documents: list[DocumentWithSegments]
+) -> list[list[DocumentWithSegments]]:
     """Group documents by their address, with what is stored at the URI first.
 
     A document at another address is there because one of its segments has the URI.
     """
-    groups: dict[str, list[dict]] = {}
+    groups: dict[str, list[DocumentWithSegments]] = {}
     for document in documents:
         address = canonical_uri(document["parent"]["uri"])
         groups.setdefault(address, []).append(document)
@@ -353,7 +376,9 @@ def _by_address(uri: str, documents: list[dict]) -> list[list[dict]]:
 
 
 async def _read_source_text(
-    pointers: list[dict], records: list[dict], stored: list[dict]
+    pointers: list[DocumentWithSegments],
+    records: list[DocumentWithSegments],
+    stored: list[DocumentWithSegments],
 ) -> str | None:
     """Return the text that documents at one address were ingested from, or None.
 
@@ -375,7 +400,7 @@ async def _read_source_text(
     return None
 
 
-def _read_record(document: dict) -> str:
+def _read_record(document: DocumentWithSegments) -> str:
     """Return the text that a record keeps, or else all of it, as JSON."""
     parent = document["parent"]
     text = _own_text(parent)
@@ -386,7 +411,7 @@ def _read_record(document: dict) -> str:
     return json.dumps({**document, "parent": {**parent, "metadata": metadata}})
 
 
-def _segment_texts(uri: str, document: dict) -> list[str]:
+def _segment_texts(uri: str, document: DocumentWithSegments) -> list[str]:
     """Return the texts that a document's segments keep under a URI.
 
     A segment with its document's own URI holds a part of what the URI names, so
@@ -400,13 +425,13 @@ def _segment_texts(uri: str, document: dict) -> list[str]:
     return [text for text in texts if text is not None]
 
 
-def _own_text(record: dict) -> str | None:
+def _own_text(record: ParentDocument | Segment) -> str | None:
     """Return the whole text that a plugin keeps in a record, or None."""
     text = record["metadata"].get("local_payload")
     return text if isinstance(text, str) else None
 
 
-def without_full_text(records: list[dict]) -> list[dict]:
+def without_full_text(records: Sequence[Mapping[str, Any]]) -> list[JsonObject]:
     """Leave out the whole texts that some records keep with them.
 
     A list shows what was found. ``get_full_document`` returns a whole text.

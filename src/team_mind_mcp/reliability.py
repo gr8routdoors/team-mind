@@ -1,10 +1,12 @@
 """The range of a reliability score, checked wherever one comes in (SPEC-007)."""
 
+from team_mind_mcp.json_types import JsonSchema
+
 MIN_RELIABILITY = 0.0
 MAX_RELIABILITY = 1.0
 
 
-def reliability_schema(description: str) -> dict:
+def reliability_schema(description: str) -> JsonSchema:
     """Return the JSON Schema of a tool argument that takes a reliability."""
     return {
         "type": "number",
@@ -14,15 +16,18 @@ def reliability_schema(description: str) -> dict:
     }
 
 
-def require_reliability(value: float, name: str) -> float:
+def require_reliability(value: object, name: str) -> float:
     """Return ``value`` if it is a number in the range.
 
     Raises:
         ValueError: if it isn't, naming it by ``name``.
     """
-    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
     # NaN fails both comparisons, so it is refused as well.
-    if not is_number or not MIN_RELIABILITY <= value <= MAX_RELIABILITY:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not MIN_RELIABILITY <= value <= MAX_RELIABILITY
+    ):
         raise ValueError(
             f"{name} has to be a number from {MIN_RELIABILITY} to {MAX_RELIABILITY}, "
             f"not {value!r}."

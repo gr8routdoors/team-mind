@@ -4,6 +4,7 @@ import shlex
 import sqlite3
 import sys
 from pathlib import Path, PurePath
+from typing import Any, TypedDict
 
 import anyio
 
@@ -11,6 +12,7 @@ from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.file_uris import files_in, path_from_uri
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.json_types import is_json_array
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.media_types import MEDIA_TYPE_MAP
@@ -22,11 +24,14 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
-def load_cli_config(config_path: Path | None = None) -> dict:
-    """Load the plugins' settings from ``~/.team-mind.toml``, by plugin name.
+class PluginSettings(TypedDict):
+    """What the config file says about one plugin."""
 
-    Each plugin has a dict of settings, such as its ``semantic_types``.
-    """
+    semantic_types: list[str]
+
+
+def load_cli_config(config_path: Path | None = None) -> dict[str, PluginSettings]:
+    """Load the plugins' settings from ``~/.team-mind.toml``, by plugin name."""
     import tomllib
 
     if config_path is None:
@@ -37,12 +42,12 @@ def load_cli_config(config_path: Path | None = None) -> dict:
     with open(config_path, "rb") as f:
         data = tomllib.load(f)
     # Parse each section: semantic_types can be a list or comma-separated string
-    result = {}
+    result: dict[str, PluginSettings] = {}
     for plugin_name, section in data.items():
-        raw = section.get("semantic_types", [])
+        raw: Any = section.get("semantic_types", [])
         if isinstance(raw, str):
             types = [t.strip() for t in raw.split(",") if t.strip()]
-        elif isinstance(raw, list):
+        elif is_json_array(raw):
             types = raw
         else:
             types = []
@@ -107,7 +112,8 @@ def _register_markdown_plugin(
     plugin = MarkdownPlugin(tenant_manager)
     if tenant_manager.has_plugin_record(plugin.name):
         return
-    semantic_types = load_cli_config().get(plugin.name, {}).get("semantic_types")
+    settings = load_cli_config().get(plugin.name)
+    semantic_types = settings["semantic_types"] if settings else None
     registry.register(plugin, semantic_types=semantic_types)
 
 

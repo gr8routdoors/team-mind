@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 from huggingface_hub import hf_hub_download, try_to_load_from_cache
+from numpy.typing import NDArray
 from onnxruntime import InferenceSession
 from tokenizers import Padding, Tokenizer, Truncation
 
@@ -95,22 +96,23 @@ class _Model:
     def __init__(self, network: Path, tokenizer: Path) -> None:
         settings = Tokenizer.from_file(tokenizer)
         settings.truncation = Truncation(_MAX_TOKENS)
-        settings.padding = Padding(
-            pad_id=settings.compile().token_to_id("<pad>"), pad_token="<pad>"
-        )
+        pad_id = settings.compile().token_to_id("<pad>")
+        if pad_id is None:
+            raise ValueError("The tokenizer has no token to fill short texts up with")
+        settings.padding = Padding(pad_id=pad_id, pad_token="<pad>")
         self._tokenizer = settings.compile()
         self._network = InferenceSession(
             str(network), providers=["CPUExecutionProvider"]
         )
 
-    def embed(self, texts: list[str]) -> np.ndarray:
+    def embed(self, texts: list[str]) -> NDArray[np.float64]:
         """Return one row for each text: the mean of its tokens, at length 1."""
         encodings = self._tokenizer.encode_batch(texts)
         ids = np.array([encoding.ids for encoding in encodings], np.int64)
         mask = np.array([encoding.attention_mask for encoding in encodings], np.int64)
         tokens = self._network.run(None, {"input_ids": ids, "attention_mask": mask})[0]
         sums = (tokens * mask[:, :, np.newaxis]).sum(axis=1)
-        lengths = np.linalg.norm(sums, axis=1, keepdims=True)
+        lengths = np.sqrt(np.square(sums).sum(axis=1, keepdims=True))
         return sums / np.maximum(lengths, 1e-9)
 
 

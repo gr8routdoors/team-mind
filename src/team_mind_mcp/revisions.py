@@ -6,6 +6,7 @@ People rate and hide what a piece says, though, so that has to follow the piece.
 
 import re
 from collections import Counter, defaultdict
+from typing import TypeAlias
 
 # The share of their words that two pieces have in common when one is an edit of the
 # other: 1 for the same words, 0 for none.
@@ -18,6 +19,10 @@ _TOO_COMMON = 20
 # Languages such as Chinese and Japanese don't put spaces between their words, so
 # there each pair of neighbouring characters counts as one.
 _WORD = re.compile(r"[^\W\u2e80-\uffff]+|(?=([\u2e80-\uffff]{2}))")
+
+
+# The words of a piece, each with a number that tells its repetitions apart.
+_Words: TypeAlias = frozenset[tuple[str, int]]
 
 
 def match_pieces(old: list[str], new: list[str]) -> list[int | None]:
@@ -61,8 +66,8 @@ def match_pieces(old: list[str], new: list[str]) -> list[int | None]:
     return matches
 
 
-def _words(text: str) -> frozenset[tuple[str, int]]:
-    """The words of a text, each with a number that tells its repetitions apart."""
+def _words(text: str) -> _Words:
+    """The words of a text."""
     counted = Counter(match[0] or match[1] for match in _WORD.finditer(text))
     return frozenset(
         (word, number) for word, count in counted.items() for number in range(count)
@@ -70,7 +75,7 @@ def _words(text: str) -> frozenset[tuple[str, int]]:
 
 
 def _similar_pairs(
-    old: dict[int, frozenset], new: dict[int, frozenset]
+    old: dict[int, _Words], new: dict[int, _Words]
 ) -> list[tuple[float, int, int, int]]:
     """List the pairs that may be the same piece, the most similar one first.
 
@@ -81,7 +86,7 @@ def _similar_pairs(
         for word in words:
             pieces_with[word].append(index)
 
-    pairs = []
+    pairs: list[tuple[float, int, int, int]] = []
     for new_index, words in new.items():
         candidates: set[int] = set()
         for word in words:

@@ -2,6 +2,7 @@ import json
 
 from mcp.types import TextContent, Tool
 
+from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.server import ToolProvider
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -46,9 +47,9 @@ class TenantPlugin(ToolProvider):
             ),
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name == "register_tenant":
-            tenant_id = arguments.get("tenant_id")
+            tenant_id: str | None = arguments.get("tenant_id")
             if not tenant_id:
                 raise ValueError("tenant_id is required")
             self.tenant_manager.create_tenant(tenant_id)

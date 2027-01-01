@@ -3,15 +3,17 @@ import importlib
 import inspect
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 from mcp.types import TextContent, Tool
 
+from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.server import (
     EventFilter,
     IngestObserver,
     IngestProcessor,
+    Plugin,
     PluginRegistry,
     ToolProvider,
 )
@@ -20,9 +22,12 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 logger = logging.getLogger(__name__)
 
 # The options of register_plugin that say what a processor receives.
-_TYPE_OPTIONS = ("semantic_types", "supported_media_types")
-_LIST_OF_NAMES = {"type": "array", "items": {"type": "string"}}
-_EVENT_FILTER_SCHEMA = {
+_TYPE_OPTIONS: tuple[Literal["semantic_types", "supported_media_types"], ...] = (
+    "semantic_types",
+    "supported_media_types",
+)
+_LIST_OF_NAMES: JsonSchema = {"type": "array", "items": {"type": "string"}}
+_EVENT_FILTER_SCHEMA: JsonSchema = {
     "type": "object",
     "properties": {
         "plugins": _LIST_OF_NAMES,
@@ -40,8 +45,8 @@ class PluginLoader:
     def load(
         module_path: str,
         storage: TenantStorageManager | None = None,
-        config: dict | None = None,
-    ):
+        config: JsonObject | None = None,
+    ) -> Plugin:
         """Load a plugin class from a dotted module path.
 
         module_path format: "package.module.ClassName"
@@ -67,9 +72,9 @@ class PluginLoader:
         return _instantiate(cls, storage, config or {})
 
     @staticmethod
-    def get_plugin_type(plugin) -> str:
+    def get_plugin_type(plugin: Plugin) -> str:
         """Determine the plugin type string from its interfaces."""
-        types = []
+        types: list[str] = []
         if isinstance(plugin, ToolProvider):
             types.append("tool_provider")
         if isinstance(plugin, IngestProcessor):
@@ -79,7 +84,9 @@ class PluginLoader:
         return ",".join(types) if types else "unknown"
 
 
-def _stored_event_filter(plugin_name: str, stored: dict | None) -> EventFilter | None:
+def _stored_event_filter(
+    plugin_name: str, stored: JsonObject | None
+) -> EventFilter | None:
     """The filter that was given when a plugin was added, or None if there is none.
 
     A filter stored by an earlier version may hold anything. One that can't be
@@ -200,7 +207,7 @@ class LifecyclePlugin(ToolProvider):
             ),
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name == "register_plugin":
             return await self._register(arguments)
         if name == "unregister_plugin":
@@ -209,12 +216,12 @@ class LifecyclePlugin(ToolProvider):
             return await self._list()
         raise ValueError(f"Unsupported tool: {name}")
 
-    async def _register(self, arguments: dict) -> list[TextContent]:
-        module_path = arguments.get("module_path")
-        config = arguments.get("config")
-        event_filter = arguments.get("event_filter")
-        semantic_types = arguments.get("semantic_types")
-        supported_media_types = arguments.get("supported_media_types")
+    async def _register(self, arguments: JsonObject) -> list[TextContent]:
+        module_path: str | None = arguments.get("module_path")
+        config: JsonObject | None = arguments.get("config")
+        event_filter: dict[str, list[str]] | None = arguments.get("event_filter")
+        semantic_types: list[str] | None = arguments.get("semantic_types")
+        supported_media_types: list[str] | None = arguments.get("supported_media_types")
 
         if not module_path:
             raise ValueError("module_path is required")
@@ -259,7 +266,7 @@ class LifecyclePlugin(ToolProvider):
             supported_media_types=supported_media_types,
         )
 
-        tools_registered = []
+        tools_registered: list[str] = []
         if isinstance(plugin, ToolProvider):
             tools_registered = [t.name for t in plugin.get_tools()]
 
@@ -272,7 +279,7 @@ class LifecyclePlugin(ToolProvider):
         }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
-    def _change_types(self, plugin: Any, arguments: dict) -> list[TextContent]:
+    def _change_types(self, plugin: Plugin, arguments: JsonObject) -> list[TextContent]:
         """Give a registered processor the types it is registered with now.
 
         Options that are left out stay as they are. The config counts as left out
@@ -302,23 +309,34 @@ class LifecyclePlugin(ToolProvider):
                 "first. Its data stays."
             )
 
-        types = {
-            option: arguments.get(option, record[option]) for option in _TYPE_OPTIONS
-        }
+        semantic_types: list[str] | None = arguments.get(
+            "semantic_types", record["semantic_types"]
+        )
+        supported_media_types: list[str] | None = arguments.get(
+            "supported_media_types", record["supported_media_types"]
+        )
         self.storage.save_plugin_record(
             plugin_name=plugin.name,
             plugin_type=record["plugin_type"],
             module_path=record["module_path"],
             config=record["config"],
             event_filter_json=record["event_filter"],
-            **types,
+            semantic_types=semantic_types,
+            supported_media_types=supported_media_types,
         )
-        self.registry.set_processor_types(plugin.name, **types)
-        result = {"status": "updated", "plugin_name": plugin.name, **types}
+        self.registry.set_processor_types(
+            plugin.name, semantic_types, supported_media_types
+        )
+        result = {
+            "status": "updated",
+            "plugin_name": plugin.name,
+            "semantic_types": semantic_types,
+            "supported_media_types": supported_media_types,
+        }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
-    async def _unregister(self, arguments: dict) -> list[TextContent]:
-        plugin_name = arguments.get("plugin_name")
+    async def _unregister(self, arguments: JsonObject) -> list[TextContent]:
+        plugin_name: str | None = arguments.get("plugin_name")
         if not plugin_name:
             raise ValueError("plugin_name is required")
 
@@ -342,7 +360,7 @@ class LifecyclePlugin(ToolProvider):
         }
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
-    def _status(self, plugin: Any) -> dict[str, Any]:
+    def _status(self, plugin: Plugin) -> JsonObject:
         """Whether the plugin is enabled, and what a processor is enabled for."""
         if not isinstance(plugin, IngestProcessor):
             return {"enabled": True}
@@ -350,10 +368,10 @@ class LifecyclePlugin(ToolProvider):
         return {"enabled": bool(semantic_types), "semantic_types": semantic_types}
 
     async def _list(self) -> list[TextContent]:
-        plugins = []
+        plugins: list[JsonObject] = []
 
         # Core plugins (from registry)
-        seen = set()
+        seen: set[str] = set()
         for provider in self.registry.get_tool_providers():
             tools = [t.name for t in provider.get_tools()]
             plugins.append(
@@ -405,8 +423,8 @@ class LifecyclePlugin(ToolProvider):
 
 
 def _storage_arguments(
-    signature: inspect.Signature, config: dict, storage: TenantStorageManager
-) -> tuple[tuple, dict]:
+    signature: inspect.Signature, config: JsonObject, storage: TenantStorageManager
+) -> tuple[tuple[TenantStorageManager, ...], dict[str, TenantStorageManager]]:
     """How a plugin's constructor takes the storage: by position, by name or not at all.
 
     The storage goes to the parameter ``storage``. If there is none, it goes to the
@@ -433,7 +451,9 @@ def _storage_arguments(
     return (), {}
 
 
-def _instantiate(cls: type, storage: TenantStorageManager | None, config: dict) -> Any:
+def _instantiate(
+    cls: type[Any], storage: TenantStorageManager | None, config: JsonObject
+) -> Plugin:
     """Create a plugin with its config, and with the storage if it takes that.
 
     Raises:
@@ -442,7 +462,8 @@ def _instantiate(cls: type, storage: TenantStorageManager | None, config: dict) 
     if "storage" in config:
         raise ValueError("A config can't have 'storage': Team Mind provides that.")
     signature = inspect.signature(cls)
-    args, keywords = (), {}
+    args: tuple[TenantStorageManager, ...] = ()
+    keywords: dict[str, TenantStorageManager] = {}
     if storage is not None:
         args, keywords = _storage_arguments(signature, config, storage)
     try:

@@ -3,7 +3,9 @@ import json
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.file_uris import enclosing_uris
+from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.server import ToolProvider
+from team_mind_mcp.storage import FeedbackLogEntry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # How many entries list_feedback returns when the caller doesn't say.
@@ -103,17 +105,18 @@ class FeedbackPlugin(ToolProvider):
             ),
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name == "list_feedback":
             return self._list_feedback(arguments)
         if name != "provide_feedback":
             raise ValueError(f"Unsupported tool: {name}")
 
-        doc_id = arguments.get("doc_id")
-        signal = arguments.get("signal")
-        reason = arguments.get("reason")
-        tombstone = arguments.get("tombstone")
-        tenant_id = arguments.get("tenant_id", "default")
+        doc_id: int | None = arguments.get("doc_id")
+        # JSON Schema counts 3.0 as an integer, and a fraction is refused below.
+        signal: float | None = arguments.get("signal")
+        reason: str | None = arguments.get("reason")
+        tombstone: bool | None = arguments.get("tombstone")
+        tenant_id: str = arguments.get("tenant_id", "default")
 
         if doc_id is None or signal is None:
             raise ValueError("doc_id and signal are required")
@@ -123,22 +126,25 @@ class FeedbackPlugin(ToolProvider):
 
         try:
             adapter = self.tenant_manager.get_adapter(tenant_id)
-            result = adapter.update_weight(
+            feedback = adapter.update_weight(
                 doc_id=doc_id, signal=signal, tombstone=tombstone, reason=reason
             )
+            result: JsonObject = {**feedback}
             if reason:
                 result["reason"] = reason
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
         except ValueError:
             raise
 
-    def _list_feedback(self, arguments: dict) -> list[TextContent]:
+    def _list_feedback(self, arguments: JsonObject) -> list[TextContent]:
         """Handle the list_feedback tool call."""
-        storage = self.tenant_manager.get_adapter(arguments["tenant_id"])
-        uri = arguments["uri"]
-        limit = arguments.get("limit", _DEFAULT_LIMIT)
+        tenant_id: str = arguments["tenant_id"]
+        uri: str = arguments["uri"]
+        limit: int = arguments.get("limit", _DEFAULT_LIMIT)
+
+        storage = self.tenant_manager.get_adapter(tenant_id)
         canonical, *enclosing = enclosing_uris(uri)
-        entries: list[dict] = []
+        entries: list[FeedbackLogEntry] = []
         # What the address is a part of is only asked if nothing is stored there.
         for spellings in [canonical, uri], *([address] for address in enclosing):
             entries = storage.read_feedback_log(spellings, limit)

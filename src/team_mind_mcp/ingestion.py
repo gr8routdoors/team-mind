@@ -1,10 +1,10 @@
 import asyncio
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from urllib.parse import urlparse
 
 from team_mind_mcp.embedding import embed_text
@@ -14,17 +14,20 @@ from team_mind_mcp.file_uris import (
     path_from_uri,
     source_uri,
 )
+from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import Ingest, ingesting
 
 if TYPE_CHECKING:
+    from team_mind_mcp.server import IngestObserver, IngestProcessor, PluginRegistry
     from team_mind_mcp.storage import StorageAdapter
+    from team_mind_mcp.tenant_manager import TenantStorageManager
 
 logger = logging.getLogger(__name__)
 
 # What a caller sends for each record that it submits.
-RECORD_SCHEMA = {
+RECORD_SCHEMA: JsonSchema = {
     "type": "object",
     "properties": {
         "record_type": {
@@ -52,15 +55,36 @@ RECORD_SCHEMA = {
 }
 
 
+class WrittenRecord(TypedDict):
+    """The answer for a submitted record that was stored."""
+
+    uri: str
+    record_type: str
+    status: Literal["written"]
+    doc_id: int
+
+
+class RefusedRecord(TypedDict):
+    """The answer for a submitted record that wasn't stored.
+
+    The URI and the record type are as they were sent in, whatever that was.
+    """
+
+    uri: Any
+    record_type: Any
+    status: Literal["error"]
+    errors: list[str]
+
+
 @dataclass
 class IngestionEvent:
     """Structured event describing what an IngestProcessor wrote during ingestion."""
 
     plugin: str
     record_type: str
-    uris: list[str] = field(default_factory=list)
-    doc_ids: list[int] = field(default_factory=list)
-    semantic_types: list[str] = field(default_factory=list)
+    uris: list[str] = field(default_factory=list[str])
+    doc_ids: list[int] = field(default_factory=list[int])
+    semantic_types: list[str] = field(default_factory=list[str])
     tenant_id: str = "default"
 
 
@@ -76,7 +100,7 @@ class IngestionContext:
     is_update: bool = False
     content_changed: bool | None = None
     plugin_version_changed: bool = False
-    previous_doc_ids: list[int] = field(default_factory=list)
+    previous_doc_ids: list[int] = field(default_factory=list[int])
     previous_content_hash: str | None = None
     previous_plugin_version: str | None = None
 
@@ -84,9 +108,11 @@ class IngestionContext:
 @dataclass
 class IngestionBundle:
     uris: list[str]
-    events: list[IngestionEvent] = field(default_factory=list)
-    contexts: dict[str, IngestionContext] = field(default_factory=dict)
-    semantic_types: list[str] = field(default_factory=list)
+    events: list[IngestionEvent] = field(default_factory=list[IngestionEvent])
+    contexts: dict[str, IngestionContext] = field(
+        default_factory=dict[str, IngestionContext]
+    )
+    semantic_types: list[str] = field(default_factory=list[str])
     reliability_hint: float | None = None
     tenant_id: str = "default"
     storage: "StorageAdapter | None" = None
@@ -95,23 +121,23 @@ class IngestionBundle:
     # content directly (no fetch). ``declared_media_types`` carries the caller's
     # declared media type for such items (required when content is present),
     # used for routing/filtering in place of the extension-based lookup.
-    contents: dict[str, str] = field(default_factory=dict)
-    declared_media_types: dict[str, str] = field(default_factory=dict)
+    contents: dict[str, str] = field(default_factory=dict[str, str])
+    declared_media_types: dict[str, str] = field(default_factory=dict[str, str])
     # Items that could not be read, each with the reason. A processor adds to the
     # failures of the bundle it is given, and goes on with the other items.
-    failures: dict[str, str] = field(default_factory=dict)
+    failures: dict[str, str] = field(default_factory=dict[str, str])
     # The rest is filled in by the pipeline once the processors are done.
     # Items that no enabled processor accepts, each with its media type.
-    unaccepted: dict[str, str] = field(default_factory=dict)
+    unaccepted: dict[str, str] = field(default_factory=dict[str, str])
     # Processors that raised, each with the error.
-    plugin_errors: dict[str, str] = field(default_factory=dict)
+    plugin_errors: dict[str, str] = field(default_factory=dict[str, str])
     # Items that at least one processor stored something for.
-    stored_uris: list[str] = field(default_factory=list)
+    stored_uris: list[str] = field(default_factory=list[str])
     # Items that were read and gave a processor nothing new to store.
-    unchanged_uris: list[str] = field(default_factory=list)
+    unchanged_uris: list[str] = field(default_factory=list[str])
     # Items that a processor may have stored part of before it raised, and that no
     # other processor stored.
-    uncertain_uris: list[str] = field(default_factory=list)
+    uncertain_uris: list[str] = field(default_factory=list[str])
 
 
 class ResourceResolver:
@@ -141,7 +167,7 @@ class ResourceResolver:
                 read, and with the reason. Without it, the first one is raised.
         """
         inline_uris = inline_uris or set()
-        resolved = []
+        resolved: list[str] = []
         for uri in uris:
             if uri in inline_uris:
                 resolved.append(uri)
@@ -200,7 +226,12 @@ class ResourceResolver:
 class IngestionPipeline:
     """Two-phase ingestion pipeline with context-aware processing."""
 
-    def __init__(self, registry: Any, storage: Any = None, tenant_manager: Any = None):
+    def __init__(
+        self,
+        registry: "PluginRegistry",
+        storage: "StorageAdapter | None" = None,
+        tenant_manager: "TenantStorageManager | None" = None,
+    ):
         self.registry = registry
         self.storage = storage
         self.tenant_manager = tenant_manager
@@ -212,7 +243,7 @@ class IngestionPipeline:
         processor_name: str,
         processor_version: str,
         processor_record_types: list[str],
-        storage: Any = None,
+        storage: "StorageAdapter | None" = None,
     ) -> dict[str, IngestionContext]:
         """Build IngestionContext per URI by looking up existing docs."""
         contexts: dict[str, IngestionContext] = {}
@@ -228,9 +259,9 @@ class IngestionPipeline:
 
         for uri in uris:
             # Check each record type the processor declares
-            all_previous_ids = []
-            prev_hash = None
-            prev_version = None
+            all_previous_ids: list[int] = []
+            prev_hash: str | None = None
+            prev_version: str | None = None
             is_update = False
 
             for dt in processor_record_types:
@@ -261,7 +292,7 @@ class IngestionPipeline:
         return contexts
 
     @contextmanager
-    def _tenant_storage(self, tenant_id: str) -> Iterator[Any]:
+    def _tenant_storage(self, tenant_id: str) -> "Generator[StorageAdapter | None]":
         """Lend the tenant's storage for as long as the work on it takes.
 
         Creates the tenant if it doesn't exist.
@@ -338,7 +369,7 @@ class IngestionPipeline:
             # Phase 1: each processor gets a bundle of its own, with the URIs whose
             # media type it supports. Without semantic types, only the processors for
             # any type (["*"]) get one.
-            deliveries: list[tuple[Any, IngestionBundle]] = []
+            deliveries: list[tuple[IngestProcessor, IngestionBundle]] = []
             processors = self.registry.get_processors_for_semantic_types(
                 semantic_types or []
             )
@@ -392,7 +423,7 @@ class IngestionPipeline:
             return bundle
 
     async def _run_processor(
-        self, processor: Any, bundle: IngestionBundle
+        self, processor: "IngestProcessor", bundle: IngestionBundle
     ) -> list[IngestionEvent]:
         """Let one processor store its part, and keep the text that was sent in.
 
@@ -409,7 +440,9 @@ class IngestionPipeline:
         return events
 
     async def _run_processors(
-        self, deliveries: list[tuple[Any, IngestionBundle]], bundle: IngestionBundle
+        self,
+        deliveries: "list[tuple[IngestProcessor, IngestionBundle]]",
+        bundle: IngestionBundle,
     ) -> None:
         """Hand each processor its bundle, and record the outcome on ``bundle``.
 
@@ -433,7 +466,7 @@ class IngestionPipeline:
                 continue
             if isinstance(outcome, BaseException):
                 raise outcome
-            for event in outcome or []:
+            for event in outcome or []:  # A plugin may return None for nothing.
                 bundle.events.append(event)
                 stored.update(event.uris)
 
@@ -461,8 +494,7 @@ class IngestionPipeline:
         raises is logged and never turns the write into a reported failure or
         keeps the other observers from running.
         """
-        observers = []
-        observer_tasks = []
+        notices: list[tuple[IngestObserver, list[IngestionEvent]]] = []
         for observer in self.registry.get_ingest_observers():
             ef = self.registry.get_event_filter(observer)
             if ef is None:
@@ -482,11 +514,13 @@ class IngestionPipeline:
                 if not filtered:
                     continue  # Skip observer entirely if nothing matches
 
-            observers.append(observer)
-            observer_tasks.append(self._notify(observer, filtered))
+            notices.append((observer, filtered))
 
-        outcomes = await asyncio.gather(*observer_tasks, return_exceptions=True)
-        for observer, outcome in zip(observers, outcomes, strict=True):
+        outcomes = await asyncio.gather(
+            *(self._notify(observer, heard) for observer, heard in notices),
+            return_exceptions=True,
+        )
+        for (observer, _), outcome in zip(notices, outcomes, strict=True):
             if isinstance(outcome, Exception):
                 logger.error(
                     "Observer '%s' failed on completed ingestion",
@@ -497,15 +531,15 @@ class IngestionPipeline:
                 raise outcome
 
     @staticmethod
-    async def _notify(observer: Any, events: list[IngestionEvent]) -> None:
+    async def _notify(observer: "IngestObserver", events: list[IngestionEvent]) -> None:
         """Tell one observer, so that even its call can only fail in its own task."""
         await observer.on_ingest_complete(events)
 
     async def ingest_structured(
         self,
-        records: list[dict],
+        records: list[Any],
         tenant_id: str = "default",
-    ) -> list[dict[str, Any]]:
+    ) -> list[WrittenRecord | RefusedRecord]:
         """Validated batch push of pre-refined records (SPEC-012 STORY-003).
 
         Each record ``{record_type, payload, uri, reliability_hint?}`` is
@@ -525,7 +559,7 @@ class IngestionPipeline:
         if not records:
             raise ValueError("submit_structured requires at least one record.")
 
-        results: list[dict[str, Any]] = []
+        results: list[WrittenRecord | RefusedRecord] = []
         events: list[IngestionEvent] = []
 
         # One batch at a time, so that an older record can't replace a newer one
@@ -538,25 +572,34 @@ class IngestionPipeline:
                 ]
 
         for record, (event, errors) in zip(records, written, strict=True):
-            # Records are external JSON, so even the shape is not guaranteed.
-            fields = record if isinstance(record, dict) else {}
-            result: dict[str, Any] = {
-                "uri": fields.get("uri"),
-                "record_type": fields.get("record_type"),
-            }
             if event is None:
-                result.update(status="error", errors=errors)
+                # Records are external JSON, so even the shape is not guaranteed.
+                fields: JsonObject = record if is_json_object(record) else {}
+                results.append(
+                    {
+                        "uri": fields.get("uri"),
+                        "record_type": fields.get("record_type"),
+                        "status": "error",
+                        "errors": errors,
+                    }
+                )
             else:
-                result.update(status="written", doc_id=event.doc_ids[0])
+                results.append(
+                    {
+                        "uri": record["uri"],
+                        "record_type": record["record_type"],
+                        "status": "written",
+                        "doc_id": event.doc_ids[0],
+                    }
+                )
                 events.append(event)
-            results.append(result)
 
         # Phase 2: same observer broadcast as ingest (record_type filtering).
         await self._broadcast_events(events)
         return results
 
     async def _write_structured_record(
-        self, record: Any, adapter: Any, tenant_id: str
+        self, record: Any, adapter: "StorageAdapter | None", tenant_id: str
     ) -> tuple[IngestionEvent | None, list[str]]:
         """Write one pushed record; return its event, or None and its errors.
 

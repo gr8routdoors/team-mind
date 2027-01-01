@@ -9,14 +9,17 @@ way, plugins another) and makes schema enforcement universal and free.
 """
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from team_mind_mcp.embedding import content_hash, embed_text
 from team_mind_mcp.ingestion import IngestionContext
+from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.storage import StorageAdapter
 
 
 class RecordValidationError(ValueError):
@@ -33,7 +36,7 @@ class RecordValidationError(ValueError):
         )
 
 
-def validate_record(payload: dict, schema: dict) -> list[str]:
+def validate_record(payload: object, schema: JsonSchema) -> list[str]:
     """Validate ``payload`` against a JSON Schema.
 
     Returns an empty list when valid, else a stable, sorted list of structured
@@ -51,18 +54,18 @@ def validate_record(payload: dict, schema: dict) -> list[str]:
     return formatted
 
 
-def _resolve_field_path(payload: dict, path: str) -> Any:
+def _resolve_field_path(payload: JsonObject, path: str) -> Any:
     """Resolve a dotted field path against the payload; None if any part misses."""
     current: Any = payload
     for part in path.split("."):
-        if isinstance(current, dict) and part in current:
+        if is_json_object(current) and part in current:
             current = current[part]
         else:
             return None
     return current
 
 
-def text_to_embed(payload: dict, spec: RecordTypeSpec) -> str | None:
+def text_to_embed(payload: JsonObject, spec: RecordTypeSpec) -> str | None:
     """Return the text that a record is found by, or None if it has no such text.
 
     It joins what is at each field path in ``spec.embed_source``, in order.
@@ -77,13 +80,13 @@ def text_to_embed(payload: dict, spec: RecordTypeSpec) -> str | None:
     return " ".join(parts)
 
 
-def _canonical_json(payload: dict) -> str:
+def _canonical_json(payload: JsonObject) -> str:
     """Stable JSON serialization for hashing (key order independent)."""
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
 def _resolve_existing_doc_id(
-    storage: Any,
+    storage: StorageAdapter,
     uri: str,
     plugin: str,
     record_type: str,
@@ -107,9 +110,9 @@ def _resolve_existing_doc_id(
 
 
 def write_record(
-    storage: Any,
+    storage: StorageAdapter | None,
     record_type: str,
-    payload: dict,
+    payload: JsonObject,
     uri: str,
     *,
     spec: RecordTypeSpec,
@@ -119,7 +122,7 @@ def write_record(
     semantic_type: str | None = None,
     media_type: str | None = None,
     plugin_version: str | None = None,
-    vector: list[float] | None = None,
+    vector: Sequence[float] | None = None,
 ) -> int:
     """Canonical record write. Owns, in order:
 
@@ -149,6 +152,9 @@ def write_record(
     structured-push path (which carries no input ``semantic_type``) needs none
     of them, while the raw-ingestion path (e.g. MarkdownPlugin) passes real
     values so rows stay current for scoped retrieval and version checks.
+
+    ``storage`` is None in a pipeline that was built without one. Then there is
+    nowhere to write to, and that raises :class:`RuntimeError`.
     """
     # 1. VALIDATION — always, before any write.
     errors = validate_record(payload, spec.schema)
@@ -176,6 +182,8 @@ def write_record(
         initial_score = 0.0
 
     # 5. Idempotency — update in place when a prior doc exists, else insert.
+    if storage is None:
+        raise RuntimeError("There is no storage to write the record to")
     existing_id = _resolve_existing_doc_id(
         storage, uri, spec.plugin, record_type, context
     )

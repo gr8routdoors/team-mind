@@ -32,6 +32,8 @@ jobs:
         run: uv run --locked ruff format --check
       - name: Lint
         run: uv run --locked ruff check
+      - name: Types
+        run: uv run --locked pyright src
       - name: Keep the search model between runs
         uses: actions/cache@v4
         with:

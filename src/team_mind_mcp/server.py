@@ -1,16 +1,20 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError, best_match
+from jsonschema.exceptions import SchemaError, ValidationError, best_match
 from jsonschema.validators import validator_for
 from mcp.server import Server
 from mcp.types import TextContent, Tool
 
+from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.reliability import require_reliability
+
+if TYPE_CHECKING:
+    from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 
 
 @dataclass
@@ -27,7 +31,7 @@ class RecordTypeSpec:
 
     name: str
     description: str
-    schema: dict = field(default_factory=dict)
+    schema: JsonSchema = field(default_factory=dict[str, Any])
     plugin: str = ""
     decay_half_life_days: float | None = None
     default_reliability: float | None = None
@@ -82,7 +86,7 @@ class ToolProvider(ABC):
         """Return a list of MCP Tools exposed by this plugin."""
         return []
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         """Execute a tool by name."""
         raise NotImplementedError
 
@@ -120,7 +124,7 @@ class IngestProcessor(ABC):
         """Declare document types this plugin produces. Override to declare."""
         return []
 
-    async def process_bundle(self, bundle: Any) -> list:
+    async def process_bundle(self, bundle: "IngestionBundle") -> "list[IngestionEvent]":
         """Store what the bundle names, and return events for what was written.
 
         Override to store something: by default, nothing is.
@@ -159,7 +163,7 @@ class IngestObserver(ABC):
         """Which events to hear of, or None for all of them. Override to restrict."""
         return None
 
-    async def on_ingest_complete(self, events: list) -> None:
+    async def on_ingest_complete(self, events: "list[IngestionEvent]") -> None:
         """Called after all processors finish with the collected events.
 
         Override to react to them: by default, nothing happens.
@@ -167,10 +171,14 @@ class IngestObserver(ABC):
         del events
 
 
+# What can be registered. A plugin can be any combination of the three.
+Plugin: TypeAlias = ToolProvider | IngestProcessor | IngestObserver
+
+
 class PluginRegistry:
     """Manages the lifecycle and routing for all active plugins."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._tool_providers: dict[str, ToolProvider] = {}
         self._tool_routes: dict[str, ToolProvider] = {}
         self._ingest_processors: list[IngestProcessor] = []
@@ -230,7 +238,7 @@ class PluginRegistry:
                 raise ValueError(
                     f"{label} declares an invalid JSON Schema: {exc.message}"
                 ) from exc
-            if not isinstance(spec.schema, dict) or spec.schema.get("type") != "object":
+            if not is_json_object(spec.schema) or spec.schema.get("type") != "object":
                 raise ValueError(
                     f'{label} must declare a schema with "type": "object" at '
                     'its root and its fields under "properties"; a bare property '
@@ -253,8 +261,8 @@ class PluginRegistry:
             if not spec.submittable:
                 continue
 
-            declared = set((spec.schema.get("properties") or {}).keys())
-            envelope_conflicts = sorted(declared & ENVELOPE_FIELDS)
+            properties: JsonObject = spec.schema.get("properties") or {}
+            envelope_conflicts = sorted(properties.keys() & ENVELOPE_FIELDS)
             if envelope_conflicts:
                 raise ValueError(
                     f"{label} schema declares envelope "
@@ -291,7 +299,7 @@ class PluginRegistry:
 
     def register(
         self,
-        plugin: Any,
+        plugin: Plugin,
         semantic_types: list[str] | None = None,
         *,
         supported_media_types: list[str] | None = None,
@@ -343,7 +351,7 @@ class PluginRegistry:
         if isinstance(plugin, (ToolProvider, IngestProcessor)):
             plugin_record_types = plugin.record_types
             if plugin_record_types:
-                stamped = []
+                stamped: list[RecordTypeSpec] = []
                 for dt in plugin_record_types:
                     dt.plugin = plugin.name
                     stamped.append(dt)
@@ -376,7 +384,7 @@ class PluginRegistry:
 
     def unregister(self, plugin_name: str) -> list[str]:
         """Remove a plugin, and return the names of the tools that went with it."""
-        removed_tools = []
+        removed_tools: list[str] = []
 
         if plugin_name in self._tool_providers:
             provider = self._tool_providers.pop(plugin_name)
@@ -441,7 +449,7 @@ class PluginRegistry:
         kind that receives content without a semantic type. One that is registered
         without semantic types is not enabled yet, so it receives nothing.
         """
-        result = []
+        result: list[IngestProcessor] = []
         for proc in self._ingest_processors:
             registered = self._processor_semantic_types.get(proc.name)
             if registered is None:
@@ -508,7 +516,7 @@ _NAMES_OPTIONS_ELSEWHERE = {
 }
 
 
-def _closed(schema: dict) -> dict:
+def _closed(schema: JsonSchema) -> JsonSchema:
     """The schema, but refusing options that it doesn't name.
 
     A misspelled option would otherwise be ignored, and the caller would take the
@@ -521,7 +529,9 @@ def _closed(schema: dict) -> dict:
     return {"additionalProperties": False, **schema}
 
 
-def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> None:
+def _check_arguments(
+    plugin: ToolProvider, tool_name: str, arguments: JsonObject
+) -> None:
     """Check a call against the tool's schema, but for items the plugin judges.
 
     Raises:
@@ -532,14 +542,18 @@ def _check_arguments(plugin: ToolProvider, tool_name: str, arguments: dict) -> N
     judged_by_item = plugin.lists_judged_by_item.get(tool_name, set())
     validator = validator_for(schema)
     validator.check_schema(schema)
-    refusals = []
-    for error in validator(schema).iter_errors(arguments):
+
+    def is_in_an_item(error: ValidationError) -> bool:
         path = error.absolute_path
-        is_in_an_item = len(path) > 1 and path[0] in judged_by_item
-        if not is_in_an_item:
-            refusals.append(error)
-    if refusals:
-        raise ValueError(f"Input validation error: {best_match(refusals).message}")
+        return len(path) > 1 and path[0] in judged_by_item
+
+    refusal = best_match(
+        error
+        for error in validator(schema).iter_errors(arguments)
+        if not is_in_an_item(error)
+    )
+    if refusal is not None:
+        raise ValueError(f"Input validation error: {refusal.message}")
 
 
 class MCPGateway:
@@ -550,7 +564,7 @@ class MCPGateway:
         self.registry = PluginRegistry()
         self._setup_handlers()
 
-    def _setup_handlers(self):
+    def _setup_handlers(self) -> None:
         @self.server.list_tools()
         async def handle_list_tools() -> list[Tool]:
             return self.registry.get_all_tools()
@@ -558,7 +572,7 @@ class MCPGateway:
         # The library's own check would refuse a whole list over one bad item.
         @self.server.call_tool(validate_input=False)
         async def handle_call_tool(
-            name: str, arguments: dict | None
+            name: str, arguments: JsonObject | None
         ) -> list[TextContent]:
             plugin = self.registry.get_plugin_for_tool(name)
             if not plugin:
