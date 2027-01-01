@@ -96,9 +96,10 @@ class _Model:
     def __init__(self, network: Path, tokenizer: Path) -> None:
         settings = Tokenizer.from_file(tokenizer)
         settings.truncation = Truncation(_MAX_TOKENS)
-        settings.padding = Padding(
-            pad_id=settings.compile().token_to_id("<pad>"), pad_token="<pad>"
-        )
+        pad_id = settings.compile().token_to_id("<pad>")
+        if pad_id is None:
+            raise ValueError("The tokenizer has no token to fill short texts up with")
+        settings.padding = Padding(pad_id=pad_id, pad_token="<pad>")
         self._tokenizer = settings.compile()
         self._network = InferenceSession(
             str(network), providers=["CPUExecutionProvider"]

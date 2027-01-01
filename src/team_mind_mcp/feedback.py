@@ -112,7 +112,7 @@ class FeedbackPlugin(ToolProvider):
             raise ValueError(f"Unsupported tool: {name}")
 
         doc_id: int | None = arguments.get("doc_id")
-        # JSON Schema counts 3.0 as an integer.
+        # JSON Schema counts 3.0 as an integer, and a fraction is refused below.
         signal: float | None = arguments.get("signal")
         reason: str | None = arguments.get("reason")
         tombstone: bool | None = arguments.get("tombstone")

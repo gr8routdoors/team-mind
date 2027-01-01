@@ -338,7 +338,8 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
     ) -> tuple[int, list[int]]:
         """Store a source as a parent document with a segment for each chunk.
 
-        Returns the parent's id and the segments' ids.
+        ``storage`` is the bundle's, which is known to be there by now. Returns the
+        parent's id and the segments' ids.
         """
         # A plugin that was never registered has specs without a plugin name.
         specs = {

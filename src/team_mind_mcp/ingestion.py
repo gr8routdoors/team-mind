@@ -466,7 +466,7 @@ class IngestionPipeline:
                 continue
             if isinstance(outcome, BaseException):
                 raise outcome
-            for event in outcome or []:
+            for event in outcome or []:  # A plugin may return None for nothing.
                 bundle.events.append(event)
                 stored.update(event.uris)
 

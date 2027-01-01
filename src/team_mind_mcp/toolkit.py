@@ -153,7 +153,8 @@ def write_record(
     of them, while the raw-ingestion path (e.g. MarkdownPlugin) passes real
     values so rows stay current for scoped retrieval and version checks.
 
-    ``storage`` is the bundle's. The pipeline always sets it, so None is an error.
+    ``storage`` is None in a pipeline that was built without one. Then there is
+    nowhere to write to, and that raises :class:`RuntimeError`.
     """
     # 1. VALIDATION — always, before any write.
     errors = validate_record(payload, spec.schema)

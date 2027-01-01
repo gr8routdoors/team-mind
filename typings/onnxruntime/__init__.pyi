@@ -1,4 +1,4 @@
-"""The part of ONNX Runtime that Team Mind uses. The package has no type information."""
+"""The part of ONNX Runtime that Team Mind uses. The package declares no types."""
 
 from collections.abc import Mapping, Sequence
 
