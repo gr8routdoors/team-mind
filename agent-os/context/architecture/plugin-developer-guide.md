@@ -1268,8 +1268,9 @@ with bundle.storage.transaction():
 
     old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
     for segment_id, match in zip(segment_ids, match_pieces(old_chunks, chunks)):
-        if match is not None and old_segments[match]["feedback"]:
-            bundle.storage.restore_feedback(segment_id, old_segments[match]["feedback"])
+        feedback = None if match is None else old_segments[match]["feedback"]
+        if feedback:
+            bundle.storage.restore_feedback(segment_id, feedback)
 ```
 
 `match_pieces` finds a piece with the same text wherever it moved to. An edited one is the old piece that it has the most words in common with, if that is at least half of them. A piece that was rewritten further counts as new. When a piece was split, its feedback goes to the part that shares the most words with it.
