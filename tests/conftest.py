@@ -29,13 +29,17 @@ def isolated_home(
     command line as well as tests that call the code directly.
     """
     home = tmp_path_factory.mktemp("home")
-    # uv keeps its downloads under the home folder; keep using the real cache.
+    # uv, the search model and Pyright keep downloads under the home folder. Point
+    # them at the real ones, so that no test downloads them again.
     cache_root = Path(os.environ.get("XDG_CACHE_HOME") or REAL_HOME / ".cache")
-    if "UV_CACHE_DIR" not in os.environ:
-        monkeypatch.setenv("UV_CACHE_DIR", str(cache_root / "uv"))
-    # The same goes for the real search model, in the tests that use it.
-    if "HF_HOME" not in os.environ:
-        monkeypatch.setenv("HF_HOME", str(cache_root / "huggingface"))
+    downloads = {
+        "UV_CACHE_DIR": cache_root / "uv",
+        "HF_HOME": cache_root / "huggingface",
+        "PYRIGHT_PYTHON_CACHE_DIR": cache_root,
+    }
+    for name, folder in downloads.items():
+        if name not in os.environ:
+            monkeypatch.setenv(name, str(folder))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("TEAM_MIND_DB_PATH", raising=False)

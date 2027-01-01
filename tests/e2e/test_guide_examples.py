@@ -1,14 +1,16 @@
 """The examples in the plugin developer guide, run as they are printed there.
 
-Each whole plugin is put in a module of its own and added to the real server. What
-the guide leaves to the reader, such as fetching a file, is filled in by a subclass.
-Examples of a few lines are only checked for their syntax.
+Each whole plugin passes the checks that Team Mind's own code passes, and is added to
+the real server. Examples of a few lines are only checked for their syntax.
 
 Roadmap item: plugin developer guide.
 """
 
+import json
 import os
 import re
+import subprocess
+import sys
 import textwrap
 from collections.abc import Callable
 from dataclasses import replace
@@ -18,48 +20,22 @@ from typing import Any, TypeAlias
 import pytest
 from installation import Client, TeamMind
 
-GUIDE = Path(__file__).parents[2] / (
-    "agent-os/context/architecture/plugin-developer-guide.md"
-)
-READERS_PART = '''
-from pathlib import Path
-from urllib.request import urlopen
+PROJECT = Path(__file__).parents[2]
+GUIDE = PROJECT / "agent-os/context/architecture/plugin-developer-guide.md"
 
+# The audit that the guide leaves to the reader: it writes down what to audit.
+AUDIT = """
 
-class Finished({plugin}):
-    """The example, with the methods that the guide leaves to the reader."""
-
-    def _is_relevant(self, uri):
-        return uri.endswith(".md")
-
-    def _fetch(self, uri):
-        return urlopen(uri).read().decode()
-
-    async def _run_audit(self, *what):
-        with Path({log!r}).open("a") as log:
-            log.write(repr(what) + "\\n")
-'''
-
-# What the guide's example of a tool with storage leaves out.
-TOOL_IMPORTS = """
-from mcp.types import TextContent, Tool
-from team_mind_mcp.plugins import ToolProvider
-
-
-"""
-TOOL_REPLY = """\
-        return [TextContent(type="text", text=results[0]["metadata"]["chunk"])]
-
-    name = "tool_with_storage"
-
-    def get_tools(self):
-        schema = {"type": "object", "properties": {}}
-        return [Tool(name="read_records", description="", inputSchema=schema)]
+class Auditor(AuditPlugin):
+    async def _run_audit(self, uris):
+        with open({log!r}, "a") as log:
+            log.write(repr(uris) + "\\n")
 """
 
 # What the guide's examples for segments stand in: a plugin that stores each line.
 SEGMENTS_PLUGIN = """
 from team_mind_mcp.embedding import content_hash
+from team_mind_mcp.file_uris import path_from_uri
 from team_mind_mcp.plugins import IngestionEvent, IngestProcessor, RecordTypeSpec
 
 
@@ -81,7 +57,7 @@ class Notebook(IngestProcessor):
 
     async def process_bundle(self, bundle):
         for uri in bundle.uris:
-            content = self._fetch(uri)
+            content = path_from_uri(uri).read_text()
             source_hash = content_hash(content)
             chunks = content.splitlines()
 """
@@ -110,43 +86,52 @@ def all_examples(text: str | None = None) -> list[str]:
     return re.findall(r"^```python\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
 
 
-@pytest.fixture
-def log(tmp_path: Path) -> Path:
-    path = tmp_path / "audits.txt"
-    path.touch()
-    return path
+def whole_plugins() -> list[str]:
+    """The examples that hold a whole plugin, with everything it imports."""
+    return [
+        code
+        for code in all_examples()
+        if re.search(r"^from .*^class ", code, re.MULTILINE | re.DOTALL)
+    ]
 
 
-def audits(log: Path) -> str:
-    """What the finished audit example wrote down."""
-    return log.read_text()
-
-
-# Takes an example and the name of its plugin, and returns an installation with it.
-AddExample: TypeAlias = Callable[[str, str], TeamMind]
+# Takes the code of an example, and returns an installation that can import it.
+AddExample: TypeAlias = Callable[[str], TeamMind]
 
 
 @pytest.fixture
-def add_example(team_mind: TeamMind, tmp_path: Path, log: Path) -> AddExample:
+def add_example(team_mind: TeamMind, tmp_path: Path) -> AddExample:
     """Put an example in the module ``guide_example``, which the server can import."""
     folder = tmp_path / "guide"
     folder.mkdir()
 
-    def add(code: str, plugin: str) -> TeamMind:
-        readers_part = READERS_PART.format(plugin=plugin, log=str(log))
-        (folder / "guide_example.py").write_text(code + readers_part)
+    def add(code: str) -> TeamMind:
+        (folder / "guide_example.py").write_text(code)
         python_path = os.pathsep.join([str(folder), team_mind.env["PYTHONPATH"]])
         return replace(team_mind, env={**team_mind.env, "PYTHONPATH": python_path})
 
     return add
 
 
-async def register(client: Client, **options: Any) -> None:
-    """Add the finished example to the running server."""
+async def register(client: Client, plugin: str, **options: Any) -> None:
+    """Add a plugin of the example to the running server."""
     reply = await client.call(
-        "register_plugin", module_path="guide_example.Finished", **options
+        "register_plugin", module_path=f"guide_example.{plugin}", **options
     )
     assert not reply.is_error, reply.text
+
+
+def run_check(*command: str, code: str = "") -> None:
+    """Run one of the tools that check the code, and expect no complaints."""
+    checked = subprocess.run(
+        [sys.executable, "-m", *command],
+        input=code,
+        capture_output=True,
+        text=True,
+        cwd=PROJECT,
+        check=False,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 def test_every_python_example_is_valid_python() -> None:
@@ -161,18 +146,43 @@ def test_every_python_example_is_valid_python() -> None:
         compile(method + "\n    pass", "guide", "exec")
 
 
+@pytest.mark.parametrize("ruff_check", [["check"], ["format", "--diff"]])
+def test_the_whole_plugins_are_as_tidy_as_our_own_code(ruff_check: list[str]) -> None:
+    # Given the examples that hold a whole plugin
+    plugins = whole_plugins()
+    assert len(plugins) > 5
+
+    # When each is checked as a file of this project
+    # Then Ruff has nothing to say
+    for number, code in enumerate(plugins):
+        file = f"src/example_{number}.py"
+        run_check("ruff", *ruff_check, "--stdin-filename", file, "-", code=code)
+
+
+def test_the_whole_plugins_have_strict_types(tmp_path: Path) -> None:
+    # Given the examples that hold a whole plugin
+    for number, code in enumerate(whole_plugins()):
+        (tmp_path / f"example_{number}.py").write_text(code)
+    settings = {"typeCheckingMode": "strict", "extraPaths": [str(PROJECT / "src")]}
+    (tmp_path / "pyrightconfig.json").write_text(json.dumps(settings))
+
+    # When their types are checked
+    # Then Pyright has nothing to say
+    run_check("pyright", "--project", str(tmp_path), "--pythonpath", sys.executable)
+
+
 async def test_the_tool_example_answers_calls(add_example: AddExample) -> None:
     # Given the example of a plugin with a tool
     [code, _judged_by_item] = examples("ToolProvider")
-    team_mind = add_example(code, "MyPlugin")
+    team_mind = add_example(code)
 
     async with team_mind.server() as client:
         # When it is added and its tool is called
-        await register(client)
+        await register(client, "MyPlugin")
         reply = await client.call("my_tool", query="anything")
 
         # Then it answers, and its record type can be discovered
-        assert reply.text == "result"
+        assert reply.text == "You asked: anything"
         listed = await client.call("list_record_types")
         assert "my_data_type" in listed.text
 
@@ -180,21 +190,20 @@ async def test_the_tool_example_answers_calls(add_example: AddExample) -> None:
 async def test_the_storage_example_reads_what_is_stored(
     add_example: AddExample, notes: Path
 ) -> None:
-    # Given the example of a tool that keeps the storage, finished with a reply
-    [code] = [each for each in all_examples() if "class MyToolPlugin" in each]
-    code = f"{TOOL_IMPORTS}{code}".replace("        ...\n", TOOL_REPLY)
-    team_mind = add_example(code, "MyToolPlugin")
+    # Given the example of a tool that keeps the storage
+    [code] = examples("Tenant Transparency")
+    team_mind = add_example(code)
     (notes / "keys.md").write_text("Rotate the keys")
 
     async with team_mind.server() as client:
-        await register(client)
+        await register(client, "MyToolPlugin")
         await client.ingest(notes / "keys.md")
 
         # When its tool is called
-        reply = await client.call("read_records")
+        reply = await client.call("list_top_uris")
 
         # Then it finds the record
-        assert reply.text == "Rotate the keys"
+        assert reply.text.startswith((notes / "keys.md").as_uri())
 
 
 async def test_the_processor_example_stores_files(
@@ -202,11 +211,11 @@ async def test_the_processor_example_stores_files(
 ) -> None:
     # Given the example of a processor, and a file for it
     [code] = examples("IngestProcessor")
-    team_mind = add_example(code, "MyIngestionPlugin")
+    team_mind = add_example(code)
     (notes / "keys.md").write_text("Rotate the keys")
 
     async with team_mind.server() as client:
-        await register(client, semantic_types=["*"])
+        await register(client, "MyIngestionPlugin", semantic_types=["*"])
 
         # When a file and a text are ingested
         await client.ingest(notes / "keys.md")
@@ -237,12 +246,12 @@ async def test_the_reliability_example_seeds_the_score(
 ) -> None:
     # Given the example of a processor that declares a reliability
     [code] = examples("How to implement it in your plugin")
-    team_mind = add_example(code, "MyPlugin")
+    team_mind = add_example(code)
     for name in ("keys.md", "whales.md"):
         (notes / name).write_text(name)
 
     async with team_mind.server() as client:
-        await register(client, semantic_types=["*"])
+        await register(client, "MyPlugin", semantic_types=["*"])
 
         # When one file is ingested as it is, and one with a reliability
         await client.ingest(notes / "keys.md")
@@ -254,30 +263,43 @@ async def test_the_reliability_example_seeds_the_score(
         assert scores == {"keys.md": 0.7, "whales.md": 0.9}
 
 
+async def test_the_observer_example_can_be_added(add_example: AddExample) -> None:
+    # Given the example of an observer
+    [code, _event] = examples("IngestObserver")
+    team_mind = add_example(code)
+
+    # When it is added to the server
+    # Then it is accepted
+    async with team_mind.server() as client:
+        await register(client, "AuditPlugin")
+
+
 @pytest.mark.parametrize(
     ("semantic_type", "is_heard"), [("architecture_docs", True), ("recipes", False)]
 )
 async def test_the_filter_example_hears_only_its_events(
     add_example: AddExample,
     notes: Path,
-    log: Path,
+    tmp_path: Path,
     semantic_type: str,
     *,
     is_heard: bool,
 ) -> None:
     # Given the example of an observer with an event filter
     [code] = examples("Event subscriptions for observers")
-    team_mind = add_example(code, "AuditPlugin")
+    log = tmp_path / "audits.txt"
+    log.touch()
+    team_mind = add_example(code + AUDIT.format(log=str(log)))
     (notes / "keys.md").write_text("Rotate the keys")
 
     async with team_mind.server() as client:
-        await register(client)
+        await register(client, "Auditor")
 
         # When a file of some semantic type is ingested
         await client.ingest(notes / "keys.md", semantic_types=[semantic_type])
 
     # Then the observer acts only on the type that it asks for
-    assert ("keys.md" in audits(log)) == is_heard
+    assert ("keys.md" in log.read_text()) == is_heard
 
 
 async def test_the_segment_examples_keep_feedback_through_an_edit(
@@ -289,10 +311,10 @@ async def test_the_segment_examples_keep_feedback_through_an_edit(
     before, after = keep_feedback.split("    ...\n")
     whole_step = before + textwrap.indent(write_source, "    ") + after
     code = SEGMENTS_PLUGIN + textwrap.indent(whole_step, " " * 12) + SEGMENTS_EVENTS
-    team_mind = add_example(code, "Notebook")
+    team_mind = add_example(code)
 
     async with team_mind.server() as client:
-        await register(client, semantic_types=["*"])
+        await register(client, "Notebook", semantic_types=["*"])
 
         # And a file with a rated line and a hidden one
         (notes / "log.md").write_text("Rotate the keys\nEat the lunch")

@@ -28,6 +28,7 @@ This project uses pure **`pytest`** as the primary testing framework. We reject 
 
 ### End-to-End Tests (`tests/e2e/`)
 - Each test starts the real command line or the real server in a temporary folder and uses it as a person or an MCP client would. None of them import Team Mind's own classes; the sample plugins in `tests/e2e/plugins/` use only what the plugin developer guide documents.
+- The plugin developer guide's examples run there too (`test_guide_examples.py`). Those that hold a whole plugin must also pass Ruff and strict Pyright, like the project's own code.
 - **A roadmap item counts as complete only when one of these tests proves it.** Each file names the roadmap items it covers.
 - **Known gaps:** a test for something Team Mind promises but does not do yet carries `@known_gap("...")`. The run still passes while the gap is open, and fails as soon as the test starts passing. Remove the mark in the same pull request as the fix. List the open gaps with `uv run pytest tests/e2e -rx`.
 
