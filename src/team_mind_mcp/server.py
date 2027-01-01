@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, best_match
@@ -66,7 +66,7 @@ class ToolProvider(ABC):
     """
 
     # Tool name -> the arguments whose items it judges.
-    lists_judged_by_item: Mapping[str, Set[str]] = {}
+    lists_judged_by_item: ClassVar[Mapping[str, Set[str]]] = {}
 
     @property
     @abstractmethod
@@ -121,7 +121,7 @@ class IngestProcessor(ABC):
         return []
 
     async def process_bundle(self, bundle: Any) -> list:
-        """Store what the bundle names, and return an IngestionEvent for what is new.
+        """Store what the bundle names, and return events for what was written.
 
         Override to store something: by default, nothing is.
         """

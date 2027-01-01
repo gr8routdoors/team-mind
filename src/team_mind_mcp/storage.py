@@ -19,9 +19,6 @@ _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 # the pipeline; a plugin that keeps a text itself uses ``local_payload``.
 SENT_TEXT = "_sent_text"
 
-# sqlite3 takes this by position only, where a bare True says little.
-_ALLOW = True
-
 # Another program, such as the command line, may be writing a large document.
 _SECONDS_TO_WAIT_FOR_LOCK = 10
 
@@ -79,7 +76,8 @@ class StorageAdapter:
         # Otherwise a transaction that outgrows SQLite's cache locks out every other
         # program that wants to read, until it ends.
         conn.execute("PRAGMA cache_spill = OFF")
-        conn.enable_load_extension(_ALLOW)
+        allow = True  # It is taken by position only.
+        conn.enable_load_extension(allow)
         try:
             sqlite_vec.load(conn)
         except Exception as e:
@@ -313,8 +311,7 @@ class StorageAdapter:
         with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, "
-                "content_hash, "
-                "plugin_version, semantic_type, media_type, parent_id) "
+                "content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) RETURNING id",
                 (
                     uri,
@@ -619,8 +616,7 @@ class StorageAdapter:
         with self.transaction():
             cursor = self._conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, "
-                "content_hash, "
-                "plugin_version, semantic_type, media_type, parent_id) "
+                "content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 (
                     uri,

@@ -1,4 +1,5 @@
 import json
+from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -59,7 +60,7 @@ class _RequestedItems:
 class IngestionPlugin(ToolProvider):
     """Exposes the internal ingestion loop to external MCP Clients."""
 
-    lists_judged_by_item: ClassVar = {
+    lists_judged_by_item: ClassVar[Mapping[str, Set[str]]] = {
         "ingest_documents": {"uris", "documents"},
         "submit_structured": {"records"},
     }
