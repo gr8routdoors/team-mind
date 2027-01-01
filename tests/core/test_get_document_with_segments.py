@@ -137,38 +137,3 @@ def test_an_unknown_document_is_an_error(storage: StorageAdapter) -> None:
     """STORY-005 / AC-006: An unknown id is an error"""
     with pytest.raises(ValueError, match="No document with id=9999"):
         storage.get_document_with_segments(9999)
-
-
-def test_the_scores_of_the_segments_are_combined(
-    storage: StorageAdapter, document: Document
-) -> None:
-    """
-    STORY-006 / AC-001: The answer names the document and has each combined score
-    STORY-006 / AC-002: their average
-    STORY-006 / AC-003: how many there are
-    STORY-006 / AC-004: the lowest and the highest
-    STORY-006 / AC-006: and a hidden segment counts for none of these
-    """
-    # Given a document with segments that score 4 and 1, and hidden ones beyond that
-    # When their scores are combined, then only those two count
-    assert storage.get_parent_aggregate_score(document.parent) == {
-        "parent_id": document.parent,
-        "aggregate_score": 2.5,
-        "segment_count": 2,
-        "min_score": 1.0,
-        "max_score": 4.0,
-    }
-
-
-@nothing_to_show
-def test_without_segments_there_is_no_combined_score(
-    storage: StorageAdapter, without_segments: int
-) -> None:
-    """STORY-006 / AC-005: No segments, or only hidden ones, have no score"""
-    assert storage.get_parent_aggregate_score(without_segments) == {
-        "parent_id": without_segments,
-        "aggregate_score": None,
-        "segment_count": 0,
-        "min_score": None,
-        "max_score": None,
-    }

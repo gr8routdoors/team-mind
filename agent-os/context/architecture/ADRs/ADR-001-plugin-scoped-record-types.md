@@ -105,6 +105,6 @@ See SPEC-002 for full stories and acceptance criteria. Key files affected:
 |------|--------|
 | `plugins.py` | `RecordTypeSpec` dataclass, `record_types` property on base classes |
 | `registry.py` | Catalog methods on `PluginRegistry` |
-| `storage.py` | `plugin`/`record_type` columns, indexes, updated `save_payload` and `retrieve_by_vector_similarity` signatures |
+| `storage/` | `plugin`/`record_type` columns, indexes, updated `save_payload` and `retrieve_by_vector_similarity` signatures |
 | `markdown.py` | Declare `markdown_chunk` record type, pass plugin/record type on save, accept filters on `semantic_search` |
 | New: `discovery.py` | `RecordTypeDiscoveryPlugin` exposing `list_record_types` MCP tool |

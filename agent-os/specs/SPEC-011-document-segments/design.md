@@ -23,7 +23,6 @@ Adds a `parent_id` column to the `documents` table, enabling formal parent-child
 | StorageAdapter.retrieve_by_vector_similarity | Storage | **Extended** — `parent_id` in result dicts. |
 | StorageAdapter.retrieve_by_weight | Storage | **Extended** — `parent_id` in result dicts. |
 | StorageAdapter.get_document_with_segments | Storage | **New** — Navigate parent/sibling relationships. |
-| StorageAdapter.get_parent_aggregate_score | Storage | **New** — Computed AVG of children's scores. |
 | StorageAdapter.delete_by_uri | Storage | **Extended** — Cascade delete children when deleting parent. |
 | StorageAdapter.delete_by_id | Storage | **New** — Delete a single document by ID, cascade if parent. |
 | MarkdownPlugin | Plugin | **Updated** — Creates parent per source file, segments per paragraph. |
@@ -193,37 +192,11 @@ Implementation:
 
 Note: `retrieve_by_vector_similarity` and `retrieve_by_weight` return results ranked by relevance/weight scores, not by segment position. Segment ordering only applies to `get_document_with_segments`, which is the document reconstruction path.
 
-### StorageAdapter.get_parent_aggregate_score
+### The combined score of a parent
 
-```python
-def get_parent_aggregate_score(self, parent_id: int) -> dict:
-    """Compute aggregate score for a parent from its children's weights.
+`get_document_with_segments` gives the parent an `aggregate_score`, the average of its segments' scores, and a `segment_count`. Tombstoned segments count for neither. Without any other segments, the score is `None` and the count is 0.
 
-    Returns:
-        {
-            "parent_id": 42,
-            "aggregate_score": 2.8,
-            "segment_count": 5,
-            "min_score": -1.0,
-            "max_score": 4.5,
-        }
-    """
-```
-
-SQL:
-```sql
-SELECT
-    COUNT(s.id) AS segment_count,
-    AVG(w.usage_score) AS aggregate_score,
-    MIN(w.usage_score) AS min_score,
-    MAX(w.usage_score) AS max_score
-FROM documents s
-JOIN doc_weights w ON s.id = w.doc_id
-WHERE s.parent_id = ?
-  AND COALESCE(w.tombstoned, 0) = 0
-```
-
-Returns `aggregate_score = None` and `segment_count = 0` if the parent has no non-tombstoned children.
+The separate call `get_parent_aggregate_score`, which also gave the lowest and the highest score, was removed with SPEC-013, because nothing in Team Mind used it.
 
 ### StorageAdapter.delete_by_uri extension — cascade delete
 
@@ -415,9 +388,9 @@ These are corrected as part of STORY-009 alongside the new segment documentation
 - *Stories:* STORY-005
 
 ### Task 6: Aggregate Parent Scoring
-- Implement `get_parent_aggregate_score()`.
+- Compute the combined score of a parent from its segments.
 - AVG of non-tombstoned children's usage_score.
-- Returns count, min, max alongside aggregate.
+- Returns the count alongside it.
 - *Stories:* STORY-006
 
 ### Task 7: Delete Operations

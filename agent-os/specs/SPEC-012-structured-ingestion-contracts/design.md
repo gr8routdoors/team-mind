@@ -164,7 +164,7 @@ A small adjacent capability: let a caller supply text inline instead of a URL. `
 
 1. `reliability_hint` (caller) → 2. `spec.default_reliability` → 3. `0.0` (platform).
 
-The resolved value is passed as `initial_score` on insert, seeding `doc_weights.usage_score`, which feeds ranking (`WEIGHT_INFLUENCE`). Effect: a high-confidence pushed fact ranks up immediately. No new machinery — a passthrough to SPEC-007.
+The resolved value is passed as `initial_score` on insert, seeding `doc_weights.usage_score`, which feeds ranking (`SCORE_INFLUENCE`). Effect: a high-confidence pushed fact ranks up immediately. No new machinery — a passthrough to SPEC-007.
 
 ## Storage & Serialization — `metadata` is 1:1 with the payload
 

@@ -236,7 +236,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `src/team_mind_mcp/server.py` | `MCPGateway` |
 | `src/team_mind_mcp/ingestion.py` | `IngestionPipeline` |
 | `src/team_mind_mcp/sources.py` | `find_sources` (folders into files, and which addresses can be used), `read_source` |
-| `src/team_mind_mcp/storage.py` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
+| `src/team_mind_mcp/storage/` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
 | `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite` with the `registered_plugins` table, LRU adapter cache, scatter-gather |
 | `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `load_plugin`, `load_persisted_plugins`; operates on the `registered_plugins` table in `system.sqlite` via `TenantStorageManager` |
 | `src/team_mind_mcp/markdown.py` | `MarkdownPlugin` (ToolProvider + IngestProcessor); uses `bundle.storage` in `process_bundle` |

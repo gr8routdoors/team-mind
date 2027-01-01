@@ -1,6 +1,6 @@
 # ADR-012: Storage Interface
 
-**Status:** Proposed
+**Status:** Agreed (January 1, 2027), being built
 **Date:** 2027-01-01
 **Spec:** SPEC-013 (Storage Interface)
 **See also:** [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md), [ADR-004: Idempotent Ingestion](ADR-004-idempotent-ingestion.md), [ADR-010: Tenant Sharding](ADR-010-tenant-sharding.md), [ADR-011: Structured Ingestion Contracts](ADR-011-structured-ingestion-contracts.md)

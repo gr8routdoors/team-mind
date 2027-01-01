@@ -35,7 +35,9 @@ def connections(monkeypatch: pytest.MonkeyPatch) -> list[sqlite3.Connection]:
 @pytest.fixture
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make a storage that is opened from now on fail where it would wait."""
-    monkeypatch.setattr("team_mind_mcp.storage._SECONDS_TO_WAIT_FOR_LOCK", 0)
+    monkeypatch.setattr(
+        "team_mind_mcp.storage.sqlite.setup._SECONDS_TO_WAIT_FOR_LOCK", 0
+    )
 
 
 @pytest.fixture
