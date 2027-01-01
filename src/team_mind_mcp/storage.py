@@ -5,12 +5,14 @@ import sqlite3
 import struct
 import time
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
+from typing import TypeAlias, TypedDict
 
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
+from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
 
 _SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -26,8 +28,121 @@ _SECONDS_TO_WAIT_FOR_LOCK = 10
 _SECONDS_BEFORE_A_PAUSE = 0.2
 _SECONDS_OF_A_PAUSE = 0.12
 
+# The metadata fields that a record needs, each with its exact value.
+MetadataFilters: TypeAlias = Mapping[str, str | float | bool]
 
-def _metadata_condition(key: str, value: str | float) -> tuple[str, list]:
+
+class ExistingDocument(TypedDict):
+    """Which version of its source a stored document was made from, and by what."""
+
+    id: int
+    content_hash: str | None
+    plugin_version: str | None
+
+
+class StoredRecord(TypedDict):
+    """A record as its plugin wrote it."""
+
+    id: int
+    metadata: JsonObject
+
+
+class SearchHit(TypedDict):
+    """A record that a search found."""
+
+    id: int
+    uri: str
+    plugin: str
+    record_type: str
+    metadata: JsonObject
+    usage_score: float
+    parent_id: int | None
+
+
+class SimilarityHit(SearchHit):
+    """A record that is close to what was searched for. A lower rank is better."""
+
+    score: float
+    final_rank: float
+
+
+class WeightHit(SearchHit):
+    """A record found by its score alone. A higher rank is better."""
+
+    weight_rank: float
+
+
+class RecordFeedback(TypedDict):
+    """What all the feedback on a record comes to."""
+
+    doc_id: int
+    usage_score: float
+    signal_count: int
+    tombstoned: bool
+    last_accessed: str | None
+
+
+class FeedbackLogEntry(TypedDict):
+    """One feedback call; see :meth:`StorageAdapter.read_feedback_log`."""
+
+    doc_id: int
+    uri: str
+    plugin: str
+    record_type: str
+    signal: int
+    tombstone: bool | None
+    reason: str | None
+    created_at: str
+
+
+class SegmentFeedback(TypedDict):
+    """A segment's content, with its feedback if it was ever rated or hidden."""
+
+    metadata: JsonObject
+    feedback: RecordFeedback | None
+
+
+class ParentDocument(TypedDict):
+    """A whole document, with the average score of its segments if it has any."""
+
+    id: int
+    uri: str
+    plugin: str
+    record_type: str
+    metadata: JsonObject
+    aggregate_score: float | None
+    segment_count: int
+    tombstoned: bool
+
+
+class Segment(TypedDict):
+    """A part of a document that is found and rated by itself."""
+
+    id: int
+    uri: str
+    record_type: str
+    metadata: JsonObject
+    usage_score: float
+
+
+class DocumentWithSegments(TypedDict):
+    """A document and its segments in order, without the hidden ones."""
+
+    parent: ParentDocument
+    segments: list[Segment]
+
+
+class AggregateScore(TypedDict):
+    """The scores of a document's segments. Without segments there are none."""
+
+    parent_id: int
+    aggregate_score: float | None
+    segment_count: int
+    min_score: float | None
+    max_score: float | None
+
+
+def _metadata_condition(key: str, value: str | float) -> tuple[str, list[str | float]]:
     """The SQL condition, and its parameters, for a metadata field to be a value.
 
     SQLite has no booleans and reads a list as text, so the type is compared too.
@@ -67,9 +182,20 @@ class StorageAdapter:
 
     def __init__(self, db_path: str):
         self.db_path = db_path
-        self._conn = None
+        self._conn: sqlite3.Connection | None = None
         self._in_step = False
         self._seconds_written = 0.0
+
+    @property
+    def _connection(self) -> sqlite3.Connection:
+        """The open database.
+
+        Raises:
+            RuntimeError: It isn't open.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database not initialized")
+        return self._conn
 
     def _get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=_SECONDS_TO_WAIT_FOR_LOCK)
@@ -87,7 +213,7 @@ class StorageAdapter:
             ) from e
         return conn
 
-    def initialize(self):
+    def initialize(self) -> None:
         """Creates required tables and checks for sqlite-vec extension."""
         self._conn = self._get_connection()
 
@@ -236,7 +362,7 @@ class StorageAdapter:
                 self.mark_vectors_current()
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Generator[None]:
         """Make the writes inside the block one step: all of them, or none.
 
         Every write method uses this, and a block inside another one belongs to
@@ -245,14 +371,13 @@ class StorageAdapter:
         Don't ``await`` inside the block. Other work would run in the meantime,
         and its writes would become part of this step.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         if not self._in_step:
-            with self._conn:
+            with conn:
                 # Taking the write lock at once makes another program's write wait
                 # its turn, where a later upgrade of the lock could fail.
-                self._conn.execute("BEGIN IMMEDIATE")
+                conn.execute("BEGIN IMMEDIATE")
                 self._in_step = True
                 started = time.monotonic()
                 try:
@@ -264,15 +389,15 @@ class StorageAdapter:
             return
 
         self._require_open_step()
-        self._conn.execute("SAVEPOINT inner_step")
+        conn.execute("SAVEPOINT inner_step")
         try:
             yield
         except BaseException:
-            if self._conn.in_transaction:
-                self._conn.execute("ROLLBACK TO inner_step")
-                self._conn.execute("RELEASE inner_step")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK TO inner_step")
+                conn.execute("RELEASE inner_step")
             raise
-        self._conn.execute("RELEASE inner_step")
+        conn.execute("RELEASE inner_step")
 
     async def let_others_write(self) -> None:
         """Give other work a turn; call it after each source of a large batch.
@@ -287,7 +412,7 @@ class StorageAdapter:
 
     def _require_open_step(self) -> None:
         """Refuse to go on once SQLite has undone the step, as a full disk makes it."""
-        if not self._conn.in_transaction:
+        if not self._connection.in_transaction:
             raise sqlite3.OperationalError("an earlier error undid this whole step")
 
     def save_parent(
@@ -295,7 +420,7 @@ class StorageAdapter:
         uri: str,
         plugin: str,
         record_type: str,
-        metadata: dict | None = None,
+        metadata: JsonObject | None = None,
         content_hash: str | None = None,
         plugin_version: str = "0.0.0",
         semantic_type: str = "",
@@ -305,11 +430,9 @@ class StorageAdapter:
 
         Returns the document ID for child segments to reference via parent_id.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
 
         with self.transaction():
-            cursor = self._conn.execute(
+            cursor = self._connection.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, "
                 "content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) RETURNING id",
@@ -331,8 +454,8 @@ class StorageAdapter:
     def save_payload(
         self,
         uri: str,
-        metadata: dict,
-        vector: list[float],
+        metadata: JsonObject,
+        vector: Sequence[float],
         plugin: str,
         record_type: str,
         parent_id: int | None = None,
@@ -344,18 +467,17 @@ class StorageAdapter:
         initial_score: float = 0.0,
     ) -> int:
         """Saves a document, its embedding vector, and initializes its weight row."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         if parent_id is not None:
-            row = self._conn.execute(
+            row = conn.execute(
                 "SELECT id FROM documents WHERE id = ?", (parent_id,)
             ).fetchone()
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
         with self.transaction():
-            cursor = self._conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, "
                 "content_hash, plugin_version, semantic_type, media_type, "
                 "parent_id) "
@@ -375,13 +497,13 @@ class StorageAdapter:
             doc_id = cursor.fetchone()[0]
 
             vec_bytes = struct.pack(f"{len(vector)}f", *vector)
-            self._conn.execute(
+            conn.execute(
                 "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
                 (doc_id, vec_bytes),
             )
 
             # Auto-create weight row
-            self._conn.execute(
+            conn.execute(
                 (
                     "INSERT INTO doc_weights (doc_id, usage_score, "
                     "decay_half_life_days) VALUES (?, ?, ?)"
@@ -396,7 +518,7 @@ class StorageAdapter:
     def _update_document_row(
         self,
         doc_id: int,
-        metadata: dict,
+        metadata: JsonObject,
         *,
         content_hash: str | None,
         plugin_version: str | None,
@@ -411,20 +533,19 @@ class StorageAdapter:
         ``local_payload``. If the row becomes a segment, the text moves to a document
         that isn't one. An envelope field given as None keeps its stored value.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
         if parent_id == doc_id:
             raise ValueError(f"Document id={doc_id} cannot be its own parent")
 
         required_ids = [doc_id] if parent_id is None else [doc_id, parent_id]
         for required_id in required_ids:
-            row = self._conn.execute(
+            row = conn.execute(
                 "SELECT id FROM documents WHERE id = ?", (required_id,)
             ).fetchone()
             if row is None:
                 raise ValueError(f"No document with id={required_id}")
 
-        uri, plugin, old_parent_id, sent_text, had_its_own = self._conn.execute(
+        uri, plugin, old_parent_id, sent_text, had_its_own = conn.execute(
             "SELECT uri, plugin, parent_id, json_extract(metadata, ?), "
             "json_type(metadata, '$.local_payload') IS 'text' "
             "FROM documents WHERE id = ?",
@@ -435,7 +556,7 @@ class StorageAdapter:
         if sent_text is not None and not (keeps_its_own or becomes_a_segment):
             metadata = {**metadata, SENT_TEXT: sent_text}
 
-        self._conn.execute(
+        conn.execute(
             "UPDATE documents SET metadata = ?, "
             "content_hash = COALESCE(?, content_hash), "
             "plugin_version = COALESCE(?, plugin_version), "
@@ -464,8 +585,8 @@ class StorageAdapter:
     def update_payload(
         self,
         doc_id: int,
-        metadata: dict,
-        vector: list[float],
+        metadata: JsonObject,
+        vector: Sequence[float],
         content_hash: str | None = None,
         plugin_version: str | None = None,
         semantic_type: str | None = None,
@@ -480,9 +601,6 @@ class StorageAdapter:
         so idempotency and version comparisons stay accurate; None leaves the
         stored value as it is. The vector is created if the row had none.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-
         with self.transaction():
             self._update_document_row(
                 doc_id,
@@ -496,23 +614,23 @@ class StorageAdapter:
 
             self._set_vector(doc_id, vector)
 
-    def _set_vector(self, doc_id: int, vector: list[float]) -> None:
+    def _set_vector(self, doc_id: int, vector: Sequence[float]) -> None:
         """Replace a row's vector inside the caller's transaction.
 
         The row may have none yet, when its record type only gained an
         ``embed_source`` after it was written.
         """
         vec_bytes = struct.pack(f"{len(vector)}f", *vector)
-        has_vector = self._conn.execute(
+        has_vector = self._connection.execute(
             "SELECT 1 FROM vec_documents WHERE id = ?", (doc_id,)
         ).fetchone()
         if has_vector:
-            self._conn.execute(
+            self._connection.execute(
                 "UPDATE vec_documents SET embedding = ? WHERE id = ?",
                 (vec_bytes, doc_id),
             )
         else:
-            self._conn.execute(
+            self._connection.execute(
                 "INSERT INTO vec_documents (id, embedding) VALUES (?, ?)",
                 (doc_id, vec_bytes),
             )
@@ -523,24 +641,18 @@ class StorageAdapter:
         SQLite's ``user_version``, a number that each database file has for its
         program to use, holds the ``VECTORS_VERSION`` of the vectors.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        [version] = self._conn.execute("PRAGMA user_version").fetchone()
+        [version] = self._connection.execute("PRAGMA user_version").fetchone()
         return version != VECTORS_VERSION
 
     def mark_vectors_current(self) -> None:
         """Note that every vector is of the current ``VECTORS_VERSION``."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        self._conn.execute(f"PRAGMA user_version = {VECTORS_VERSION:d}")
+        self._connection.execute(f"PRAGMA user_version = {VECTORS_VERSION:d}")
 
     def count_vectors(self) -> Counter[str]:
         """Count the records that have a vector by record type (``plugin:type``)."""
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
         return Counter(
             dict(
-                self._conn.execute(
+                self._connection.execute(
                     "SELECT d.plugin || ':' || d.record_type, COUNT(*) "
                     "FROM vec_documents v JOIN documents d ON d.id = v.id GROUP BY 1"
                 )
@@ -549,14 +661,12 @@ class StorageAdapter:
 
     def read_records(
         self, plugin: str, record_type: str, *, after_id: int, limit: int
-    ) -> list[dict]:
+    ) -> list[StoredRecord]:
         """Read the ``id`` and ``metadata`` of the next records of a type, by id.
 
         Parents aren't among them, since they only hold their segments.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        rows = self._conn.execute(
+        rows = self._connection.execute(
             "SELECT d.id, d.metadata FROM documents d "
             "JOIN doc_weights w ON w.doc_id = d.id "
             "WHERE d.plugin = ? AND d.record_type = ? AND d.id > ? "
@@ -568,7 +678,9 @@ class StorageAdapter:
             for doc_id, metadata in rows
         ]
 
-    def replace_vector(self, doc_id: int, metadata: dict, vector: list[float]) -> None:
+    def replace_vector(
+        self, doc_id: int, metadata: JsonObject, vector: Sequence[float]
+    ) -> None:
         """Replace a record's vector, unless the record has changed or gone.
 
         Args:
@@ -577,7 +689,7 @@ class StorageAdapter:
             vector: The new vector.
         """
         with self.transaction():
-            row = self._conn.execute(
+            row = self._connection.execute(
                 "SELECT metadata FROM documents WHERE id = ?", (doc_id,)
             ).fetchone()
             if row and (json.loads(row[0]) if row[0] else {}) == metadata:
@@ -586,7 +698,7 @@ class StorageAdapter:
     def save_metadata_record(
         self,
         uri: str,
-        metadata: dict,
+        metadata: JsonObject,
         plugin: str,
         record_type: str,
         parent_id: int | None = None,
@@ -603,18 +715,17 @@ class StorageAdapter:
         for record types with no ``embed_source``. The record is still findable
         via metadata search (``json_extract``) and ranked via its weight row.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         if parent_id is not None:
-            row = self._conn.execute(
+            row = conn.execute(
                 "SELECT id FROM documents WHERE id = ?", (parent_id,)
             ).fetchone()
             if row is None:
                 raise ValueError(f"No document with id={parent_id}")
 
         with self.transaction():
-            cursor = self._conn.execute(
+            cursor = conn.execute(
                 "INSERT INTO documents (uri, plugin, record_type, metadata, "
                 "content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
@@ -633,7 +744,7 @@ class StorageAdapter:
             doc_id = cursor.fetchone()[0]
 
             # Auto-create weight row (no vector row for metadata-only records)
-            self._conn.execute(
+            conn.execute(
                 (
                     "INSERT INTO doc_weights (doc_id, usage_score, "
                     "decay_half_life_days) VALUES (?, ?, ?)"
@@ -648,7 +759,7 @@ class StorageAdapter:
     def update_metadata(
         self,
         doc_id: int,
-        metadata: dict,
+        metadata: JsonObject,
         content_hash: str | None = None,
         plugin_version: str | None = None,
         semantic_type: str | None = None,
@@ -664,9 +775,6 @@ class StorageAdapter:
         stored vector is kept unless ``drop_vector`` is set, which is for a
         record that no longer declares any text to embed.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-
         with self.transaction():
             self._update_document_row(
                 doc_id,
@@ -679,7 +787,9 @@ class StorageAdapter:
             )
 
             if drop_vector:
-                self._conn.execute("DELETE FROM vec_documents WHERE id = ?", (doc_id,))
+                self._connection.execute(
+                    "DELETE FROM vec_documents WHERE id = ?", (doc_id,)
+                )
 
     def set_decay_half_life(self, doc_id: int, days: float | None) -> None:
         """Set how fast a record's score fades; its score and age stay as they are.
@@ -689,7 +799,7 @@ class StorageAdapter:
             days: The half-life in days, or None for a score that doesn't fade.
         """
         with self.transaction():
-            self._conn.execute(
+            self._connection.execute(
                 "UPDATE doc_weights SET decay_half_life_days = ? WHERE doc_id = ?",
                 (days, doc_id),
             )
@@ -705,12 +815,11 @@ class StorageAdapter:
         The segments of a parent go with it. Returns how many records were deleted,
         segments included.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         with self.transaction():
             # Find all matching doc IDs
-            cursor = self._conn.execute(
+            cursor = conn.execute(
                 "SELECT id, parent_id IS NULL "
                 "AND json_type(metadata, '$.local_payload') IS 'text' "
                 "FROM documents WHERE uri = ? AND plugin = ? AND record_type = ?",
@@ -726,7 +835,7 @@ class StorageAdapter:
             # Collect child IDs for any parent documents
             all_ids = list(doc_ids)
             for parent_id in doc_ids:
-                child_cursor = self._conn.execute(
+                child_cursor = conn.execute(
                     "SELECT id FROM documents WHERE parent_id = ?",
                     (parent_id,),
                 )
@@ -736,15 +845,15 @@ class StorageAdapter:
             placeholders = ",".join("?" for _ in all_ids)
 
             # Delete weights, vectors, then documents (children first, then parents)
-            self._conn.execute(
+            conn.execute(
                 f"DELETE FROM doc_weights WHERE doc_id IN ({placeholders})",
                 all_ids,
             )
-            self._conn.execute(
+            conn.execute(
                 f"DELETE FROM vec_documents WHERE id IN ({placeholders})",
                 all_ids,
             )
-            self._conn.execute(
+            conn.execute(
                 f"DELETE FROM documents WHERE id IN ({placeholders})",
                 all_ids,
             )
@@ -762,12 +871,11 @@ class StorageAdapter:
 
         Returns total count of deleted documents. Returns 0 if doc_id not found.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         with self.transaction():
             # Check if the document exists
-            row = self._conn.execute(
+            row = conn.execute(
                 "SELECT uri, plugin, json_extract(metadata, ?), parent_id IS NULL "
                 "AND json_type(metadata, '$.local_payload') IS 'text' "
                 "FROM documents WHERE id = ?",
@@ -778,7 +886,7 @@ class StorageAdapter:
             uri, plugin, sent_text, had_its_own = row
 
             # Find any children of this document
-            child_cursor = self._conn.execute(
+            child_cursor = conn.execute(
                 "SELECT id FROM documents WHERE parent_id = ?", (doc_id,)
             )
             child_ids = [r[0] for r in child_cursor.fetchall()]
@@ -787,15 +895,15 @@ class StorageAdapter:
             placeholders = ",".join("?" for _ in all_ids)
 
             # Delete weights, vectors, then documents
-            self._conn.execute(
+            conn.execute(
                 f"DELETE FROM doc_weights WHERE doc_id IN ({placeholders})",
                 all_ids,
             )
-            self._conn.execute(
+            conn.execute(
                 f"DELETE FROM vec_documents WHERE id IN ({placeholders})",
                 all_ids,
             )
-            self._conn.execute(
+            conn.execute(
                 f"DELETE FROM documents WHERE id IN ({placeholders})",
                 all_ids,
             )
@@ -809,16 +917,14 @@ class StorageAdapter:
         uri: str,
         plugin: str,
         record_type: str,
-    ) -> list[dict]:
+    ) -> list[ExistingDocument]:
         """Look up existing documents for a URI+plugin+record_type combo.
 
         Returns a list of dicts with id, content_hash, and plugin_version
         for each matching row. Used by the pipeline to build IngestionContext.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
 
-        cursor = self._conn.execute(
+        cursor = self._connection.execute(
             "SELECT id, content_hash, plugin_version FROM documents "
             "WHERE uri = ? AND plugin = ? AND record_type = ?",
             (uri, plugin, record_type),
@@ -839,7 +945,7 @@ class StorageAdapter:
         *,
         tombstone: bool | None = None,
         reason: str | None = None,
-    ) -> dict:
+    ) -> RecordFeedback:
         """Apply a feedback signal using cumulative moving average.
 
         Each signal is averaged into usage_score proportionally:
@@ -861,11 +967,10 @@ class StorageAdapter:
         Each call is also kept by itself, with its ``reason``; see
         :meth:`read_feedback_log`.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         with self.transaction():
-            row = self._conn.execute(
+            row = conn.execute(
                 (
                     "SELECT doc_id, usage_score, signal_count, tombstoned FROM "
                     "doc_weights WHERE doc_id = ?"
@@ -887,7 +992,7 @@ class StorageAdapter:
             new_score = max(self.MIN_SIGNAL, min(self.MAX_SIGNAL, new_score))
 
             if tombstone is not None:
-                self._conn.execute(
+                conn.execute(
                     """UPDATE doc_weights
                        SET usage_score = ?, signal_count = ?,
                            last_accessed = datetime('now'), tombstoned = ?
@@ -895,7 +1000,7 @@ class StorageAdapter:
                     (new_score, new_count, 1 if tombstone else 0, doc_id),
                 )
             else:
-                self._conn.execute(
+                conn.execute(
                     """UPDATE doc_weights
                        SET usage_score = ?, signal_count = ?,
                            last_accessed = datetime('now')
@@ -905,7 +1010,7 @@ class StorageAdapter:
 
             self._log_feedback(doc_id, signal, tombstone=tombstone, reason=reason)
 
-            updated = self._conn.execute(
+            updated = conn.execute(
                 (
                     "SELECT usage_score, signal_count, tombstoned, last_accessed FROM "
                     "doc_weights WHERE doc_id = ?"
@@ -928,7 +1033,7 @@ class StorageAdapter:
 
         The URI of a segment can change with every edit of its document.
         """
-        self._conn.execute(
+        self._connection.execute(
             """
             INSERT INTO feedback_log
                 (doc_id, uri, plugin, record_type, signal, tombstone, reason)
@@ -940,7 +1045,7 @@ class StorageAdapter:
             (signal, tombstone, reason or None, doc_id),
         )
 
-    def read_feedback_log(self, uris: list[str], limit: int) -> list[dict]:
+    def read_feedback_log(self, uris: list[str], limit: int) -> list[FeedbackLogEntry]:
         """List the feedback given on a document and its segments, newest first.
 
         Feedback on a record that has been removed since is listed too.
@@ -956,11 +1061,9 @@ class StorageAdapter:
             call didn't hide or show the record), ``reason`` (None if there was
             none) and ``created_at``.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
 
         spellings = ", ".join("?" for _ in uris)
-        rows = self._conn.execute(
+        rows = self._connection.execute(
             f"""
             SELECT doc_id, uri, plugin, record_type, signal, tombstone, reason,
                    created_at
@@ -1001,7 +1104,7 @@ class StorageAdapter:
 
     def read_segment_feedback(
         self, uri: str, plugin: str, record_type: str
-    ) -> list[dict]:
+    ) -> list[SegmentFeedback]:
         """List a source's segments with their feedback, hidden ones included.
 
         For a plugin that is about to replace them; see :meth:`restore_feedback`.
@@ -1015,10 +1118,8 @@ class StorageAdapter:
             Each segment's ``metadata`` and ``feedback``, in order. The feedback of
             a segment that was never rated or hidden is None.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
 
-        rows = self._conn.execute(
+        rows = self._connection.execute(
             """
             SELECT s.id, s.metadata, w.usage_score, w.signal_count, w.tombstoned,
                    w.last_accessed
@@ -1047,7 +1148,7 @@ class StorageAdapter:
             for segment_id, metadata, score, signals, hidden, last_accessed in rows
         ]
 
-    def restore_feedback(self, doc_id: int, feedback: dict) -> None:
+    def restore_feedback(self, doc_id: int, feedback: RecordFeedback) -> None:
         """Give a record the feedback that :meth:`read_segment_feedback` returned.
 
         It replaces the record's starting score, which is already part of it. What
@@ -1056,11 +1157,10 @@ class StorageAdapter:
         Raises:
             ValueError: No record with that id has a weight.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         with self.transaction():
-            updated = self._conn.execute(
+            updated = conn.execute(
                 """
                 UPDATE doc_weights
                 SET usage_score = :usage_score, signal_count = :signal_count,
@@ -1071,7 +1171,7 @@ class StorageAdapter:
             )
             if not updated.rowcount:
                 raise ValueError(f"No weight entry for doc_id={doc_id}")
-            self._conn.execute(
+            conn.execute(
                 """
                 UPDATE feedback_log
                 SET (doc_id, uri) = (
@@ -1087,12 +1187,12 @@ class StorageAdapter:
 
     def retrieve_by_vector_similarity(
         self,
-        target_vector: list[float],
+        target_vector: Sequence[float],
         limit: int = 5,
         plugins: list[str] | None = None,
         record_types: list[str] | None = None,
-        metadata_filters: dict[str, str | float | bool] | None = None,
-    ) -> list[dict]:
+        metadata_filters: MetadataFilters | None = None,
+    ) -> list[SimilarityHit]:
         """Retrieves documents by KNN similarity with composite scoring.
 
         The nearest records that pass the filters are found first, a few times as
@@ -1108,8 +1208,7 @@ class StorageAdapter:
         Raises:
             ValueError: The limit is more than ``MAX_NEIGHBORS``.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
         if limit > self.MAX_NEIGHBORS:
             raise ValueError(
                 f"A search returns at most {self.MAX_NEIGHBORS} records, "
@@ -1128,7 +1227,7 @@ class StorageAdapter:
 
         # Build the query with optional filters
         where_clauses = ["COALESCE(w.tombstoned, 0) = 0"]
-        params: list = [vec_bytes, fetch_k]
+        params: list[bytes | str | float] = [vec_bytes, fetch_k]
 
         if plugins is not None:
             placeholders = ",".join("?" for _ in plugins)
@@ -1178,7 +1277,7 @@ class StorageAdapter:
         """
         params.append(limit)
 
-        cursor = self._conn.execute(query, params)
+        cursor = conn.execute(query, params)
 
         return [
             {
@@ -1200,8 +1299,8 @@ class StorageAdapter:
         limit: int = 5,
         plugins: list[str] | None = None,
         record_types: list[str] | None = None,
-        metadata_filters: dict[str, str | float | bool] | None = None,
-    ) -> list[dict]:
+        metadata_filters: MetadataFilters | None = None,
+    ) -> list[WeightHit]:
         """Retrieves documents ranked by composite weight score (no vector required).
 
         Results are ranked by usage_score * decay descending. Tombstoned
@@ -1212,8 +1311,7 @@ class StorageAdapter:
         of these fields, with values of the same type that are equal. NULL
         metadata rows are excluded when any filter is provided.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         # Short-circuit: explicit empty list means "match nothing"
         if plugins is not None and len(plugins) == 0:
@@ -1222,7 +1320,7 @@ class StorageAdapter:
             return []
 
         where_clauses = ["COALESCE(w.tombstoned, 0) = 0"]
-        params: list = []
+        params: list[str | float] = []
 
         if plugins is not None:
             placeholders = ",".join("?" for _ in plugins)
@@ -1264,7 +1362,7 @@ class StorageAdapter:
             LIMIT ?
         """
 
-        cursor = self._conn.execute(query, params)
+        cursor = conn.execute(query, params)
 
         return [
             {
@@ -1303,14 +1401,13 @@ class StorageAdapter:
             outdated: The copies of an earlier text that are removed, by the plugin
                 that has them. By default, that is every other text.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         if text is None and not self.read_sent_texts(uri):
             return  # Most sources: nothing to remove, so no write lock to wait for.
         with self.transaction():
             # Left to itself, SQLite reads every row of the plugin.
-            stored = self._conn.execute(
+            stored = conn.execute(
                 "SELECT id, json_type(metadata, '$.local_payload') IS 'text' "
                 "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
                 "WHERE uri = ? AND plugin = ? AND parent_id IS NULL "
@@ -1322,7 +1419,7 @@ class StorageAdapter:
             for owner, kept in self.read_sent_texts(uri).items():
                 is_outdated = outdated is None or outdated.get(owner) == kept
                 if kept != text and (owner == plugin or is_outdated):
-                    self._conn.execute(
+                    conn.execute(
                         "UPDATE documents SET metadata = json_remove(metadata, ?1) "
                         "WHERE uri = ?2 AND plugin = ?3 "
                         "AND json_type(metadata, ?1) IS NOT NULL",
@@ -1331,7 +1428,7 @@ class StorageAdapter:
             plugin_keeps_its_own = any(has_payload for _, has_payload in stored)
             if text is None or plugin_keeps_its_own:
                 return
-            self._conn.execute(
+            conn.execute(
                 "UPDATE documents "
                 "SET metadata = json_set(COALESCE(metadata, '{}'), ?, ?) "
                 "WHERE id = ?",
@@ -1358,10 +1455,8 @@ class StorageAdapter:
 
         Plugins only have different ones if they were at work at different times.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
         # Each store of a plugin asks this, so rows are only parsed if they need to be.
-        rows = self._conn.execute(
+        rows = self._connection.execute(
             "SELECT plugin, json_extract(metadata, ?1) FROM documents "
             "WHERE uri = ?2 AND instr(metadata, ?3) "
             "AND json_extract(metadata, ?1) IS NOT NULL",
@@ -1374,17 +1469,15 @@ class StorageAdapter:
 
         A segment's URI finds the document that the segment belongs to.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
 
-        rows = self._conn.execute(
+        rows = self._connection.execute(
             "SELECT DISTINCT COALESCE(parent_id, id) AS root_id "
             "FROM documents WHERE uri = ? ORDER BY root_id",
             (uri,),
         )
         return [row[0] for row in rows]
 
-    def get_document_with_segments(self, doc_id: int) -> dict:
+    def get_document_with_segments(self, doc_id: int) -> DocumentWithSegments:
         """Return a parent document with all its non-tombstoned child segments.
 
         If doc_id is a parent (has children), returns parent metadata + children.
@@ -1394,8 +1487,7 @@ class StorageAdapter:
 
         Raises ValueError if doc_id does not exist.
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
+        conn = self._connection
 
         select_row = """
             SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, d.parent_id,
@@ -1406,7 +1498,7 @@ class StorageAdapter:
         """
 
         # Step 1: Fetch the requested document row
-        row = self._conn.execute(
+        row = conn.execute(
             select_row,
             (doc_id,),
         ).fetchone()
@@ -1422,7 +1514,7 @@ class StorageAdapter:
         if root_id == doc_id:
             root_row = row
         else:
-            root_row = self._conn.execute(
+            root_row = conn.execute(
                 select_row,
                 (root_id,),
             ).fetchone()
@@ -1430,7 +1522,7 @@ class StorageAdapter:
                 raise ValueError(f"No document with id={root_id}")
 
         # Step 4: Fetch non-tombstoned children of root
-        children_cursor = self._conn.execute(
+        children_cursor = conn.execute(
             """
             SELECT d.id, d.uri, d.record_type, d.metadata,
                    COALESCE(w.usage_score, 0.0) AS usage_score
@@ -1444,7 +1536,7 @@ class StorageAdapter:
         )
         children = children_cursor.fetchall()
 
-        segments = [
+        segments: list[Segment] = [
             {
                 "id": c[0],
                 "uri": c[1],
@@ -1463,7 +1555,7 @@ class StorageAdapter:
 
         segment_count = len(segments)
 
-        parent = {
+        parent: ParentDocument = {
             "id": root_row[0],
             "uri": root_row[1],
             "plugin": root_row[2],
@@ -1476,7 +1568,7 @@ class StorageAdapter:
 
         return {"parent": parent, "segments": segments}
 
-    def get_parent_aggregate_score(self, parent_id: int) -> dict:
+    def get_parent_aggregate_score(self, parent_id: int) -> AggregateScore:
         """Compute aggregate score for a parent from its children's weights.
 
         Returns:
@@ -1488,10 +1580,8 @@ class StorageAdapter:
                 "max_score": 4.5,         # None if no non-tombstoned children
             }
         """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
 
-        row = self._conn.execute(
+        row = self._connection.execute(
             """
             SELECT
                 COUNT(s.id) AS segment_count,
@@ -1519,7 +1609,7 @@ class StorageAdapter:
             "max_score": max_score,
         }
 
-    def close(self):
+    def close(self) -> None:
         if self._conn:
             self._conn.close()
             self._conn = None

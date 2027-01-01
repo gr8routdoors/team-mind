@@ -6,7 +6,7 @@ stored in each transaction in which the plugin stores its record. That way the t
 match, whichever ingest ends first.
 """
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
@@ -160,7 +160,7 @@ def is_outdated(storage: "StorageAdapter", uri: str, plugin: str, text: str) -> 
 
 
 @contextmanager
-def ingesting(ingest: Ingest) -> Iterator[None]:
+def ingesting(ingest: Ingest) -> Generator[None]:
     """Let an ingest hear of each document that is stored in the block."""
     token = _current.set(ingest)
     try:
