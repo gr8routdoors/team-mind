@@ -15,10 +15,9 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from team_mind_mcp.embedding import content_hash, embed_text
-from team_mind_mcp.ingestion import IngestionContext
 from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
+from team_mind_mcp.plugins import IngestionContext, RecordTypeSpec
 from team_mind_mcp.reliability import require_reliability
-from team_mind_mcp.server import RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 
 

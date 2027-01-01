@@ -43,7 +43,7 @@ class Finished({plugin}):
 # What the guide's example of a tool with storage leaves out.
 TOOL_IMPORTS = """
 from mcp.types import TextContent, Tool
-from team_mind_mcp.server import ToolProvider
+from team_mind_mcp.plugins import ToolProvider
 
 
 """
@@ -60,8 +60,7 @@ TOOL_REPLY = """\
 # What the guide's examples for segments stand in: a plugin that stores each line.
 SEGMENTS_PLUGIN = """
 from team_mind_mcp.embedding import content_hash
-from team_mind_mcp.ingestion import IngestionEvent
-from team_mind_mcp.server import IngestProcessor, RecordTypeSpec
+from team_mind_mcp.plugins import IngestionEvent, IngestProcessor, RecordTypeSpec
 
 
 class Notebook(IngestProcessor):

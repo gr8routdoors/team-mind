@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from stand_ins import StandInObserver, StandInProcessor
 
-from team_mind_mcp.ingestion import IngestionEvent, IngestionPipeline
-from team_mind_mcp.server import EventFilter, PluginRegistry
+from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.plugins import EventFilter, IngestionEvent
+from team_mind_mcp.registry import PluginRegistry
 
 
 def _event(plugin: str, *semantic_types: str) -> IngestionEvent:

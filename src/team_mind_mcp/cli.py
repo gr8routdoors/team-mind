@@ -16,9 +16,10 @@ from team_mind_mcp.json_types import is_json_array, is_json_object
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.media_types import MEDIA_TYPE_MAP
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.server import MCPGateway, PluginRegistry
+from team_mind_mcp.server import MCPGateway
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_plugin import TenantPlugin

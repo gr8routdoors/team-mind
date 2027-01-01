@@ -10,8 +10,9 @@ from ingesting import another_program_writing, ingest
 from stand_ins import StandInProcessor
 from stored import read_records, save_record
 
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 
 NOTE = "note://1"

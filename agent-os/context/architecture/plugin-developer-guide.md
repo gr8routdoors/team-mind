@@ -80,7 +80,7 @@ Common combinations:
 ### ToolProvider — Expose tools to AI clients
 
 ```python
-from team_mind_mcp.server import ToolProvider, RecordTypeSpec
+from team_mind_mcp.plugins import ToolProvider, RecordTypeSpec
 from mcp.types import Tool, TextContent
 
 class MyPlugin(ToolProvider):
@@ -144,8 +144,12 @@ class MyPlugin(ToolProvider):
 Processors receive raw URIs, do the heavy lifting (parsing, chunking, embedding), write to storage, and return `IngestionEvent` objects describing what they wrote.
 
 ```python
-from team_mind_mcp.server import IngestProcessor, RecordTypeSpec
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
+from team_mind_mcp.plugins import (
+    IngestionBundle,
+    IngestionEvent,
+    IngestProcessor,
+    RecordTypeSpec,
+)
 from team_mind_mcp.toolkit import write_record
 
 class MyIngestionPlugin(IngestProcessor):
@@ -240,8 +244,7 @@ class MyIngestionPlugin(IngestProcessor):
 Observers don't process raw URIs. They receive structured `IngestionEvent` objects **after** all processors have finished, describing what was written. Use this for auditing, notifications, cross-plugin triggers, or any reaction to "something was just ingested."
 
 ```python
-from team_mind_mcp.server import IngestObserver
-from team_mind_mcp.ingestion import IngestionEvent
+from team_mind_mcp.plugins import IngestObserver, IngestionEvent
 
 class AuditPlugin(IngestObserver):
     @property
@@ -716,7 +719,7 @@ Core plugins can be unregistered too. Those that only have tools are back after 
 By default, observers receive **all** ingestion events (fire hose). To subscribe to specific events only, override the `event_filter` property, or give an `event_filter` when you register the plugin. SPEC-008 adds `semantic_types` filtering so observers can react to domain-level events:
 
 ```python
-from team_mind_mcp.server import IngestObserver, EventFilter
+from team_mind_mcp.plugins import IngestObserver, EventFilter
 
 class AuditPlugin(IngestObserver):
     @property
@@ -765,8 +768,12 @@ You do not resolve these layers yourself — **the canonical `write_record` reso
 ### How to implement it in your plugin
 
 ```python
-from team_mind_mcp.server import IngestProcessor, RecordTypeSpec
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
+from team_mind_mcp.plugins import (
+    IngestionBundle,
+    IngestionEvent,
+    IngestProcessor,
+    RecordTypeSpec,
+)
 from team_mind_mcp.toolkit import write_record
 
 class MyPlugin(IngestProcessor):

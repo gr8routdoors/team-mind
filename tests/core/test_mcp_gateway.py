@@ -18,7 +18,8 @@ from mcp.types import (
 )
 from stand_ins import StandInToolProvider
 
-from team_mind_mcp.server import MCPGateway, ToolProvider
+from team_mind_mcp.plugins import ToolProvider
+from team_mind_mcp.server import MCPGateway
 
 
 def gateway_with(plugin: ToolProvider) -> MCPGateway:

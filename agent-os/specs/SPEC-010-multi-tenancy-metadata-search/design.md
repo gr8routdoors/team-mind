@@ -219,7 +219,7 @@ class IngestionBundle:
     semantic_types: list[str] = field(default_factory=list)
     tenant_id: str = "default"
     storage: "StorageAdapter | None" = None  # Injected by pipeline
-    # More fields: see IngestionBundle in ingestion.py
+    # More fields: see IngestionBundle in plugins.py
 ```
 
 The pipeline injects the tenant-specific adapter into the bundle before passing it to processors:

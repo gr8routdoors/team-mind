@@ -32,7 +32,7 @@ from stored import (
     vector,
 )
 
-from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.toolkit import write_record
 

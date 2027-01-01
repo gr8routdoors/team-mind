@@ -16,15 +16,11 @@ from stored import read_record, read_records
 from tool_calls import ask, ask_for_text
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.ingestion import (
-    IngestionEvent,
-    IngestionPipeline,
-    RefusedRecord,
-    WrittenRecord,
-)
+from team_mind_mcp.ingestion import IngestionPipeline, RefusedRecord, WrittenRecord
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.plugins import EventFilter, IngestionEvent, RecordTypeSpec
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.server import EventFilter, PluginRegistry, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

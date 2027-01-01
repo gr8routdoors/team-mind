@@ -73,7 +73,7 @@ class IngestionBundle:
     contexts: Dict[str, IngestionContext] = field(default_factory=dict)
     semantic_types: list[str] = field(default_factory=list)
     reliability_hint: float | None = None
-    # More fields: see IngestionBundle in ingestion.py
+    # More fields: see IngestionBundle in plugins.py
 ```
 
 ### RecordTypeSpec

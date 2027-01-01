@@ -18,7 +18,7 @@
 
 ### AC-001: IngestObserver ABC Exists
 
-**Given** the `server.py` module
+**Given** the `plugins.py` module
 **When** `IngestObserver` is imported
 **Then** it is an abstract base class with `name` and `on_ingest_complete` methods
 

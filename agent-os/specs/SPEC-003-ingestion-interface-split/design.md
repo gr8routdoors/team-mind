@@ -99,11 +99,11 @@ Phase 2 — Observation (filtered, per observer):
 ## Execution Plan
 
 ### Task 1: IngestionEvent
-- Define dataclass in `ingestion.py`.
+- Define dataclass in `plugins.py`.
 - *Stories:* STORY-001
 
 ### Task 2: Rename IngestListener → IngestProcessor
-- Rename ABC in `server.py`.
+- Rename ABC in `plugins.py`.
 - Update `process_bundle()` return type to `list[IngestionEvent]`.
 - Update PluginRegistry internal collections.
 - Update MarkdownPlugin to return events.
@@ -111,7 +111,7 @@ Phase 2 — Observation (filtered, per observer):
 - *Stories:* STORY-002
 
 ### Task 3: IngestObserver Interface
-- Define ABC in `server.py`.
+- Define ABC in `plugins.py`.
 - Add observer tracking to PluginRegistry.
 - *Stories:* STORY-003
 

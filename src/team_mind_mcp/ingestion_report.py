@@ -1,6 +1,6 @@
 """Says in words what an ingestion did with each of its items."""
 
-from team_mind_mcp.ingestion import IngestionBundle
+from team_mind_mcp.plugins import IngestionBundle
 
 # A folder can hold many files that no plugin takes, so only the first are named.
 _MOST_FILES_NAMED = 10

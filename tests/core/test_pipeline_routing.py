@@ -14,7 +14,7 @@ from tool_calls import ask
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # --- STORY-005: Pipeline Semantic Type Routing ---

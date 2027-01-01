@@ -26,9 +26,10 @@ from stored import (
 
 from team_mind_mcp import embedding
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.server import PluginRegistry, RecordTypeSpec
+from team_mind_mcp.plugins import IngestionBundle, IngestionEvent, RecordTypeSpec
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import RecordValidationError, write_record

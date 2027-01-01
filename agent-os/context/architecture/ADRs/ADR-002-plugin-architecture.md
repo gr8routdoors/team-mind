@@ -230,8 +230,11 @@ One `IngestListener` interface that receives bundles and is used for both active
 
 | File | Role |
 |------|------|
-| `src/team_mind_mcp/server.py` | `ToolProvider`, `IngestProcessor`, `IngestObserver`, `EventFilter` ABCs, `RecordTypeSpec`, `PluginRegistry`, `MCPGateway` |
-| `src/team_mind_mcp/ingestion.py` | `IngestionPipeline`, `IngestionBundle`, `IngestionEvent`, `IngestionContext`, `ResourceResolver` |
+| `src/team_mind_mcp/plugins.py` | What a plugin can be and what it is given: `ToolProvider`, `IngestProcessor`, `IngestObserver`, `EventFilter`, `RecordTypeSpec`, `IngestionBundle`, `IngestionContext`, `IngestionEvent` |
+| `src/team_mind_mcp/registry.py` | `PluginRegistry` |
+| `src/team_mind_mcp/tool_arguments.py` | Which arguments a tool takes, and whether a call fits: `closed`, `check_arguments` |
+| `src/team_mind_mcp/server.py` | `MCPGateway` |
+| `src/team_mind_mcp/ingestion.py` | `IngestionPipeline`, `ResourceResolver` |
 | `src/team_mind_mcp/storage.py` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
 | `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite` with the `registered_plugins` table, LRU adapter cache, scatter-gather |
 | `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `PluginLoader`, `load_persisted_plugins`; operates on the `registered_plugins` table in `system.sqlite` via `TenantStorageManager` |

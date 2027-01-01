@@ -1,10 +1,11 @@
+"""Taking in files and records: finding them, handing them out, telling observers."""
+
 import asyncio
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict
 from urllib.parse import urlparse
 
 from team_mind_mcp.embedding import embed_text
@@ -16,13 +17,24 @@ from team_mind_mcp.file_uris import (
 )
 from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
+from team_mind_mcp.plugins import (
+    IngestionBundle,
+    IngestionContext,
+    IngestionEvent,
+    IngestObserver,
+    IngestProcessor,
+)
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import Ingest, ingesting
-
-if TYPE_CHECKING:
-    from team_mind_mcp.server import IngestObserver, IngestProcessor, PluginRegistry
-    from team_mind_mcp.storage import StorageAdapter
-    from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.toolkit import (
+    RecordValidationError,
+    text_to_embed,
+    validate_record,
+    write_record,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,70 +86,6 @@ class RefusedRecord(TypedDict):
     record_type: Any
     status: Literal["error"]
     errors: list[str]
-
-
-@dataclass
-class IngestionEvent:
-    """Structured event describing what an IngestProcessor wrote during ingestion."""
-
-    plugin: str
-    record_type: str
-    uris: list[str] = field(default_factory=list[str])
-    doc_ids: list[int] = field(default_factory=list[int])
-    semantic_types: list[str] = field(default_factory=list[str])
-    tenant_id: str = "default"
-
-
-@dataclass
-class IngestionContext:
-    """Per-URI context provided to processors during ingestion.
-
-    The platform builds this by looking up existing documents for each URI.
-    Processors use it to decide: skip, re-process, or wipe-and-replace.
-    """
-
-    uri: str
-    is_update: bool = False
-    content_changed: bool | None = None
-    plugin_version_changed: bool = False
-    previous_doc_ids: list[int] = field(default_factory=list[int])
-    previous_content_hash: str | None = None
-    previous_plugin_version: str | None = None
-
-
-@dataclass
-class IngestionBundle:
-    uris: list[str]
-    events: list[IngestionEvent] = field(default_factory=list[IngestionEvent])
-    contexts: dict[str, IngestionContext] = field(
-        default_factory=dict[str, IngestionContext]
-    )
-    semantic_types: list[str] = field(default_factory=list[str])
-    reliability_hint: float | None = None
-    tenant_id: str = "default"
-    storage: "StorageAdapter | None" = None
-    # By-value ingestion (SPEC-012 STORY-006): inline content supplied by the
-    # caller keyed by URI. When a URI appears here the processor uses this
-    # content directly (no fetch). ``declared_media_types`` carries the caller's
-    # declared media type for such items (required when content is present),
-    # used for routing/filtering in place of the extension-based lookup.
-    contents: dict[str, str] = field(default_factory=dict[str, str])
-    declared_media_types: dict[str, str] = field(default_factory=dict[str, str])
-    # Items that could not be read, each with the reason. A processor adds to the
-    # failures of the bundle it is given, and goes on with the other items.
-    failures: dict[str, str] = field(default_factory=dict[str, str])
-    # The rest is filled in by the pipeline once the processors are done.
-    # Items that no enabled processor accepts, each with its media type.
-    unaccepted: dict[str, str] = field(default_factory=dict[str, str])
-    # Processors that raised, each with the error.
-    plugin_errors: dict[str, str] = field(default_factory=dict[str, str])
-    # Items that at least one processor stored something for.
-    stored_uris: list[str] = field(default_factory=list[str])
-    # Items that were read and gave a processor nothing new to store.
-    unchanged_uris: list[str] = field(default_factory=list[str])
-    # Items that a processor may have stored part of before it raised, and that no
-    # other processor stored.
-    uncertain_uris: list[str] = field(default_factory=list[str])
 
 
 class ResourceResolver:
@@ -228,9 +176,9 @@ class IngestionPipeline:
 
     def __init__(
         self,
-        registry: "PluginRegistry",
-        storage: "StorageAdapter | None" = None,
-        tenant_manager: "TenantStorageManager | None" = None,
+        registry: PluginRegistry,
+        storage: StorageAdapter | None = None,
+        tenant_manager: TenantStorageManager | None = None,
     ):
         self.registry = registry
         self.storage = storage
@@ -243,7 +191,7 @@ class IngestionPipeline:
         processor_name: str,
         processor_version: str,
         processor_record_types: list[str],
-        storage: "StorageAdapter | None" = None,
+        storage: StorageAdapter | None = None,
     ) -> dict[str, IngestionContext]:
         """Build IngestionContext per URI by looking up existing docs."""
         contexts: dict[str, IngestionContext] = {}
@@ -292,7 +240,7 @@ class IngestionPipeline:
         return contexts
 
     @contextmanager
-    def _tenant_storage(self, tenant_id: str) -> "Generator[StorageAdapter | None]":
+    def _tenant_storage(self, tenant_id: str) -> Generator[StorageAdapter | None]:
         """Lend the tenant's storage for as long as the work on it takes.
 
         Creates the tenant if it doesn't exist.
@@ -423,7 +371,7 @@ class IngestionPipeline:
             return bundle
 
     async def _run_processor(
-        self, processor: "IngestProcessor", bundle: IngestionBundle
+        self, processor: IngestProcessor, bundle: IngestionBundle
     ) -> list[IngestionEvent]:
         """Let one processor store its part, and keep the text that was sent in.
 
@@ -441,7 +389,7 @@ class IngestionPipeline:
 
     async def _run_processors(
         self,
-        deliveries: "list[tuple[IngestProcessor, IngestionBundle]]",
+        deliveries: list[tuple[IngestProcessor, IngestionBundle]],
         bundle: IngestionBundle,
     ) -> None:
         """Hand each processor its bundle, and record the outcome on ``bundle``.
@@ -531,7 +479,7 @@ class IngestionPipeline:
                 raise outcome
 
     @staticmethod
-    async def _notify(observer: "IngestObserver", events: list[IngestionEvent]) -> None:
+    async def _notify(observer: IngestObserver, events: list[IngestionEvent]) -> None:
         """Tell one observer, so that even its call can only fail in its own task."""
         await observer.on_ingest_complete(events)
 
@@ -599,23 +547,13 @@ class IngestionPipeline:
         return results
 
     async def _write_structured_record(
-        self, record: Any, adapter: "StorageAdapter | None", tenant_id: str
+        self, record: Any, adapter: StorageAdapter | None, tenant_id: str
     ) -> tuple[IngestionEvent | None, list[str]]:
         """Write one pushed record; return its event, or None and its errors.
 
         Never raises for a problem with one record. Each write is its own
         transaction, so a failure leaves nothing of this record behind.
         """
-        # Imported lazily to avoid a circular import (toolkit imports this
-        # module for IngestionContext / RecordTypeSpec).
-        from team_mind_mcp.storage import SENT_TEXT
-        from team_mind_mcp.toolkit import (
-            RecordValidationError,
-            text_to_embed,
-            validate_record,
-            write_record,
-        )
-
         errors = validate_record(record, RECORD_SCHEMA)
         if errors:
             return None, errors

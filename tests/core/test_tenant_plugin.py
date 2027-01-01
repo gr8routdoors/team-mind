@@ -5,7 +5,7 @@ SPEC-010 / STORY-007: TenantPlugin MCP tools (register_tenant, list_tenants)
 import pytest
 from tool_calls import ask
 
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_plugin import TenantPlugin
 

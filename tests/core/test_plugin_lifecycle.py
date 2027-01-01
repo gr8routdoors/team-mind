@@ -25,13 +25,13 @@ from team_mind_mcp.lifecycle import (
     PluginLoader,
     load_persisted_plugins,
 )
-from team_mind_mcp.server import (
+from team_mind_mcp.plugins import (
     EventFilter,
     IngestObserver,
     IngestProcessor,
-    PluginRegistry,
     ToolProvider,
 )
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 

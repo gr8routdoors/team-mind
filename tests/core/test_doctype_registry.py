@@ -8,7 +8,8 @@ A doctype is called a record type since SPEC-009.
 import pytest
 from stand_ins import StandInProcessor, StandInToolProvider, open_record_type
 
-from team_mind_mcp.server import PluginRegistry, ToolProvider
+from team_mind_mcp.plugins import ToolProvider
+from team_mind_mcp.registry import PluginRegistry
 
 
 class PlainToolProvider(ToolProvider):

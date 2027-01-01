@@ -13,7 +13,7 @@ from tool_calls import ask_for_text
 
 from team_mind_mcp.cli import load_cli_config
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
-from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

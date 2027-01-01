@@ -11,16 +11,21 @@ from weakref import WeakValueDictionary
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.embedding import content_hash, embed_in_background
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.media_types import get_media_type
+from team_mind_mcp.plugins import (
+    IngestionBundle,
+    IngestionEvent,
+    IngestProcessor,
+    RecordTypeSpec,
+    ToolProvider,
+)
 from team_mind_mcp.retrieval import (
     METADATA_FILTERS_OPTION,
     TENANT_IDS_OPTION,
     search_tenants,
 )
 from team_mind_mcp.revisions import match_pieces
-from team_mind_mcp.server import IngestProcessor, RecordTypeSpec, ToolProvider
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import SegmentFeedback, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager

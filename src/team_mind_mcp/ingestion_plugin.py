@@ -10,8 +10,9 @@ from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.media_types import normalize_media_type
+from team_mind_mcp.plugins import ToolProvider
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
-from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import validate_record

@@ -9,8 +9,9 @@ from stored import read_vector, run_sql, save_record, vector
 
 from team_mind_mcp.cli import run_reindex
 from team_mind_mcp.embedding import embed_text
+from team_mind_mcp.plugins import RecordTypeSpec
+from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reindex import reindex
-from team_mind_mcp.server import PluginRegistry, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import write_record

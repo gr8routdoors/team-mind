@@ -4,7 +4,7 @@ from mcp.types import TextContent, Tool
 
 from team_mind_mcp.file_uris import enclosing_uris
 from team_mind_mcp.json_types import JsonObject
-from team_mind_mcp.server import ToolProvider
+from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.storage import FeedbackLogEntry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 

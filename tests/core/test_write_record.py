@@ -21,8 +21,7 @@ from stored import (
 )
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.ingestion import IngestionContext
-from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.plugins import IngestionContext, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.toolkit import RecordValidationError, write_record
 

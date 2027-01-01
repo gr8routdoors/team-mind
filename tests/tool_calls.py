@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from team_mind_mcp.server import ToolProvider
+from team_mind_mcp.plugins import ToolProvider
 
 
 async def ask_for_text(plugin: ToolProvider, tool: str, /, **arguments: Any) -> str:

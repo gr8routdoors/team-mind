@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 from stand_ins import StandInProcessor, StandInToolProvider, open_record_type
 
-from team_mind_mcp.server import PluginRegistry, RecordTypeSpec
+from team_mind_mcp.plugins import RecordTypeSpec
+from team_mind_mcp.registry import PluginRegistry
 
 
 def _assert_nothing_is_registered(registry: PluginRegistry) -> None:

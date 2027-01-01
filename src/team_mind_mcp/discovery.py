@@ -3,7 +3,8 @@ import json
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.json_types import JsonObject
-from team_mind_mcp.server import PluginRegistry, ToolProvider
+from team_mind_mcp.plugins import ToolProvider
+from team_mind_mcp.registry import PluginRegistry
 
 
 class DoctypeDiscoveryPlugin(ToolProvider):

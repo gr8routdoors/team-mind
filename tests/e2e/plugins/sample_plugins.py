@@ -9,8 +9,9 @@ from typing import Any
 
 from mcp.types import TextContent, Tool
 
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
-from team_mind_mcp.server import (
+from team_mind_mcp.plugins import (
+    IngestionBundle,
+    IngestionEvent,
     IngestObserver,
     IngestProcessor,
     RecordTypeSpec,
