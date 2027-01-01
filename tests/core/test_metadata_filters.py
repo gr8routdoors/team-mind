@@ -7,6 +7,7 @@ Tests for metadata_filters parameter on:
 """
 
 import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 
@@ -262,8 +263,12 @@ class TestRetrieveByWeight:
         adapter.initialize()
 
         base_vec = [0.5] * 768
-        d1 = adapter.save_payload("uri1", {"cat": "a"}, base_vec, plugin="p", record_type="t")
-        d2 = adapter.save_payload("uri2", {"cat": "a"}, base_vec, plugin="p", record_type="t")
+        d1 = adapter.save_payload(
+            "uri1", {"cat": "a"}, base_vec, plugin="p", record_type="t"
+        )
+        d2 = adapter.save_payload(
+            "uri2", {"cat": "a"}, base_vec, plugin="p", record_type="t"
+        )
 
         adapter.update_weight(d2, signal=5)  # d2 gets high weight
 
@@ -285,8 +290,12 @@ class TestRetrieveByWeight:
         adapter.initialize()
 
         base_vec = [0.5] * 768
-        d1 = adapter.save_payload("uri1", {"x": "1"}, base_vec, plugin="alpha", record_type="t")
-        d2 = adapter.save_payload("uri2", {"x": "1"}, base_vec, plugin="beta", record_type="t")
+        d1 = adapter.save_payload(
+            "uri1", {"x": "1"}, base_vec, plugin="alpha", record_type="t"
+        )
+        d2 = adapter.save_payload(
+            "uri2", {"x": "1"}, base_vec, plugin="beta", record_type="t"
+        )
 
         results = adapter.retrieve_by_weight(limit=10, plugins=["alpha"])
         result_ids = {r["id"] for r in results}
@@ -301,8 +310,12 @@ class TestRetrieveByWeight:
         adapter.initialize()
 
         base_vec = [0.5] * 768
-        d1 = adapter.save_payload("uri1", {"x": "1"}, base_vec, plugin="p", record_type="chunk")
-        d2 = adapter.save_payload("uri2", {"x": "1"}, base_vec, plugin="p", record_type="summary")
+        d1 = adapter.save_payload(
+            "uri1", {"x": "1"}, base_vec, plugin="p", record_type="chunk"
+        )
+        d2 = adapter.save_payload(
+            "uri2", {"x": "1"}, base_vec, plugin="p", record_type="summary"
+        )
 
         results = adapter.retrieve_by_weight(limit=10, record_types=["chunk"])
         result_ids = {r["id"] for r in results}
@@ -323,7 +336,9 @@ def test_invalid_key_raises_vector_similarity(tmp_path):
     adapter.initialize()
     query_vec = [0.1] * 768
     with pytest.raises(ValueError, match="Invalid metadata filter key"):
-        adapter.retrieve_by_vector_similarity(query_vec, metadata_filters={"bad-key!": "v"})
+        adapter.retrieve_by_vector_similarity(
+            query_vec, metadata_filters={"bad-key!": "v"}
+        )
     adapter.close()
 
 
@@ -333,7 +348,9 @@ def test_invalid_key_raises_retrieve_by_weight(tmp_path):
     adapter = StorageAdapter(str(db_path))
     adapter.initialize()
     with pytest.raises(ValueError, match="Invalid metadata filter key"):
-        adapter.retrieve_by_weight(limit=10, metadata_filters={"'; DROP TABLE documents; --": "v"})
+        adapter.retrieve_by_weight(
+            limit=10, metadata_filters={"'; DROP TABLE documents; --": "v"}
+        )
     adapter.close()
 
 
@@ -343,6 +360,8 @@ def test_valid_key_with_underscores_allowed(tmp_path):
     adapter = StorageAdapter(str(db_path))
     adapter.initialize()
     # Should not raise — just return empty results
-    results = adapter.retrieve_by_weight(limit=10, metadata_filters={"record_type_v2": "foo"})
+    results = adapter.retrieve_by_weight(
+        limit=10, metadata_filters={"record_type_v2": "foo"}
+    )
     assert results == []
     adapter.close()

@@ -3,6 +3,7 @@ SPEC-002 / STORY-003: Scoped Storage Queries
 """
 
 import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 

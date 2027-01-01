@@ -3,6 +3,8 @@ SPEC-008 / STORY-006: EventFilter Semantic Type Support
 """
 
 import pytest
+
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
 from team_mind_mcp.server import (
     EventFilter,
     IngestObserver,
@@ -10,8 +12,6 @@ from team_mind_mcp.server import (
     PluginRegistry,
     RecordTypeSpec,
 )
-from team_mind_mcp.ingestion import IngestionEvent, IngestionPipeline, IngestionBundle
-
 
 # --- Mock plugins ---
 

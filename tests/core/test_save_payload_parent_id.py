@@ -3,8 +3,8 @@ SPEC-011 / STORY-003: Parent ID on Save Payload
 """
 
 import pytest
-from team_mind_mcp.storage import StorageAdapter
 
+from team_mind_mcp.storage import StorageAdapter
 
 DUMMY_VECTOR = [0.1] * 768
 

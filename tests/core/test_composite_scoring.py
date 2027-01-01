@@ -4,6 +4,7 @@ SPEC-004 / STORY-006: Tombstone Support
 """
 
 import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 
@@ -258,9 +259,10 @@ async def test_tombstone_via_feedback_tool(tmp_path):
     """
     STORY-006 / AC-002: Tombstone via Feedback Tool
     """
+    import json
+
     from team_mind_mcp.feedback import FeedbackPlugin
     from team_mind_mcp.tenant_manager import TenantStorageManager
-    import json
 
     mgr = TenantStorageManager(str(tmp_path / "mind"))
     mgr.initialize()
@@ -287,9 +289,10 @@ async def test_un_tombstone_restores_document(tmp_path):
     """
     STORY-006 / AC-003: Un-Tombstone Restores Document
     """
+    import json
+
     from team_mind_mcp.feedback import FeedbackPlugin
     from team_mind_mcp.tenant_manager import TenantStorageManager
-    import json
 
     mgr = TenantStorageManager(str(tmp_path / "mind2"))
     mgr.initialize()

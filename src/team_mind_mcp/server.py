@@ -1,17 +1,16 @@
+from abc import ABC, abstractmethod
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, best_match
 from jsonschema.validators import validator_for
 from mcp.server import Server
-from mcp.types import Tool, TextContent
+from mcp.types import TextContent, Tool
 
 from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.reliability import require_reliability
-
-from abc import ABC, abstractmethod
 
 
 @dataclass
@@ -75,11 +74,11 @@ class ToolProvider(ABC):
         pass
 
     @property
-    def record_types(self) -> List[RecordTypeSpec]:
+    def record_types(self) -> list[RecordTypeSpec]:
         """Declare document types this plugin produces. Override to declare."""
         return []
 
-    def get_tools(self) -> List[Tool]:
+    def get_tools(self) -> list[Tool]:
         """Return a list of MCP Tools exposed by this plugin."""
         return []
 
@@ -117,7 +116,7 @@ class IngestProcessor(ABC):
         return None
 
     @property
-    def record_types(self) -> List[RecordTypeSpec]:
+    def record_types(self) -> list[RecordTypeSpec]:
         """Declare document types this plugin produces. Override to declare."""
         return []
 
@@ -158,26 +157,25 @@ class IngestObserver(ABC):
 
     async def on_ingest_complete(self, events: list) -> None:
         """Called after all processors finish with the collected events."""
-        pass
 
 
 class PluginRegistry:
     """Manages the lifecycle and routing for all active plugins."""
 
     def __init__(self):
-        self._tool_providers: Dict[str, ToolProvider] = {}
-        self._tool_routes: Dict[str, ToolProvider] = {}
-        self._ingest_processors: List[IngestProcessor] = []
-        self._ingest_observers: List[IngestObserver] = []
-        self._record_type_catalog: List[RecordTypeSpec] = []
-        self._record_types_by_plugin: Dict[str, List[RecordTypeSpec]] = {}
-        self._processor_semantic_types: Dict[str, list[str] | None] = {}
-        self._processor_media_types: Dict[str, list[str]] = {}
-        self._observer_event_filters: Dict[str, EventFilter] = {}
-        self._submittable_specs: Dict[str, RecordTypeSpec] = {}
+        self._tool_providers: dict[str, ToolProvider] = {}
+        self._tool_routes: dict[str, ToolProvider] = {}
+        self._ingest_processors: list[IngestProcessor] = []
+        self._ingest_observers: list[IngestObserver] = []
+        self._record_type_catalog: list[RecordTypeSpec] = []
+        self._record_types_by_plugin: dict[str, list[RecordTypeSpec]] = {}
+        self._processor_semantic_types: dict[str, list[str] | None] = {}
+        self._processor_media_types: dict[str, list[str]] = {}
+        self._observer_event_filters: dict[str, EventFilter] = {}
+        self._submittable_specs: dict[str, RecordTypeSpec] = {}
 
     def _guard_record_types(
-        self, record_types: List[RecordTypeSpec], plugin_name: str
+        self, record_types: list[RecordTypeSpec], plugin_name: str
     ) -> None:
         """Validate a plugin's record types before any registration mutation.
 
@@ -399,7 +397,7 @@ class PluginRegistry:
 
         return removed_tools
 
-    def get_all_tools(self) -> List[Tool]:
+    def get_all_tools(self) -> list[Tool]:
         """All tools of the registered providers, as they are offered to callers."""
         return [
             tool.model_copy(update={"inputSchema": _closed(tool.inputSchema)})
@@ -411,13 +409,13 @@ class PluginRegistry:
         """Find the provider responsible for a specific tool."""
         return self._tool_routes.get(tool_name)
 
-    def get_ingest_processors(self) -> List[IngestProcessor]:
+    def get_ingest_processors(self) -> list[IngestProcessor]:
         """Return the ordered list of ingestion processors."""
         return self._ingest_processors
 
     def get_processors_for_semantic_types(
         self, semantic_types: list[str]
-    ) -> List[IngestProcessor]:
+    ) -> list[IngestProcessor]:
         """Return processors matching any of the given semantic types, plus wildcard processors.
 
         - Processors with registered semantic_types=None are available but not enabled (skip them).
@@ -430,9 +428,9 @@ class PluginRegistry:
             registered = self._processor_semantic_types.get(proc.name)
             if registered is None:
                 continue  # available but not enabled
-            if "*" in registered:
-                result.append(proc)
-            elif semantic_types and any(st in registered for st in semantic_types):
+            if "*" in registered or (
+                semantic_types and any(st in registered for st in semantic_types)
+            ):
                 result.append(proc)
         return result
 
@@ -446,7 +444,7 @@ class PluginRegistry:
             processor.name, processor.supported_media_types
         )
 
-    def get_ingest_observers(self) -> List[IngestObserver]:
+    def get_ingest_observers(self) -> list[IngestObserver]:
         """Return the ordered list of ingestion observers."""
         return self._ingest_observers
 
@@ -454,15 +452,15 @@ class PluginRegistry:
         """The events an observer hears, or None for all of them."""
         return self._observer_event_filters.get(observer.name, observer.event_filter)
 
-    def get_record_type_catalog(self) -> List[RecordTypeSpec]:
+    def get_record_type_catalog(self) -> list[RecordTypeSpec]:
         """All record types across all registered plugins."""
         return list(self._record_type_catalog)
 
-    def get_record_types_for_plugin(self, plugin_name: str) -> List[RecordTypeSpec]:
+    def get_record_types_for_plugin(self, plugin_name: str) -> list[RecordTypeSpec]:
         """What record types does a specific plugin declare?"""
         return list(self._record_types_by_plugin.get(plugin_name, []))
 
-    def get_plugins_for_record_type(self, record_type_name: str) -> List[str]:
+    def get_plugins_for_record_type(self, record_type_name: str) -> list[str]:
         """Which plugins produce a given record type?"""
         return [
             dt.plugin for dt in self._record_type_catalog if dt.name == record_type_name
@@ -551,12 +549,3 @@ class MCPGateway:
             args = arguments or {}
             _check_arguments(plugin, name, args)
             return await plugin.call_tool(name, args)
-
-    async def run_stdio_async(self):
-        """Run the server using stdio transport (required for MCP over pipes)."""
-        import mcp.server.stdio
-
-        async with mcp.server.stdio.stdio_server() as (read_stream, write_stream):
-            await self.server.run(
-                read_stream, write_stream, self.server.create_initialization_options()
-            )

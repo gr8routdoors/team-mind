@@ -21,7 +21,6 @@ from team_mind_mcp.server import IngestProcessor, MCPGateway, PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

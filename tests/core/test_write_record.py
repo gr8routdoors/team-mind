@@ -9,11 +9,11 @@ import struct
 
 import pytest
 
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.server import RecordTypeSpec
-from team_mind_mcp.ingestion import IngestionContext
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.toolkit import write_record, RecordValidationError
+from team_mind_mcp.ingestion import IngestionContext
+from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.toolkit import RecordValidationError, write_record
 
 
 @pytest.fixture

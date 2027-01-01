@@ -3,8 +3,9 @@ SPEC-003 / STORY-003: IngestObserver Interface
 """
 
 import pytest
-from team_mind_mcp.server import IngestObserver, PluginRegistry
+
 from team_mind_mcp.ingestion import IngestionEvent
+from team_mind_mcp.server import IngestObserver, PluginRegistry
 
 
 class _MockObserver(IngestObserver):

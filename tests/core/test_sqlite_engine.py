@@ -2,8 +2,10 @@
 STORY-002: SQLite Embedded Storage Engine
 """
 
-import pytest
 import sqlite3
+
+import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 

@@ -3,7 +3,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import List, Any, Dict, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from team_mind_mcp.embedding import embed_text
@@ -79,9 +79,9 @@ class IngestionContext:
 
 @dataclass
 class IngestionBundle:
-    uris: List[str]
-    events: List[IngestionEvent] = field(default_factory=list)
-    contexts: Dict[str, IngestionContext] = field(default_factory=dict)
+    uris: list[str]
+    events: list[IngestionEvent] = field(default_factory=list)
+    contexts: dict[str, IngestionContext] = field(default_factory=dict)
     semantic_types: list[str] = field(default_factory=list)
     reliability_hint: float | None = None
     tenant_id: str = "default"
@@ -91,8 +91,8 @@ class IngestionBundle:
     # content directly (no fetch). ``declared_media_types`` carries the caller's
     # declared media type for such items (required when content is present),
     # used for routing/filtering in place of the extension-based lookup.
-    contents: Dict[str, str] = field(default_factory=dict)
-    declared_media_types: Dict[str, str] = field(default_factory=dict)
+    contents: dict[str, str] = field(default_factory=dict)
+    declared_media_types: dict[str, str] = field(default_factory=dict)
     # Items that could not be read, each with the reason. A processor adds to the
     # failures of the bundle it is given, and goes on with the other items.
     failures: dict[str, str] = field(default_factory=dict)
@@ -115,10 +115,10 @@ class ResourceResolver:
 
     @staticmethod
     def resolve(
-        uris: List[str],
+        uris: list[str],
         inline_uris: set[str] | None = None,
         failures: dict[str, str] | None = None,
-    ) -> List[str]:
+    ) -> list[str]:
         """Expand by-reference URIs into concrete file/http URIs.
 
         A URI reached more than once (listed twice, or listed next to its own
@@ -173,8 +173,8 @@ class ResourceResolver:
 
     @staticmethod
     def resolve_each(
-        uris: List[str], inline_uris: set[str] | None = None
-    ) -> tuple[List[str], dict[str, str]]:
+        uris: list[str], inline_uris: set[str] | None = None
+    ) -> tuple[list[str], dict[str, str]]:
         """Resolve every URI that can be, so one bad item costs only itself.
 
         Returns:
@@ -202,14 +202,14 @@ class IngestionPipeline:
 
     def _build_contexts(
         self,
-        uris: List[str],
+        uris: list[str],
         processor_name: str,
         processor_version: str,
         processor_record_types: list[str],
         storage: Any = None,
-    ) -> Dict[str, IngestionContext]:
+    ) -> dict[str, IngestionContext]:
         """Build IngestionContext per URI by looking up existing docs."""
-        contexts: Dict[str, IngestionContext] = {}
+        contexts: dict[str, IngestionContext] = {}
 
         # Use provided storage, fall back to self.storage
         effective_storage = storage if storage is not None else self.storage
@@ -273,7 +273,7 @@ class IngestionPipeline:
 
     async def ingest(
         self,
-        uris: List[str],
+        uris: list[str],
         semantic_types: list[str] | None = None,
         reliability_hint: float | None = None,
         tenant_id: str = "default",
@@ -389,7 +389,7 @@ class IngestionPipeline:
 
     async def _run_processor(
         self, processor: Any, bundle: IngestionBundle
-    ) -> List[IngestionEvent]:
+    ) -> list[IngestionEvent]:
         """Let one processor store its part, and keep the text that was sent in.
 
         The caller may hold the only other copy of that text, so it is kept with
@@ -444,7 +444,7 @@ class IngestionPipeline:
             elif uri not in bundle.failures and uri not in bundle.unaccepted:
                 bundle.unchanged_uris.append(uri)
 
-    async def _broadcast_events(self, events: List[IngestionEvent]) -> None:
+    async def _broadcast_events(self, events: list[IngestionEvent]) -> None:
         """Phase 2: broadcast collected events to observers, honoring each
         observer's ``EventFilter``.
 
@@ -493,15 +493,15 @@ class IngestionPipeline:
                 raise outcome
 
     @staticmethod
-    async def _notify(observer: Any, events: List[IngestionEvent]) -> None:
+    async def _notify(observer: Any, events: list[IngestionEvent]) -> None:
         """Tell one observer, so that even its call can only fail in its own task."""
         await observer.on_ingest_complete(events)
 
     async def ingest_structured(
         self,
-        records: List[dict],
+        records: list[dict],
         tenant_id: str = "default",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Validated batch push of pre-refined records (SPEC-012 STORY-003).
 
         Each record ``{record_type, payload, uri, reliability_hint?}`` is
@@ -524,8 +524,8 @@ class IngestionPipeline:
         # The adapter is already tenant-scoped; write_record's tenant_id is the
         # same value, passed through for signature completeness (storage
         # tenancy is carried by the adapter, not re-resolved in write_record).
-        results: List[Dict[str, Any]] = []
-        events: List[IngestionEvent] = []
+        results: list[dict[str, Any]] = []
+        events: list[IngestionEvent] = []
 
         # One batch at a time, so that an older record can't replace a newer one
         # whose text was embedded sooner.
@@ -539,7 +539,7 @@ class IngestionPipeline:
         for record, (event, errors) in zip(records, written):
             # Records are external JSON, so even the shape is not guaranteed.
             fields = record if isinstance(record, dict) else {}
-            result: Dict[str, Any] = {
+            result: dict[str, Any] = {
                 "uri": fields.get("uri"),
                 "record_type": fields.get("record_type"),
             }

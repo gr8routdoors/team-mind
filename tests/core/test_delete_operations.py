@@ -3,8 +3,8 @@ SPEC-011 / STORY-007: Delete Operations (Cascade + delete_by_id)
 """
 
 import pytest
-from team_mind_mcp.storage import StorageAdapter
 
+from team_mind_mcp.storage import StorageAdapter
 
 VECTOR_DIM = 768
 

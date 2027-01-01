@@ -6,10 +6,11 @@ passing the final value as initial_score to save_payload.
 """
 
 import pytest
-from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.storage import StorageAdapter
+
 from team_mind_mcp.ingestion import IngestionBundle
+from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.storage import StorageAdapter
 
 
 @pytest.fixture
@@ -69,6 +70,7 @@ async def test_ac002_falls_back_to_default(tmp_path, tenants):
     When MarkdownPlugin processes the bundle
     Then saved documents have usage_score=0.5
     """
+
     # Given — subclass that sets default_reliability on its record type
     class MarkdownPluginWithDefault(MarkdownPlugin):
         @property
@@ -152,13 +154,15 @@ async def test_ac004_plugin_can_override_hint(tmp_path, tenants):
     When it processes a bundle with reliability_hint=0.3
     Then saved documents have usage_score=0.95 (plugin has last word)
     """
+
     # Given — custom plugin that ignores the bundle hint and always uses 0.95
     class AlwaysHighReliabilityPlugin(MarkdownPlugin):
         async def process_bundle(self, bundle: IngestionBundle):
             import urllib.request
+
             from team_mind_mcp.embedding import content_hash, embed_text
-            from team_mind_mcp.media_types import get_media_type
             from team_mind_mcp.ingestion import IngestionEvent
+            from team_mind_mcp.media_types import get_media_type
 
             processed_uris = []
             doc_ids = []

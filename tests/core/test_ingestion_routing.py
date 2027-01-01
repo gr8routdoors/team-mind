@@ -11,16 +11,13 @@ Tests for:
 - MarkdownPlugin uses bundle.storage correctly
 """
 
-import pathlib
 import pytest
-import asyncio
 
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
-from team_mind_mcp.tenant_manager import TenantStorageManager
-from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import IngestProcessor, PluginRegistry
-
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # ---------------------------------------------------------------------------
 # AC-001: IngestionBundle defaults
@@ -68,7 +65,9 @@ def test_event_has_tenant_id_field_defaulting_to_default():
 
 def test_event_tenant_id_can_be_set():
     """IngestionEvent.tenant_id can be set to a custom value."""
-    event = IngestionEvent(plugin="test_plugin", record_type="doc", tenant_id="user-456")
+    event = IngestionEvent(
+        plugin="test_plugin", record_type="doc", tenant_id="user-456"
+    )
     assert event.tenant_id == "user-456"
 
 
@@ -88,16 +87,21 @@ def tenant_manager(tmp_path):
 @pytest.fixture
 def simple_registry():
     """A minimal registry with no processors and no observers."""
+
     class _EmptyRegistry:
         def get_processors_for_semantic_types(self, semantic_types):
             return []
+
         def get_ingest_observers(self):
             return []
+
     return _EmptyRegistry()
 
 
 @pytest.mark.asyncio
-async def test_ingest_routes_to_specified_tenant(tmp_path, tenant_manager, simple_registry):
+async def test_ingest_routes_to_specified_tenant(
+    tmp_path, tenant_manager, simple_registry
+):
     """ingest() with tenant_id routes to that tenant's shard."""
     tenant_manager.create_tenant("user-123")
     pipeline = IngestionPipeline(simple_registry, tenant_manager=tenant_manager)
@@ -129,7 +133,9 @@ async def test_ingest_default_tenant_id(tmp_path, tenant_manager, simple_registr
 
 
 @pytest.mark.asyncio
-async def test_ingest_auto_creates_unknown_tenant(tmp_path, tenant_manager, simple_registry):
+async def test_ingest_auto_creates_unknown_tenant(
+    tmp_path, tenant_manager, simple_registry
+):
     """ingest() auto-creates a tenant that was never pre-registered."""
     pipeline = IngestionPipeline(simple_registry, tenant_manager=tenant_manager)
 
@@ -148,7 +154,9 @@ async def test_ingest_auto_creates_unknown_tenant(tmp_path, tenant_manager, simp
 
 
 @pytest.mark.asyncio
-async def test_ingest_auto_create_is_idempotent(tmp_path, tenant_manager, simple_registry):
+async def test_ingest_auto_create_is_idempotent(
+    tmp_path, tenant_manager, simple_registry
+):
     """ingest() for an already-registered tenant does not fail."""
     tenant_manager.create_tenant("existing")
     pipeline = IngestionPipeline(simple_registry, tenant_manager=tenant_manager)
@@ -252,8 +260,12 @@ async def test_tenant_isolation_same_uri(tmp_path, tenant_manager, tenants):
 
     # Each tenant's shard should have documents for this URI
     # Chunks now use {uri}#chunk-{i} URIs; look up parent via markdown_source at base URI
-    docs_a = adapter_a.lookup_existing_docs(md_file.as_uri(), "markdown_plugin", "markdown_source")
-    docs_b = adapter_b.lookup_existing_docs(md_file.as_uri(), "markdown_plugin", "markdown_source")
+    docs_a = adapter_a.lookup_existing_docs(
+        md_file.as_uri(), "markdown_plugin", "markdown_source"
+    )
+    docs_b = adapter_b.lookup_existing_docs(
+        md_file.as_uri(), "markdown_plugin", "markdown_source"
+    )
 
     assert len(docs_a) > 0, "tenant-a should have documents"
     assert len(docs_b) > 0, "tenant-b should have documents"
@@ -284,8 +296,12 @@ async def test_markdown_plugin_uses_bundle_storage(tmp_path, tenant_manager, ten
     # Check that documents were written to the tenant shard
     # Chunks use {uri}#chunk-{i} URIs; look up parent via markdown_source at base URI
     adapter = tenant_manager.get_adapter("md-tenant")
-    docs = adapter.lookup_existing_docs(md_file.as_uri(), "markdown_plugin", "markdown_source")
-    assert len(docs) > 0, "MarkdownPlugin should have written parent document to bundle.storage"
+    docs = adapter.lookup_existing_docs(
+        md_file.as_uri(), "markdown_plugin", "markdown_source"
+    )
+    assert len(docs) > 0, (
+        "MarkdownPlugin should have written parent document to bundle.storage"
+    )
 
 
 @pytest.mark.asyncio

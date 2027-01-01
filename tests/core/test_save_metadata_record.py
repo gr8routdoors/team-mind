@@ -7,6 +7,7 @@ layer (in-memory SQLite).
 """
 
 import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 

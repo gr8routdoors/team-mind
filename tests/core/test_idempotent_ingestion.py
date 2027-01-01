@@ -6,10 +6,10 @@ Stories 001-005
 import asyncio
 import hashlib
 import sqlite3
+
 import pytest
+
 from team_mind_mcp.embedding import content_hash
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
 from team_mind_mcp.ingestion import (
     IngestionBundle,
     IngestionContext,
@@ -17,7 +17,8 @@ from team_mind_mcp.ingestion import (
     IngestionPipeline,
 )
 from team_mind_mcp.markdown import MarkdownPlugin
-
+from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
+from team_mind_mcp.storage import StorageAdapter
 
 # --- STORY-001: Content Hash & Plugin Version Columns ---
 
@@ -522,7 +523,7 @@ async def test_markdown_reprocesses_on_version_change(tmp_path, tenants):
     md_file.write_text("Same content.")
 
     # First ingest with "old" version — simulate by saving a parent (markdown_source) directly
-    content_hash = hashlib.sha256("Same content.".encode()).hexdigest()
+    content_hash = hashlib.sha256(b"Same content.").hexdigest()
     storage.save_parent(
         uri=md_file.as_uri(),
         plugin="markdown_plugin",

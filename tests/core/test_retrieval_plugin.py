@@ -5,9 +5,10 @@ STORY-005: Document Retrieval Plugin
 import json
 
 import pytest
+
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
-from team_mind_mcp.ingestion import IngestionPipeline
 
 
 class _FileReader(IngestProcessor):

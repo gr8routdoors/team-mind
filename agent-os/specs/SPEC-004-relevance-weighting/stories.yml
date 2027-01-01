@@ -12,7 +12,7 @@ stories:
       performance characteristics and recommend the approach for production.
     status: passing
     verified_by:
-      - tests/spikes/test_weighted_scoring.py
+      - the results recorded in design.md, read on 2027-01-01
 
   STORY-002:
     name: Doc Weights Table & Ingestion Hook

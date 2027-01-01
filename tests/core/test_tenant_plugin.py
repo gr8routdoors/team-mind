@@ -3,10 +3,12 @@ SPEC-010 / STORY-007: TenantPlugin MCP tools (register_tenant, list_tenants)
 """
 
 import json
+
 import pytest
+
+from team_mind_mcp.server import PluginRegistry
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_plugin import TenantPlugin
-from team_mind_mcp.server import PluginRegistry
 
 
 @pytest.fixture

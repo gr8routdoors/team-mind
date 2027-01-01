@@ -4,8 +4,9 @@ SPEC-004 / STORY-004: Decay Policy on RecordTypeSpec
 """
 
 import sqlite3
-from team_mind_mcp.storage import StorageAdapter
+
 from team_mind_mcp.server import RecordTypeSpec
+from team_mind_mcp.storage import StorageAdapter
 
 
 def test_weights_table_created_on_initialize(tmp_path):

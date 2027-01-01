@@ -1,6 +1,7 @@
 """How the pieces of an edited text are found again, with their feedback."""
 
 import pytest
+
 from team_mind_mcp.revisions import match_pieces
 from team_mind_mcp.storage import StorageAdapter
 

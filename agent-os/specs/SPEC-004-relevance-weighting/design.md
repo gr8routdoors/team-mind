@@ -50,7 +50,7 @@ return scored[:limit]
 ```
 
 ### Spike deliverables:
-- A standalone test file (`tests/spikes/test_weighted_scoring.py`) with benchmarks.
+- A standalone test file with benchmarks. It ran only its own trial code, so it was removed once the results below were recorded.
 - A written recommendation in the spike results (update this design doc).
 - Clear go/no-go for SQL-side scoring.
 

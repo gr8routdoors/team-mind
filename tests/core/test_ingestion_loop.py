@@ -3,8 +3,9 @@ STORY-003: URI-based Bundle Ingestion Loop
 """
 
 import pytest
-from team_mind_mcp.server import PluginRegistry, IngestProcessor
-from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver, IngestionBundle
+
+from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline, ResourceResolver
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
 
 
 class TrackerPlugin(IngestProcessor):

@@ -3,11 +3,13 @@ SPEC-002 / STORY-006: Migrate Existing Plugins to Doctypes
 """
 
 import json
+
 import pytest
+
+from team_mind_mcp.ingestion import IngestionBundle
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.ingestion import IngestionBundle
 
 
 def test_markdown_plugin_declares_record_type(tmp_path, tenants):

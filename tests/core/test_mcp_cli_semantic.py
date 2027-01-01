@@ -10,14 +10,14 @@ BDD-style tests covering:
 - AC-005: missing config file -> built-in defaults (markdown_plugin = ["*"])
 """
 
-import pytest
 from pathlib import Path
 
-from team_mind_mcp.server import PluginRegistry, IngestProcessor
-from team_mind_mcp.ingestion import IngestionPipeline, IngestionBundle, IngestionEvent
-from team_mind_mcp.ingestion_plugin import IngestionPlugin
-from team_mind_mcp.cli import load_cli_config
+import pytest
 
+from team_mind_mcp.cli import load_cli_config
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
+from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
 
 # ---------------------------------------------------------------------------
 # Test helpers

@@ -15,18 +15,17 @@ import time
 import pytest
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.server import (
-    ToolProvider,
-    RecordTypeSpec,
-    IngestObserver,
-    EventFilter,
-    PluginRegistry,
-)
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-
+from team_mind_mcp.server import (
+    EventFilter,
+    IngestObserver,
+    PluginRegistry,
+    RecordTypeSpec,
+    ToolProvider,
+)
+from team_mind_mcp.storage import StorageAdapter
 
 # --- Reference submittable plugin (test fixture, not shipped) ----------------
 

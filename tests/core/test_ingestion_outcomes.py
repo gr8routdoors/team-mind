@@ -53,8 +53,8 @@ async def ingest(uris, *plugins):
         registry.register(plugin, semantic_types=["*"])
     return await IngestionPipeline(registry).ingest(
         uris,
-        contents={uri: "text" for uri in uris},
-        declared_media_types={uri: "text/plain" for uri in uris},
+        contents=dict.fromkeys(uris, "text"),
+        declared_media_types=dict.fromkeys(uris, "text/plain"),
     )
 
 

@@ -19,7 +19,6 @@ from team_mind_mcp.server import (
     ToolProvider,
 )
 
-
 # ---------------------------------------------------------------------------
 # Helpers: minimal plugins that declare record types
 # ---------------------------------------------------------------------------

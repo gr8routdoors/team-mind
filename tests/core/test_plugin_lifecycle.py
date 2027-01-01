@@ -9,28 +9,29 @@ system.sqlite per SPEC-010 / STORY-001. Tests updated accordingly.
 
 import json
 import sqlite3
+
+import loadable_plugins as sample_plugins
 import pytest
-from team_mind_mcp import test_plugins as sample_plugins
-from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.tenant_manager import TenantStorageManager
-from team_mind_mcp.server import (
-    ToolProvider,
-    EventFilter,
-    IngestObserver,
-    IngestProcessor,
-    PluginRegistry,
-)
+from mcp.types import TextContent
+
 from team_mind_mcp.lifecycle import (
     LifecyclePlugin,
     PluginLoader,
     load_persisted_plugins,
 )
-from mcp.types import TextContent
-
+from team_mind_mcp.markdown import MarkdownPlugin
+from team_mind_mcp.server import (
+    EventFilter,
+    IngestObserver,
+    IngestProcessor,
+    PluginRegistry,
+    ToolProvider,
+)
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # --- Test plugins (importable by module path) ---
 # These are defined here so PluginLoader can import them via
-# "team_mind_mcp.test_plugins.SampleToolPlugin" etc.
+# "loadable_plugins.SampleToolPlugin" etc.
 
 
 class SampleToolPlugin(ToolProvider):
@@ -69,6 +70,7 @@ def test_registered_plugins_table_created(tmp_path):
     mgr.initialize()
 
     import os
+
     system_db = os.path.join(base, "system.sqlite")
     with sqlite3.connect(system_db) as conn:
         cursor = conn.execute(
@@ -207,7 +209,7 @@ async def test_register_plugin_successfully(tmp_path):
 
     response = await lifecycle.call_tool(
         "register_plugin",
-        {"module_path": "team_mind_mcp.test_plugins.SampleToolPlugin"},
+        {"module_path": "loadable_plugins.SampleToolPlugin"},
     )
     result = json.loads(response[0].text)
 
@@ -230,7 +232,7 @@ async def test_registered_plugin_tools_visible(tmp_path):
 
     await lifecycle.call_tool(
         "register_plugin",
-        {"module_path": "team_mind_mcp.test_plugins.SampleToolPlugin"},
+        {"module_path": "loadable_plugins.SampleToolPlugin"},
     )
 
     tools = registry.get_all_tools()
@@ -252,7 +254,7 @@ async def test_unregister_plugin_removes_tools(tmp_path):
 
     await lifecycle.call_tool(
         "register_plugin",
-        {"module_path": "team_mind_mcp.test_plugins.SampleToolPlugin"},
+        {"module_path": "loadable_plugins.SampleToolPlugin"},
     )
 
     response = await lifecycle.call_tool(
@@ -282,7 +284,7 @@ async def test_list_plugins(tmp_path):
 
     await lifecycle.call_tool(
         "register_plugin",
-        {"module_path": "team_mind_mcp.test_plugins.SampleToolPlugin"},
+        {"module_path": "loadable_plugins.SampleToolPlugin"},
     )
 
     response = await lifecycle.call_tool("list_plugins", {})
@@ -325,13 +327,13 @@ async def test_duplicate_registration_errors(tmp_path):
 
     await lifecycle.call_tool(
         "register_plugin",
-        {"module_path": "team_mind_mcp.test_plugins.SampleToolPlugin"},
+        {"module_path": "loadable_plugins.SampleToolPlugin"},
     )
 
     with pytest.raises(ValueError, match="already registered"):
         await lifecycle.call_tool(
             "register_plugin",
-            {"module_path": "team_mind_mcp.test_plugins.SampleToolPlugin"},
+            {"module_path": "loadable_plugins.SampleToolPlugin"},
         )
     storage.close()
 
@@ -348,7 +350,7 @@ def lifecycle(tmp_path):
     storage.close()
 
 
-_PROCESSOR = "team_mind_mcp.test_plugins.SampleIngestProcessor"
+_PROCESSOR = "loadable_plugins.SampleIngestProcessor"
 
 
 @pytest.mark.asyncio
@@ -511,7 +513,7 @@ async def test_registering_again_without_new_types_fails(lifecycle, again, error
 @pytest.mark.asyncio
 async def test_registering_an_observer_again_does_not_change_its_filter(lifecycle):
     # Given an observer with a filter
-    observer = {"module_path": "team_mind_mcp.test_plugins.SampleObserverPlugin"}
+    observer = {"module_path": "loadable_plugins.SampleObserverPlugin"}
     given = {"event_filter": {"plugins": ["markdown"]}}
     await lifecycle.call_tool("register_plugin", {**observer, **given})
 
@@ -554,12 +556,12 @@ def test_enabled_plugins_loaded_on_startup(tmp_path):
     storage.save_plugin_record(
         "sample_tool",
         "tool_provider",
-        "team_mind_mcp.test_plugins.SampleToolPlugin",
+        "loadable_plugins.SampleToolPlugin",
     )
     storage.save_plugin_record(
         "sample_observer",
         "ingest_observer",
-        "team_mind_mcp.test_plugins.SampleObserverPlugin",
+        "loadable_plugins.SampleObserverPlugin",
     )
 
     registry = PluginRegistry()
@@ -580,7 +582,7 @@ def test_disabled_plugins_not_loaded(tmp_path):
     storage.save_plugin_record(
         "sample_tool",
         "tool_provider",
-        "team_mind_mcp.test_plugins.SampleToolPlugin",
+        "loadable_plugins.SampleToolPlugin",
     )
     storage.disable_plugin_record("sample_tool")
 
@@ -601,7 +603,7 @@ def test_failed_load_logged_not_fatal(tmp_path):
     storage.save_plugin_record(
         "sample_tool",
         "tool_provider",
-        "team_mind_mcp.test_plugins.SampleToolPlugin",
+        "loadable_plugins.SampleToolPlugin",
     )
     storage.save_plugin_record(
         "bad_plugin",
@@ -628,7 +630,7 @@ def test_event_filters_restored(tmp_path):
     storage.save_plugin_record(
         "sample_observer",
         "ingest_observer",
-        "team_mind_mcp.test_plugins.SampleObserverPlugin",
+        "loadable_plugins.SampleObserverPlugin",
         event_filter_json={"plugins": ["java_plugin"], "record_types": ["code_sig"]},
     )
 
@@ -661,7 +663,7 @@ def test_core_plugins_unaffected(tmp_path):
     storage.save_plugin_record(
         "sample_tool",
         "tool_provider",
-        "team_mind_mcp.test_plugins.SampleToolPlugin",
+        "loadable_plugins.SampleToolPlugin",
     )
 
     loaded = load_persisted_plugins(storage, registry)
@@ -737,7 +739,7 @@ def test_a_stored_event_filter_never_lets_more_through_than_it_says(
     storage.save_plugin_record(
         "picky",
         "ingest_processor,ingest_observer",
-        "team_mind_mcp.test_plugins.Picky",
+        "loadable_plugins.Picky",
         event_filter_json=stored,
         supported_media_types=[],
     )

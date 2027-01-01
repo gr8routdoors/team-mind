@@ -5,11 +5,12 @@ STORY-004: Markdown Vector Plugin
 import threading
 
 import pytest
+
 from team_mind_mcp import embedding
-from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import MCPGateway, PluginRegistry
+from team_mind_mcp.storage import StorageAdapter
 
 
 @pytest.mark.asyncio

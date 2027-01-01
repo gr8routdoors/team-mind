@@ -4,15 +4,16 @@ SPEC-010 / STORY-001: TenantStorageManager and system.sqlite
 
 import os
 import sqlite3
+
 import pytest
 
-from team_mind_mcp.tenant_manager import TenantStorageManager, _MAX_OPEN_ADAPTERS
 from team_mind_mcp.storage import StorageAdapter
-
+from team_mind_mcp.tenant_manager import _MAX_OPEN_ADAPTERS, TenantStorageManager
 
 # ---------------------------------------------------------------------------
 # AC-1: __init__ does not open any connections
 # ---------------------------------------------------------------------------
+
 
 def test_init_no_connections(tmp_path):
     """AC-1: __init__ accepts base_path and sets up state without opening connections."""
@@ -25,6 +26,7 @@ def test_init_no_connections(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-2: initialize() creates system.sqlite with required tables
 # ---------------------------------------------------------------------------
+
 
 def test_initialize_creates_system_sqlite(tmp_path):
     """AC-2: initialize() creates system.sqlite in base_path."""
@@ -93,6 +95,7 @@ def test_initialize_auto_creates_default_tenant(tmp_path):
 # AC-3: create_tenant is idempotent
 # ---------------------------------------------------------------------------
 
+
 def test_create_tenant_inserts_row(tmp_path):
     """AC-3: create_tenant inserts a row into the tenants table."""
     base = str(tmp_path / "mind")
@@ -153,6 +156,7 @@ def test_create_tenant_does_not_create_directory(tmp_path):
 # AC-4: list_tenants
 # ---------------------------------------------------------------------------
 
+
 def test_list_tenants_returns_dicts_with_required_fields(tmp_path):
     """AC-4: list_tenants returns list of dicts with tenant_id and created_at."""
     base = str(tmp_path / "mind")
@@ -176,6 +180,7 @@ def test_list_tenants_returns_dicts_with_required_fields(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-5: get_adapter for registered tenant
 # ---------------------------------------------------------------------------
+
 
 def test_get_adapter_creates_directory_and_db(tmp_path):
     """AC-5: get_adapter lazily creates tenant directory and data.sqlite."""
@@ -223,7 +228,9 @@ def test_get_adapter_returns_functional_storage_adapter(tmp_path):
 
     adapter = mgr.get_adapter("default")
     # A functional adapter should allow querying the documents table
-    cursor = adapter._conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='documents'")
+    cursor = adapter._conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='documents'"
+    )
     assert cursor.fetchone() is not None
     mgr.close()
 
@@ -231,6 +238,7 @@ def test_get_adapter_returns_functional_storage_adapter(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-6: LRU eviction
 # ---------------------------------------------------------------------------
+
 
 def test_lru_eviction_closes_oldest_adapter(tmp_path):
     """AC-6: when more than 64 adapters are open, the LRU one is closed and evicted."""
@@ -287,6 +295,7 @@ def test_lru_eviction_respects_recent_access(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-7: Plugin registry methods
 # ---------------------------------------------------------------------------
+
 
 def test_save_and_get_plugin_record(tmp_path):
     """AC-7: save_plugin_record persists to system.sqlite; get_enabled_plugin_records retrieves it."""
@@ -379,7 +388,9 @@ def test_plugin_records_stored_in_system_sqlite_not_tenant_db(tmp_path):
 
     # Check it's in system.sqlite
     with sqlite3.connect(os.path.join(base, "system.sqlite")) as conn:
-        cursor = conn.execute("SELECT plugin_name FROM registered_plugins WHERE plugin_name='p3'")
+        cursor = conn.execute(
+            "SELECT plugin_name FROM registered_plugins WHERE plugin_name='p3'"
+        )
         assert cursor.fetchone() is not None
 
     # Check it's NOT in default tenant db
@@ -397,6 +408,7 @@ def test_plugin_records_stored_in_system_sqlite_not_tenant_db(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-8: close()
 # ---------------------------------------------------------------------------
+
 
 def test_close_closes_all_adapters(tmp_path):
     """AC-8: close() closes all open tenant adapters."""
@@ -429,6 +441,7 @@ def test_close_closes_system_connection(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-9: StorageAdapter.initialize() no longer creates registered_plugins table
 # ---------------------------------------------------------------------------
+
 
 def test_storage_adapter_does_not_create_registered_plugins(tmp_path):
     """AC-9: StorageAdapter.initialize() no longer creates the registered_plugins table."""
