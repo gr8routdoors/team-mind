@@ -2,16 +2,18 @@
 SPEC-001 / STORY-000: Executable Packaging & Delivery
 """
 
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
 
 
-def run_uv(*arguments: str) -> subprocess.CompletedProcess[str]:
-    """Run ``uv`` in the project's folder."""
+def run(*command: str) -> subprocess.CompletedProcess[str]:
+    """Run a command in the project's folder."""
     return subprocess.run(
-        ["uv", *arguments], capture_output=True, text=True, cwd=ROOT, check=False
+        command, capture_output=True, text=True, cwd=ROOT, check=False
     )
 
 
@@ -21,7 +23,7 @@ def test_the_project_builds_into_a_package(tmp_path: Path) -> None:
     """
     # Given the project
     # When it is built
-    built = run_uv("build", "--out-dir", str(tmp_path))
+    built = run("uv", "build", "--out-dir", str(tmp_path))
 
     # Then there is a wheel and a source distribution
     assert built.returncode == 0, built.stderr
@@ -33,9 +35,12 @@ def test_the_package_adds_the_command() -> None:
     """
     AC-002: CLI Entry Point Execution
     """
-    # Given the installed package
-    # When its command is run
-    done = run_uv("run", "team-mind-mcp")
+    # Given the command that installing the package adds
+    installed = shutil.which("team-mind-mcp", path=Path(sys.executable).parent)
+    assert installed
+
+    # When it is run
+    done = run(installed)
 
     # Then it starts, and ends without an error
     assert done.returncode == 0, done.stderr
