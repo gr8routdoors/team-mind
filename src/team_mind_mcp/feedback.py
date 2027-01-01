@@ -111,8 +111,7 @@ class FeedbackPlugin(ToolProvider):
         if name != "provide_feedback":
             raise ValueError(f"Unsupported tool: {name}")
 
-        doc_id: int | None = arguments.get("doc_id")
-        # JSON Schema counts 3.0 as an integer, and a fraction is refused below.
+        doc_id: float | None = arguments.get("doc_id")
         signal: float | None = arguments.get("signal")
         reason: str | None = arguments.get("reason")
         tombstone: bool | None = arguments.get("tombstone")
@@ -121,13 +120,17 @@ class FeedbackPlugin(ToolProvider):
         if doc_id is None or signal is None:
             raise ValueError("doc_id and signal are required")
 
-        if not isinstance(signal, int) or signal < -5 or signal > 5:
+        # JSON has one kind of number, so a client may write 3 as 3.0.
+        if not -5 <= signal <= 5 or signal != int(signal):
             raise ValueError("Signal must be an integer from -5 to +5")
 
         try:
             adapter = self.tenant_manager.get_adapter(tenant_id)
             feedback = adapter.update_weight(
-                doc_id=doc_id, signal=signal, tombstone=tombstone, reason=reason
+                doc_id=int(doc_id),
+                signal=int(signal),
+                tombstone=tombstone,
+                reason=reason,
             )
             result: JsonObject = {**feedback}
             if reason:

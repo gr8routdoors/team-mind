@@ -29,7 +29,7 @@ def record(storage: StorageAdapter) -> int:
 
 
 async def rate(
-    plugin: FeedbackPlugin, doc_id: int, signal: float, **options: Any
+    plugin: FeedbackPlugin, doc_id: float, signal: float, **options: Any
 ) -> Any:
     return await ask(
         plugin, "provide_feedback", doc_id=doc_id, signal=signal, **options
@@ -107,6 +107,19 @@ async def test_a_signal_outside_the_range_is_refused(
 
     # Then nothing changes
     assert read_weight(storage, record) == before
+
+
+async def test_a_whole_number_may_be_written_with_a_decimal_point(
+    storage: StorageAdapter, feedback: FeedbackPlugin, record: int
+) -> None:
+    # Given a client that writes all numbers with a decimal point
+    # When it rates a record
+    answer = await rate(feedback, float(record), 3.0)
+
+    # Then the rating counts, and the answer names the record by its usual id
+    assert answer["usage_score"] == 3.0
+    assert repr(answer["doc_id"]) == repr(record)
+    assert read_weight(storage, record).usage_score == 3.0
 
 
 async def test_a_record_that_does_not_exist_cannot_be_rated(
