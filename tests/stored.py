@@ -1,0 +1,234 @@
+"""Saves records for a test, and looks at what is stored.
+
+This is the one place outside the tests of the SQLite store that knows its tables.
+The looking goes through a connection of its own, so it only sees what was committed.
+"""
+
+import json
+import sqlite3
+import struct
+from collections.abc import Mapping
+from contextlib import closing
+from dataclasses import dataclass
+from typing import Any, NamedTuple
+
+import sqlite_vec
+
+from team_mind_mcp.storage import StorageAdapter
+
+VECTOR_SIZE = 768
+
+
+def vector(*first_numbers: float) -> list[float]:
+    """A vector that starts with these numbers and is zero from there on."""
+    return [*first_numbers, *[0.0] * (VECTOR_SIZE - len(first_numbers))]
+
+
+# For records and searches where closeness doesn't matter.
+ANY_VECTOR = vector()
+
+
+# --- Saving ---
+
+
+def save_record(
+    storage: StorageAdapter,
+    uri: str = "note://1",
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    near: list[float] = ANY_VECTOR,
+    plugin: str = "notes",
+    record_type: str = "note",
+    parent_id: int | None = None,
+    starting_score: float = 0.0,
+    half_life_days: float | None = None,
+    content_hash: str | None = None,
+    plugin_version: str = "0.0.0",
+) -> int:
+    """Save a record that a search finds near a vector, and return its id."""
+    return storage.save_payload(
+        uri,
+        dict(metadata or {}),
+        near,
+        plugin,
+        record_type,
+        parent_id=parent_id,
+        initial_score=starting_score,
+        decay_half_life_days=half_life_days,
+        content_hash=content_hash,
+        plugin_version=plugin_version,
+    )
+
+
+def save_parent(
+    storage: StorageAdapter,
+    uri: str = "note://1",
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    plugin: str = "notes",
+    record_type: str = "document",
+    content_hash: str | None = None,
+    plugin_version: str = "0.0.0",
+) -> int:
+    """Save a document that only holds its segments, and return its id.
+
+    A segment is a record saved with this id as its ``parent_id``.
+    """
+    return storage.save_parent(
+        uri,
+        plugin,
+        record_type,
+        None if metadata is None else dict(metadata),
+        content_hash=content_hash,
+        plugin_version=plugin_version,
+    )
+
+
+def make_older(storage: StorageAdapter, doc_id: int, *, days: int) -> None:
+    """Make a record as old as if it had been saved this many days ago."""
+    run_sql(
+        storage,
+        "UPDATE doc_weights SET created_at = datetime(created_at, ?) WHERE doc_id = ?",
+        f"-{days} days",
+        doc_id,
+    )
+
+
+# --- Searching ---
+
+
+def find_uris(
+    storage: StorageAdapter,
+    near: list[float] = ANY_VECTOR,
+    *,
+    limit: int = 10,
+    plugins: list[str] | None = None,
+    record_types: list[str] | None = None,
+    metadata_filters: dict[str, str | float | bool] | None = None,
+) -> list[str]:
+    """The URIs of the records that a search finds near a vector, best first."""
+    found = storage.retrieve_by_vector_similarity(
+        near, limit, plugins, record_types, metadata_filters
+    )
+    return [record["uri"] for record in found]
+
+
+# --- Looking inside ---
+
+
+@dataclass(frozen=True)
+class StoredRecord:
+    """A record as it is stored, without its vector and weight."""
+
+    id: int
+    uri: str
+    plugin: str
+    record_type: str
+    content_hash: str | None
+    plugin_version: str
+    semantic_type: str
+    media_type: str
+    parent_id: int | None
+    metadata: dict[str, Any]  # Empty if none was stored.
+
+
+@dataclass(frozen=True)
+class StoredWeight:
+    """What a record's place in the ranking is worked out from."""
+
+    usage_score: float
+    signal_count: int
+    tombstoned: bool
+    decay_half_life_days: float | None
+    created_at: str
+    last_accessed: str | None
+
+
+class Parts(NamedTuple):
+    """How many of each part of a record are stored."""
+
+    documents: int = 0
+    vectors: int = 0
+    weights: int = 0
+
+
+NOTHING = Parts()
+WHOLE_RECORD = Parts(documents=1, vectors=1, weights=1)
+
+
+def read_records(
+    storage: StorageAdapter, record_type: str | None = None
+) -> list[StoredRecord]:
+    """Every stored record, or every one of a type, in the order they were saved."""
+    rows = run_sql(
+        storage,
+        "SELECT id, uri, plugin, record_type, content_hash, plugin_version, "
+        "semantic_type, media_type, parent_id, metadata FROM documents ORDER BY id",
+    )
+    records = [
+        StoredRecord(*envelope, metadata=json.loads(metadata or "{}"))
+        for *envelope, metadata in rows
+    ]
+    return [r for r in records if record_type in (None, r.record_type)]
+
+
+def read_record(storage: StorageAdapter, doc_id: int) -> StoredRecord:
+    """The record with this id, which has to be there."""
+    [record] = [r for r in read_records(storage) if r.id == doc_id]
+    return record
+
+
+def read_weight(storage: StorageAdapter, doc_id: int) -> StoredWeight:
+    """The weight of a record, which has to have one."""
+    [(score, signals, tombstoned, *rest)] = run_sql(
+        storage,
+        "SELECT usage_score, signal_count, tombstoned, decay_half_life_days, "
+        "created_at, last_accessed FROM doc_weights WHERE doc_id = ?",
+        doc_id,
+    )
+    return StoredWeight(score, signals, bool(tombstoned), *rest)
+
+
+def read_vector(storage: StorageAdapter, doc_id: int) -> list[float]:
+    """The vector of a record, which has to have one.
+
+    Compare it with ``pytest.approx``, since it is stored with fewer digits.
+    """
+    [[packed]] = run_sql(
+        storage, "SELECT embedding FROM vec_documents WHERE id = ?", doc_id
+    )
+    return list(struct.unpack(f"{VECTOR_SIZE}f", packed))
+
+
+def count_parts(storage: StorageAdapter, doc_id: int | None = None) -> Parts:
+    """Count what is stored under an id, or in all.
+
+    It also counts a vector or weight that was left behind by a deleted record.
+    """
+    counts = [
+        run_sql(
+            storage,
+            f"SELECT COUNT(*) FROM {table} WHERE ?1 IS NULL OR {key} = ?1",
+            doc_id,
+        )[0][0]
+        for table, key in [
+            ("documents", "id"),
+            ("vec_documents", "id"),
+            ("doc_weights", "doc_id"),
+        ]
+    ]
+    return Parts(*counts)
+
+
+def run_sql(
+    storage: StorageAdapter, statement: str, *parameters: object
+) -> list[tuple[Any, ...]]:
+    """Run one SQL statement on the store's file, and return its rows.
+
+    For what only one test needs; anything else has a helper above.
+    """
+    with closing(sqlite3.connect(storage.db_path)) as database, database:
+        allow = True  # It is taken by position only.
+        database.enable_load_extension(allow)
+        sqlite_vec.load(database)
+        return database.execute(statement, parameters).fetchall()
