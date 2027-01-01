@@ -37,7 +37,8 @@ def test_ac003_backward_compatible():
         spec = RecordTypeSpec(name="legacy_type", description="A legacy type")
     except TypeError as exc:
         raise AssertionError(
-            f"Unexpected error creating RecordTypeSpec without default_reliability: {exc}"
+            f"Unexpected error creating RecordTypeSpec without "
+            f"default_reliability: {exc}"
         ) from exc
 
     # Then no error occurs and default_reliability is None

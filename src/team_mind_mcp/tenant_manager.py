@@ -61,7 +61,8 @@ class TenantStorageManager:
                 )
             if "supported_media_types" not in plugin_columns:
                 self._system_conn.execute(
-                    "ALTER TABLE registered_plugins ADD COLUMN supported_media_types JSON"
+                    "ALTER TABLE registered_plugins ADD COLUMN "
+                    "supported_media_types JSON"
                 )
             self._system_conn.execute("""
                 CREATE TABLE IF NOT EXISTS tenants (
@@ -141,16 +142,14 @@ class TenantStorageManager:
         cursor = self._system_conn.execute(
             "SELECT tenant_id, created_at, metadata FROM tenants"
         )
-        results = []
-        for row in cursor.fetchall():
-            results.append(
-                {
-                    "tenant_id": row[0],
-                    "created_at": row[1],
-                    "metadata": json.loads(row[2]) if row[2] else None,
-                }
-            )
-        return results
+        return [
+            {
+                "tenant_id": tenant_id,
+                "created_at": created_at,
+                "metadata": json.loads(metadata) if metadata else None,
+            }
+            for tenant_id, created_at, metadata in cursor
+        ]
 
     def get_adapter(self, tenant_id: str) -> StorageAdapter:
         """Get or lazily create a StorageAdapter for a tenant.
@@ -307,6 +306,7 @@ class TenantStorageManager:
     def query_across_tenants(
         self,
         query_fn: Callable[[StorageAdapter], list[dict]],
+        *,
         sort_key: str = "final_rank",
         sort_descending: bool = False,
         tenant_ids: list[str] | None = None,

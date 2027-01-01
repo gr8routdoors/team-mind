@@ -50,7 +50,10 @@ def test_weight_row_auto_created_on_save(tmp_path):
     # Then a corresponding row in doc_weights exists
     with adapter._conn:
         row = adapter._conn.execute(
-            "SELECT usage_score, tombstoned, created_at FROM doc_weights WHERE doc_id = ?",
+            (
+                "SELECT usage_score, tombstoned, created_at FROM doc_weights WHERE "
+                "doc_id = ?"
+            ),
             (doc_id,),
         ).fetchone()
 

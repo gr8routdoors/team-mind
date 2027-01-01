@@ -67,7 +67,10 @@ async def test_ac001_ingestion_yields_parent_and_segments(storage, tmp_path, ten
     # And one markdown_chunk segment per paragraph, each linked by parent_id
     segments = _rows(
         storage,
-        "SELECT id, parent_id FROM documents WHERE record_type = 'markdown_chunk' ORDER BY id",
+        (
+            "SELECT id, parent_id FROM documents WHERE record_type = 'markdown_chunk' "
+            "ORDER BY id"
+        ),
     )
     assert len(segments) == 2
     assert all(seg[1] == parent_id for seg in segments)

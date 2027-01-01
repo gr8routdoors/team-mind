@@ -129,7 +129,10 @@ def test_ac004_migration_applies_to_existing_data(tmp_path):
         """)
         # Insert a pre-existing row
         conn.execute(
-            "INSERT INTO documents (uri, plugin, doctype, plugin_version) VALUES (?, ?, ?, ?)",
+            (
+                "INSERT INTO documents (uri, plugin, doctype, plugin_version) VALUES "
+                "(?, ?, ?, ?)"
+            ),
             ("file:///existing/doc.md", "old_plugin", "old_doctype", "1.0.0"),
         )
 
@@ -140,7 +143,8 @@ def test_ac004_migration_applies_to_existing_data(tmp_path):
     # Then all existing rows have semantic_type = '' and media_type = ''
     with sqlite3.connect(str(db_path)) as conn:
         cursor = conn.execute(
-            "SELECT uri, plugin, record_type, plugin_version, semantic_type, media_type FROM documents"
+            "SELECT uri, plugin, record_type, plugin_version, semantic_type, "
+            "media_type FROM documents"
         )
         rows = cursor.fetchall()
 
@@ -219,7 +223,10 @@ def test_ac006_registered_plugins_idempotent_in_system_sqlite(tmp_path):
             )
         """)
         conn.execute(
-            "INSERT INTO registered_plugins (plugin_name, plugin_type, module_path) VALUES (?, ?, ?)",
+            (
+                "INSERT INTO registered_plugins (plugin_name, plugin_type, "
+                "module_path) VALUES (?, ?, ?)"
+            ),
             ("my_plugin", "tool_provider", "my.module.Plugin"),
         )
 
@@ -230,7 +237,8 @@ def test_ac006_registered_plugins_idempotent_in_system_sqlite(tmp_path):
     # Then the pre-existing row is still intact
     with sqlite3.connect(system_db) as conn:
         cursor = conn.execute(
-            "SELECT plugin_name, plugin_type, module_path, semantic_types, supported_media_types "
+            "SELECT plugin_name, plugin_type, module_path, semantic_types, "
+            "supported_media_types "
             "FROM registered_plugins"
         )
         rows = cursor.fetchall()

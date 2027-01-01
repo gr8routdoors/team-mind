@@ -360,7 +360,8 @@ def test_storage_adapter_initialize_no_registered_plugins_table(tmp_path):
 
     with sqlite3.connect(db_path) as conn:
         cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='registered_plugins'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND "
+            "name='registered_plugins'"
         )
         assert cursor.fetchone() is None
 

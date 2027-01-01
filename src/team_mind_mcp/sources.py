@@ -31,19 +31,19 @@ async def read_source(uri: str, *, accept_html: bool = True) -> str:
             kind depends on what went wrong.
     """
     # Reading waits on a disk or another server, so it is kept off the event loop.
-    return await asyncio.to_thread(_read, uri, accept_html)
+    return await asyncio.to_thread(_read, uri, accept_html=accept_html)
 
 
-def _read(uri: str, accept_html: bool) -> str:
+def _read(uri: str, *, accept_html: bool) -> str:
     scheme = urlsplit(uri).scheme
     if scheme == "file":
         return path_from_uri(uri).read_bytes().decode("utf-8")
     if scheme in ("http", "https"):
-        return _read_web_page(uri, accept_html)
+        return _read_web_page(uri, accept_html=accept_html)
     raise ValueError(f"neither a file nor a web page: {uri}")
 
 
-def _read_web_page(address: str, accept_html: bool) -> str:
+def _read_web_page(address: str, *, accept_html: bool) -> str:
     deadline = time.monotonic() + _SECONDS_TO_WAIT
     # Many sites refuse the name that urllib gives itself.
     request = Request(_encode(address), headers={"User-Agent": "team-mind-mcp"})

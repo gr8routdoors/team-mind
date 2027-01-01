@@ -81,7 +81,8 @@ def test_ac001_semantic_types_persisted_as_json(tmp_path):
     system_db = os.path.join(base, "system.sqlite")
     with sqlite3.connect(system_db) as conn:
         row = conn.execute(
-            "SELECT semantic_types FROM registered_plugins WHERE plugin_name = 'arch_plugin'"
+            "SELECT semantic_types FROM registered_plugins WHERE plugin_name = "
+            "'arch_plugin'"
         ).fetchone()
 
     assert row is not None
@@ -115,7 +116,8 @@ def test_ac002_supported_media_types_persisted_as_json(tmp_path):
     system_db = os.path.join(base, "system.sqlite")
     with sqlite3.connect(system_db) as conn:
         row = conn.execute(
-            "SELECT supported_media_types FROM registered_plugins WHERE plugin_name = 'md_plugin'"
+            "SELECT supported_media_types FROM registered_plugins WHERE "
+            "plugin_name = 'md_plugin'"
         ).fetchone()
 
     assert row is not None

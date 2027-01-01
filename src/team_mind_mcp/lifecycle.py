@@ -56,7 +56,7 @@ class PluginLoader:
         try:
             module = importlib.import_module(module_name)
         except ImportError as e:
-            raise ValueError(f"Could not import module '{module_name}': {e}")
+            raise ValueError(f"Could not import module '{module_name}': {e}") from e
 
         cls = getattr(module, class_name, None)
         if cls is None:
@@ -129,7 +129,10 @@ class LifecyclePlugin(ToolProvider):
                     "properties": {
                         "module_path": {
                             "type": "string",
-                            "description": "Dotted Python path to the plugin class (e.g., 'my_plugins.travel.TravelPlugin').",
+                            "description": (
+                                "Dotted Python path to the plugin class (e.g., "
+                                "'my_plugins.travel.TravelPlugin')."
+                            ),
                         },
                         "config": {
                             "type": "object",
@@ -148,7 +151,10 @@ class LifecyclePlugin(ToolProvider):
                         "semantic_types": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": 'Semantic types this plugin handles. Use ["*"] for wildcard (process all content).',
+                            "description": (
+                                'Semantic types this plugin handles. Use ["*"] for '
+                                "wildcard (process all content)."
+                            ),
                         },
                         "supported_media_types": {
                             "type": "array",
@@ -228,11 +234,7 @@ class LifecyclePlugin(ToolProvider):
                     f"{option}."
                 )
 
-        if (
-            plugin.name in self.registry._tool_providers
-            or any(p.name == plugin.name for p in self.registry._ingest_processors)
-            or any(o.name == plugin.name for o in self.registry._ingest_observers)
-        ):
+        if self.registry.is_registered(plugin.name):
             return self._change_types(plugin, arguments)
 
         # Register
@@ -352,20 +354,20 @@ class LifecyclePlugin(ToolProvider):
 
         # Core plugins (from registry)
         seen = set()
-        for pname, provider in self.registry._tool_providers.items():
+        for provider in self.registry.get_tool_providers():
             tools = [t.name for t in provider.get_tools()]
             plugins.append(
                 {
-                    "name": pname,
+                    "name": provider.name,
                     "plugin_type": PluginLoader.get_plugin_type(provider),
                     "tools": tools,
                     **self._status(provider),
                     "source": "runtime",
                 }
             )
-            seen.add(pname)
+            seen.add(provider.name)
 
-        for proc in self.registry._ingest_processors:
+        for proc in self.registry.get_ingest_processors():
             if proc.name not in seen:
                 plugins.append(
                     {
@@ -378,7 +380,7 @@ class LifecyclePlugin(ToolProvider):
                 )
                 seen.add(proc.name)
 
-        for obs in self.registry._ingest_observers:
+        for obs in self.registry.get_ingest_observers():
             if obs.name not in seen:
                 ef = self.registry.get_event_filter(obs)
                 plugins.append(
@@ -417,9 +419,13 @@ def _storage_arguments(
     by_name = (), {"storage": storage}
     if "storage" in signature.parameters:
         return by_name
-    if first and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD):
-        if first.default is first.empty and first.name not in config:
-            return (storage,), {}
+    if (
+        first
+        and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD)
+        and first.default is first.empty
+        and first.name not in config
+    ):
+        return (storage,), {}
     if inspect.Parameter.VAR_KEYWORD in kinds:
         return by_name
     if inspect.Parameter.VAR_POSITIONAL in kinds:

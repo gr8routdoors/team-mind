@@ -88,7 +88,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             ),
             RecordTypeSpec(
                 name="markdown_chunk",
-                description="A paragraph-level chunk extracted from a markdown document.",
+                description=(
+                    "A paragraph-level chunk extracted from a markdown document."
+                ),
                 schema={
                     "type": "object",
                     "properties": {
@@ -137,7 +139,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                         "record_types": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Filter results to these document types only.",
+                            "description": (
+                                "Filter results to these document types only."
+                            ),
                         },
                         "metadata_filters": METADATA_FILTERS_OPTION,
                         "tenant_ids": TENANT_IDS_OPTION,
@@ -308,7 +312,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
         if not any(segment["feedback"] for segment in old_segments):
             return
         old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
-        for chunk_id, match in zip(chunk_ids, match_pieces(old_chunks, chunks)):
+        for chunk_id, match in zip(
+            chunk_ids, match_pieces(old_chunks, chunks), strict=True
+        ):
             feedback = None if match is None else old_segments[match]["feedback"]
             if feedback:
                 storage.restore_feedback(chunk_id, feedback)
@@ -363,6 +369,6 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 plugin_version=self.version,
                 vector=vector,
             )
-            for number, (chunk, vector) in enumerate(zip(chunks, vectors))
+            for number, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
         ]
         return parent_id, chunk_ids

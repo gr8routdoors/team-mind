@@ -47,7 +47,8 @@ def test_initialize_creates_registered_plugins_table(tmp_path):
 
     with sqlite3.connect(os.path.join(base, "system.sqlite")) as conn:
         cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='registered_plugins'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND "
+            "name='registered_plugins'"
         )
         assert cursor.fetchone() is not None
 
@@ -398,7 +399,8 @@ def test_plugin_records_stored_in_system_sqlite_not_tenant_db(tmp_path):
     tenant_db = os.path.join(base, "tenants", "default", "data.sqlite")
     with sqlite3.connect(tenant_db) as conn:
         cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='registered_plugins'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND "
+            "name='registered_plugins'"
         )
         # The table should not exist in the tenant db
         assert cursor.fetchone() is None
@@ -451,7 +453,8 @@ def test_storage_adapter_does_not_create_registered_plugins(tmp_path):
 
     with sqlite3.connect(db_path) as conn:
         cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='registered_plugins'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND "
+            "name='registered_plugins'"
         )
         assert cursor.fetchone() is None
 

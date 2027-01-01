@@ -6,7 +6,6 @@ no text leaves it.
 """
 
 import asyncio
-import functools
 import hashlib
 import os
 import sys
@@ -60,14 +59,14 @@ def embed_texts(texts: Sequence[str]) -> list[list[float]]:
     """
     if not texts:
         return []
-    model = _load_model()
+    model = model_loader.get()
     # Texts of about the same length share a batch, so that few are padded much.
     order = sorted(range(len(texts)), key=lambda index: len(texts[index]))
     vectors: dict[int, list[float]] = {}
     for start in range(0, len(order), _BATCH_SIZE):
         batch = order[start : start + _BATCH_SIZE]
         found = model.embed([texts[index] for index in batch])
-        vectors.update(zip(batch, found.tolist()))
+        vectors.update(zip(batch, found.tolist(), strict=True))
     return [vectors[index] for index in range(len(texts))]
 
 
@@ -115,36 +114,48 @@ class _Model:
         return sums / np.maximum(lengths, 1e-9)
 
 
-_loading = threading.Lock()
+class ModelLoader:
+    """Loads the model when it is first needed, and keeps it.
 
-# When the last download failed, and the message about it.
-_failed_download: tuple[float, str] | None = None
-
-
-def _load_model() -> _Model:
-    """Load the model once, however many threads ask for it at the same time.
-
-    After a failed download, everyone gets the same error for a while, and only then
-    is the next one tried.
+    However many threads ask for it at the same time, it is loaded once. After a
+    failed download, everyone gets the same error for a while, and only then is the
+    next one tried.
     """
-    global _failed_download
-    with _loading:
-        folder = os.environ.get(MODEL_FOLDER_VARIABLE)
-        if folder:
-            return _load_model_from(folder)
-        if _failed_download is not None:
-            failed_at, message = _failed_download
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._model: _Model | None = None
+        # The folder that the model came from, or None for a download.
+        self._folder: str | None = None
+        # When the last download failed, and the message about it.
+        self._failed_download: tuple[float, str] | None = None
+
+    def get(self) -> _Model:
+        """Return the model.
+
+        Raises:
+            ModelNotAvailableError: The model couldn't be loaded.
+        """
+        folder = os.environ.get(MODEL_FOLDER_VARIABLE) or None
+        with self._lock:
+            if self._model is None or folder != self._folder:
+                self._model = _load_from(folder) if folder else self._download()
+                self._folder = folder
+            return self._model
+
+    def _download(self) -> _Model:
+        if self._failed_download is not None:
+            failed_at, message = self._failed_download
             if time.monotonic() - failed_at < _SECONDS_UNTIL_NEXT_DOWNLOAD:
                 raise ModelNotAvailableError(message)
         try:
-            return _load_model_from(None)
+            return _load_from(None)
         except ModelNotAvailableError as error:
-            _failed_download = time.monotonic(), str(error)
+            self._failed_download = time.monotonic(), str(error)
             raise
 
 
-@functools.lru_cache(maxsize=1)
-def _load_model_from(folder: str | None) -> _Model:
+def _load_from(folder: str | None) -> _Model:
     try:
         return _Model(_find(_NETWORK_FILE, folder), _find(_TOKENIZER_FILE, folder))
     except Exception as error:
@@ -163,3 +174,6 @@ def _find(file: str, folder: str | None) -> Path:
     if not isinstance(try_to_load_from_cache(MODEL, file, revision=_REVISION), str):
         print(f"Downloading {file} of {MODEL} (once)...", file=sys.stderr)
     return Path(hf_hub_download(MODEL, file, revision=_REVISION))
+
+
+model_loader = ModelLoader()

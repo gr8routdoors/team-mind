@@ -169,9 +169,8 @@ async def test_many_files_try_a_missing_model_once(tmp_path, tenants, monkeypatc
         raise ConnectionError("no network")
 
     monkeypatch.setattr(embedding, "hf_hub_download", fail)
-    monkeypatch.setattr(embedding, "_failed_download", None)
+    monkeypatch.setattr(embedding, "model_loader", embedding.ModelLoader())
     monkeypatch.delenv(embedding.MODEL_FOLDER_VARIABLE)
-    embedding._load_model_from.cache_clear()
     notes = [tmp_path / f"{number}.md" for number in range(5)]
     for note in notes:
         note.write_text(f"Note {note.name}")

@@ -52,7 +52,7 @@ def _reindex_records(storage: StorageAdapter, registry: PluginRegistry) -> Count
             vectors = embed_texts(
                 [text_to_embed(record["metadata"], spec) or "" for record in records]
             )
-            for record, vector in zip(records, vectors):
+            for record, vector in zip(records, vectors, strict=True):
                 storage.replace_vector(record["id"], record["metadata"], vector)
             rebuilt[f"{spec.plugin}:{spec.name}"] += len(records)
             last_id = records[-1]["id"]

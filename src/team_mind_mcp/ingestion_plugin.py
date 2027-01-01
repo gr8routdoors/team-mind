@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from mcp.types import TextContent, Tool
 
@@ -20,11 +21,17 @@ _DOCUMENT_SCHEMA = {
         },
         "content": {
             "type": "string",
-            "description": "Optional inline raw content; when present it is used directly with no fetch.",
+            "description": (
+                "Optional inline raw content; when present it is used directly with no "
+                "fetch."
+            ),
         },
         "media_type": {
             "type": "string",
-            "description": "Media type of the content (e.g. text/markdown). Required when 'content' is present.",
+            "description": (
+                "Media type of the content (e.g. text/markdown). Required when "
+                "'content' is present."
+            ),
         },
     },
     "required": ["uri"],
@@ -52,7 +59,7 @@ class _RequestedItems:
 class IngestionPlugin(ToolProvider):
     """Exposes the internal ingestion loop to external MCP Clients."""
 
-    lists_judged_by_item = {
+    lists_judged_by_item: ClassVar = {
         "ingest_documents": {"uris", "documents"},
         "submit_structured": {"records"},
     }
@@ -71,7 +78,10 @@ class IngestionPlugin(ToolProvider):
         return [
             Tool(
                 name="ingest_documents",
-                description="Ingest new documents or URIs into the central knowledge base. Requires at least one item in 'uris' or 'documents'.",
+                description=(
+                    "Ingest new documents or URIs into the central knowledge base. "
+                    "Requires at least one item in 'uris' or 'documents'."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -89,13 +99,22 @@ class IngestionPlugin(ToolProvider):
                         },
                         "documents": {
                             "type": "array",
-                            "description": "Documents to ingest by value. Each item's 'uri' is the identity key; supply 'content' to pass raw content inline (no fetch), in which case 'media_type' is required. Omit 'content' to ingest the uri by reference.",
+                            "description": (
+                                "Documents to ingest by value. Each item's 'uri' is "
+                                "the identity key; supply 'content' to pass raw "
+                                "content inline (no fetch), in which case 'media_type' "
+                                "is required. Omit 'content' to ingest the uri by "
+                                "reference."
+                            ),
                             "items": _DOCUMENT_SCHEMA,
                         },
                         "semantic_types": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Semantic types for routing this ingest to matching processors.",
+                            "description": (
+                                "Semantic types for routing this ingest to matching "
+                                "processors."
+                            ),
                         },
                         "reliability_hint": reliability_schema(
                             "Optional reliability hint (0.0–1.0) for the ingested "
@@ -103,7 +122,9 @@ class IngestionPlugin(ToolProvider):
                         ),
                         "tenant_id": {
                             "type": "string",
-                            "description": "Tenant to ingest documents into (default: 'default').",
+                            "description": (
+                                "Tenant to ingest documents into (default: 'default')."
+                            ),
                         },
                     },
                     # "uris or documents" is checked in the handler: several
@@ -113,13 +134,19 @@ class IngestionPlugin(ToolProvider):
             ),
             Tool(
                 name="submit_structured",
-                description="Submit one or more pre-refined records for validated ingestion against their record types' JSON Schemas.",
+                description=(
+                    "Submit one or more pre-refined records for validated ingestion "
+                    "against their record types' JSON Schemas."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
                         "records": {
                             "type": "array",
-                            "description": "Batch of records; each validated and written independently.",
+                            "description": (
+                                "Batch of records; each validated and written "
+                                "independently."
+                            ),
                             "items": RECORD_SCHEMA,
                         },
                         "tenant_id": {

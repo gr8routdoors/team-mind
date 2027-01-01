@@ -19,14 +19,19 @@ class DoctypeDiscoveryPlugin(ToolProvider):
         return [
             Tool(
                 name="list_record_types",
-                description="Discover available record types and their schemas across all plugins.",
+                description=(
+                    "Discover available record types and their schemas across all "
+                    "plugins."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
                         "plugins": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Filter to record types from these plugins only.",
+                            "description": (
+                                "Filter to record types from these plugins only."
+                            ),
                         },
                         "record_types": {
                             "type": "array",

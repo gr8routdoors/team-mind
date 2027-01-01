@@ -129,7 +129,10 @@ def test_save_parent_optional_fields_stored_when_provided(adapter):
 
     # Then the row has the provided values
     row = adapter._conn.execute(
-        "SELECT metadata, content_hash, plugin_version, semantic_type, media_type FROM documents WHERE id = ?",
+        (
+            "SELECT metadata, content_hash, plugin_version, semantic_type, media_type "
+            "FROM documents WHERE id = ?"
+        ),
         (doc_id,),
     ).fetchone()
 
@@ -155,7 +158,10 @@ def test_save_parent_optional_fields_use_defaults_when_omitted(adapter):
     # Then defaults are stored: metadata=None, plugin_version="0.0.0",
     # semantic_type="", media_type=""
     row = adapter._conn.execute(
-        "SELECT metadata, content_hash, plugin_version, semantic_type, media_type FROM documents WHERE id = ?",
+        (
+            "SELECT metadata, content_hash, plugin_version, semantic_type, media_type "
+            "FROM documents WHERE id = ?"
+        ),
         (doc_id,),
     ).fetchone()
 
