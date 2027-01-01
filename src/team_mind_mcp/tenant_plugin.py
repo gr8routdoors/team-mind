@@ -1,3 +1,5 @@
+"""The tools that add and list tenants."""
+
 import json
 
 from mcp.types import TextContent, Tool

@@ -1,3 +1,5 @@
+"""The tools that rate or hide a record, and list the ratings with their reasons."""
+
 import json
 
 from mcp.types import TextContent, Tool

@@ -1,3 +1,5 @@
+"""The tools that take documents and finished records in."""
+
 import json
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field

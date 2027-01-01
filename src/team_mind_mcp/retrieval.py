@@ -1,3 +1,5 @@
+"""The tools that search stored records, and read documents and segments back."""
+
 import asyncio
 import json
 import urllib.parse
@@ -286,13 +288,20 @@ class DocumentRetrievalPlugin(ToolProvider):
         Raises:
             ValueError: All that is left is a source that can't be read any more.
         """
-        kept = [d for d in documents if not d["parent"]["tombstoned"]] or documents
+        kept = [
+            document for document in documents if not document["parent"]["tombstoned"]
+        ] or documents
         answers: list[str] = []
         failures: list[ValueError] = []
         for stored in _by_address(uri, documents):
-            records = [document for document in stored if document in kept]
-            answers += [text for d in records for text in _segment_texts(uri, d)]
-            records = [d for d in records if not _segment_texts(uri, d)]
+            records: list[DocumentWithSegments] = []
+            for document in stored:
+                if document not in kept:
+                    continue
+                segment_texts = _segment_texts(uri, document)
+                answers += segment_texts
+                if not segment_texts:
+                    records.append(document)
 
             pointers = self._find_pointers(records, stored)
             try:
@@ -302,7 +311,7 @@ class DocumentRetrievalPlugin(ToolProvider):
                 text = str(gone)
             if text is not None:
                 answers.append(text)
-                records = [d for d in records if d not in pointers]
+                records = [record for record in records if record not in pointers]
             answers += [_read_record(record) for record in records]
         if len(answers) == len(failures):
             raise failures[0]
@@ -345,7 +354,7 @@ class DocumentRetrievalPlugin(ToolProvider):
 
 def _pick_segments(documents: list[DocumentWithSegments]) -> JsonObject:
     """Return the oldest document that has segments, or else the oldest one."""
-    document = next((d for d in documents if d["segments"]), documents[0])
+    document = next((each for each in documents if each["segments"]), documents[0])
     [parent, *segments] = without_full_text([document["parent"], *document["segments"]])
     return {"parent": parent, "segments": segments}
 
@@ -373,7 +382,8 @@ def _by_address(
         address = canonical_uri(document["parent"]["uri"])
         groups.setdefault(address, []).append(document)
     asked = canonical_uri(uri)
-    return [groups[address] for address in sorted(groups, key=lambda a: a != asked)]
+    first = groups.pop(asked, None)
+    return [first, *groups.values()] if first else [*groups.values()]
 
 
 async def _read_source_text(
@@ -408,7 +418,9 @@ def _read_record(document: DocumentWithSegments) -> str:
     if text is not None:
         return text
     # A text that was sent in is answered by itself.
-    metadata = {k: v for k, v in parent["metadata"].items() if k != SENT_TEXT}
+    metadata = {
+        key: value for key, value in parent["metadata"].items() if key != SENT_TEXT
+    }
     return json.dumps({**document, "parent": {**parent, "metadata": metadata}})
 
 
@@ -421,8 +433,11 @@ def _segment_texts(uri: str, document: DocumentWithSegments) -> list[str]:
     asked = canonical_uri(uri)
     if canonical_uri(document["parent"]["uri"]) == asked:
         return []
-    segments = [s for s in document["segments"] if canonical_uri(s["uri"]) == asked]
-    texts = [_own_text(segment) for segment in segments]
+    texts = [
+        _own_text(segment)
+        for segment in document["segments"]
+        if canonical_uri(segment["uri"]) == asked
+    ]
     return [text for text in texts if text is not None]
 
 
@@ -458,6 +473,8 @@ async def _read_live(uri: str) -> str:
     """
     try:
         return await read_source(uri)
-    except Exception as e:
+    except Exception as error:
         # The gateway turns a ValueError into an MCP error reply.
-        raise ValueError(f"Document no longer available at {uri}. Details: {e}") from e
+        raise ValueError(
+            f"Document no longer available at {uri}. Details: {error}"
+        ) from error

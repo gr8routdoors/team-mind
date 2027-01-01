@@ -1,3 +1,5 @@
+"""The tool that tells which record types there are."""
+
 import json
 
 from mcp.types import TextContent, Tool

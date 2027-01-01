@@ -1,11 +1,9 @@
-"""Canonical validated write path for records (SPEC-012, STORY-002).
+"""The one way to store a record (SPEC-012, STORY-002).
 
-Every record — pushed externally via ``submit_structured`` or written by a
-plugin refining raw input — goes through :func:`write_record`. It is the single
-write choke point: it validates the payload against the record type's JSON
-Schema, embeds (when an ``embed_source`` is declared), hashes, seeds reliability,
-and writes idempotently. This prevents write-sprawl (the framework writing one
-way, plugins another) and makes schema enforcement universal and free.
+Every record goes through :func:`write_record`, whether a caller sent it with
+``submit_structured`` or a plugin made it from a document. So every record fits the
+schema of its type, can be searched if its type says by what, starts with its
+reliability, and replaces the one that it is a new version of.
 """
 
 import json
@@ -36,25 +34,24 @@ class RecordValidationError(ValueError):
 
 
 def validate_record(payload: object, schema: JsonSchema) -> list[str]:
-    """Validate ``payload`` against a JSON Schema.
+    """Return what a JSON Schema finds wrong with a payload, sorted by path.
 
-    Returns an empty list when valid, else a stable, sorted list of structured
-    error strings (``"<path>: <message>"``, or just the message for root errors).
+    Each error reads ``"<path>: <message>"``, or only the message if it is about the
+    payload as a whole. The list is empty if the payload is valid.
     """
-    validator = Draft202012Validator(schema)
     errors = sorted(
-        validator.iter_errors(payload),
-        key=lambda e: (list(e.absolute_path), e.message),
+        Draft202012Validator(schema).iter_errors(payload),
+        key=lambda error: (list(error.absolute_path), error.message),
     )
-    formatted: list[str] = []
-    for err in errors:
-        path = ".".join(str(p) for p in err.absolute_path)
-        formatted.append(f"{path}: {err.message}" if path else err.message)
-    return formatted
+    messages: list[str] = []
+    for error in errors:
+        path = ".".join(str(part) for part in error.absolute_path)
+        messages.append(f"{path}: {error.message}" if path else error.message)
+    return messages
 
 
 def _resolve_field_path(payload: JsonObject, path: str) -> Any:
-    """Resolve a dotted field path against the payload; None if any part misses."""
+    """Return what is at a dotted path in the payload, or None if nothing is."""
     current: Any = payload
     for part in path.split("."):
         if is_json_object(current) and part in current:
@@ -80,7 +77,7 @@ def text_to_embed(payload: JsonObject, spec: RecordTypeSpec) -> str | None:
 
 
 def _canonical_json(payload: JsonObject) -> str:
-    """Stable JSON serialization for hashing (key order independent)."""
+    """The payload as JSON that is the same whatever order its keys are in."""
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
