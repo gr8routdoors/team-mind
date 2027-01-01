@@ -4,13 +4,16 @@ Roadmap items: central knowledge gateway, bundle ingestion pipeline, embedded
 storage engine, markdown processor, document lifecycle, idempotent ingestion.
 """
 
+from pathlib import Path
+
 import pytest
+from installation import TeamMind
 
 KEYS = "Rotate the signing keys every quarter."
 WHALES = "Blue whales sing at very low frequencies."
 
 
-async def test_server_starts_and_lists_its_tools(team_mind):
+async def test_server_starts_and_lists_its_tools(team_mind: TeamMind) -> None:
     # Given a fresh installation
     # When a client connects
     async with team_mind.server() as client:
@@ -35,7 +38,9 @@ async def test_server_starts_and_lists_its_tools(team_mind):
     }
 
 
-async def test_local_file_is_ingested_found_and_read_back(team_mind, notes):
+async def test_local_file_is_ingested_found_and_read_back(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a markdown file with two paragraphs
     page = notes / "handbook.md"
     page.write_text(f"{KEYS}\n\n{WHALES}")
@@ -54,7 +59,9 @@ async def test_local_file_is_ingested_found_and_read_back(team_mind, notes):
         assert whole.text == f"{KEYS}\n\n{WHALES}"
 
 
-async def test_folder_is_ingested_with_its_subfolders(team_mind, notes):
+async def test_folder_is_ingested_with_its_subfolders(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given files at two levels
     (notes / "keys.md").write_text(KEYS)
     (notes / "sea").mkdir()
@@ -69,7 +76,9 @@ async def test_folder_is_ingested_with_its_subfolders(team_mind, notes):
         assert (await client.search(WHALES))[0]["metadata"]["chunk"] == WHALES
 
 
-async def test_stored_content_survives_a_restart(team_mind, notes):
+async def test_stored_content_survives_a_restart(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given content saved by one run of the server
     (notes / "keys.md").write_text(KEYS)
     async with team_mind.server() as client:
@@ -81,7 +90,9 @@ async def test_stored_content_survives_a_restart(team_mind, notes):
         assert (await client.search(KEYS))[0]["metadata"]["chunk"] == KEYS
 
 
-async def test_editing_a_file_replaces_its_old_text(team_mind, notes):
+async def test_editing_a_file_replaces_its_old_text(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given an ingested file
     page = notes / "keys.md"
     page.write_text(KEYS)
@@ -97,7 +108,9 @@ async def test_editing_a_file_replaces_its_old_text(team_mind, notes):
         assert [record["metadata"]["chunk"] for record in found] == [WHALES]
 
 
-async def test_ingesting_an_unchanged_file_again_changes_nothing(team_mind, notes):
+async def test_ingesting_an_unchanged_file_again_changes_nothing(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given an ingested file that someone has rated
     page = notes / "keys.md"
     page.write_text(KEYS)
@@ -114,7 +127,7 @@ async def test_ingesting_an_unchanged_file_again_changes_nothing(team_mind, note
         assert (after["id"], after["usage_score"]) == (before["id"], 4)
 
 
-async def test_text_sent_in_is_found(team_mind):
+async def test_text_sent_in_is_found(team_mind: TeamMind) -> None:
     # Given text that exists nowhere else
     note = {"uri": "note://1", "content": KEYS, "media_type": "text/markdown"}
     async with team_mind.server() as client:
@@ -125,7 +138,7 @@ async def test_text_sent_in_is_found(team_mind):
         assert (await client.search(KEYS))[0]["metadata"]["chunk"] == KEYS
 
 
-async def test_text_nobody_can_store_is_reported(team_mind):
+async def test_text_nobody_can_store_is_reported(team_mind: TeamMind) -> None:
     # Given text in a format that no plugin reads
     table = {"uri": "note://table", "content": "a,b", "media_type": "text/csv"}
     async with team_mind.server() as client:
@@ -137,7 +150,7 @@ async def test_text_nobody_can_store_is_reported(team_mind):
         assert "note://table" in reply.text
 
 
-async def test_unsupported_file_is_reported(team_mind, notes):
+async def test_unsupported_file_is_reported(team_mind: TeamMind, notes: Path) -> None:
     # Given a file in a format that no plugin reads
     script = notes / "script.py"
     script.write_text("print('hello')")
@@ -150,7 +163,9 @@ async def test_unsupported_file_is_reported(team_mind, notes):
         assert "script.py" in reply.text
 
 
-async def test_good_files_are_kept_when_one_is_missing(team_mind, notes):
+async def test_good_files_are_kept_when_one_is_missing(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given one real file and one that does not exist
     (notes / "keys.md").write_text(KEYS)
     async with team_mind.server() as client:
@@ -163,7 +178,9 @@ async def test_good_files_are_kept_when_one_is_missing(team_mind, notes):
 
 
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])
-async def test_ordinary_file_names_work(team_mind, notes, name):
+async def test_ordinary_file_names_work(
+    team_mind: TeamMind, notes: Path, name: str
+) -> None:
     # Given a file whose name has a space or an accent
     page = notes / name
     page.write_text(KEYS)
@@ -178,7 +195,9 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
 
 
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])
-async def test_two_spellings_of_one_path_are_one_document(team_mind, notes, name):
+async def test_two_spellings_of_one_path_are_one_document(
+    team_mind: TeamMind, notes: Path, name: str
+) -> None:
     # Given a file whose path can be written escaped or as it is
     page = notes / name
     page.write_text(KEYS)
@@ -196,8 +215,8 @@ async def test_two_spellings_of_one_path_are_one_document(team_mind, notes, name
 
 
 async def test_a_part_of_a_document_is_ingested_as_the_document(
-    team_mind, notes, website
-):
+    team_mind: TeamMind, notes: Path, website: tuple[Path, str]
+) -> None:
     # Given a file and a web page that are stored
     file = notes / "tea.md"
     file.write_text("Green tea.\n\nBlack tea.")
@@ -230,7 +249,9 @@ async def test_a_part_of_a_document_is_ingested_as_the_document(
         assert entry["signal"] == 3
 
 
-async def test_a_text_sent_for_a_part_is_found_before_the_whole(team_mind, notes):
+async def test_a_text_sent_for_a_part_is_found_before_the_whole(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a stored file, and a text that was sent in for a part of it
     file = notes / "tea.md"
     file.write_text("Green tea.")
@@ -246,7 +267,9 @@ async def test_a_text_sent_for_a_part_is_found_before_the_whole(team_mind, notes
         assert whole.text == "All tea."
 
 
-async def test_a_file_replaces_text_sent_under_another_spelling(team_mind, notes):
+async def test_a_file_replaces_text_sent_under_another_spelling(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a text sent in under the unescaped address of a file
     page = notes / "my notes.md"
     page.write_text(WHALES)
@@ -267,7 +290,9 @@ async def test_a_file_replaces_text_sent_under_another_spelling(team_mind, notes
         assert KEYS not in [r["metadata"]["chunk"] for r in await client.search(KEYS)]
 
 
-async def test_two_spellings_with_different_texts_are_refused(team_mind, notes):
+async def test_two_spellings_with_different_texts_are_refused(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two texts for one path, which is spelled in two ways
     page = notes / "my notes.md"
     documents = [
@@ -285,7 +310,9 @@ async def test_two_spellings_with_different_texts_are_refused(team_mind, notes):
 
 
 @pytest.mark.parametrize("name", ["c#.md", "why?.md", "100%20.md", "a;b.md"])
-async def test_names_with_reserved_characters_work_escaped(team_mind, notes, name):
+async def test_names_with_reserved_characters_work_escaped(
+    team_mind: TeamMind, notes: Path, name: str
+) -> None:
     # Given a file whose name holds a character that means something in a URI
     page = notes / name
     page.write_text(KEYS)
@@ -309,7 +336,9 @@ async def test_names_with_reserved_characters_work_escaped(team_mind, notes, nam
         ({"uri": "", "content": WHALES, "media_type": "text/plain"}, "empty uri"),
     ],
 )
-async def test_good_text_is_kept_when_one_item_is_incomplete(team_mind, bad, named):
+async def test_good_text_is_kept_when_one_item_is_incomplete(
+    team_mind: TeamMind, bad: dict[str, str] | str, named: str
+) -> None:
     # Given one complete text item and one without its type or address
     good = {"uri": "note://good", "content": KEYS, "media_type": "text/markdown"}
     async with team_mind.server() as client:
@@ -321,7 +350,9 @@ async def test_good_text_is_kept_when_one_item_is_incomplete(team_mind, bad, nam
         assert named in reply.text
 
 
-async def test_web_page_is_ingested_found_and_read_back(team_mind, website):
+async def test_web_page_is_ingested_found_and_read_back(
+    team_mind: TeamMind, website: tuple[Path, str]
+) -> None:
     # Given a page on a web server
     folder, address = website
     (folder / "keys.md").write_text(KEYS)
@@ -335,7 +366,7 @@ async def test_web_page_is_ingested_found_and_read_back(team_mind, website):
         assert whole.text == KEYS
 
 
-async def test_text_sent_in_reads_back_as_it_was_sent(team_mind):
+async def test_text_sent_in_reads_back_as_it_was_sent(team_mind: TeamMind) -> None:
     # Given text with its own spacing
     text = f"# Rules\n\n\n{KEYS}\n\n   {WHALES}\n"
     note = {"uri": "note://1", "content": text, "media_type": "text/markdown"}
@@ -348,7 +379,9 @@ async def test_text_sent_in_reads_back_as_it_was_sent(team_mind):
         assert whole.text == text
 
 
-async def test_text_sent_in_is_read_from_the_stored_copy(team_mind, notes, website):
+async def test_text_sent_in_is_read_from_the_stored_copy(
+    team_mind: TeamMind, notes: Path, website: tuple[Path, str]
+) -> None:
     # Given text sent in under addresses that lead to nothing or to other text
     _, address = website
     (notes / "other.md").write_text(WHALES)
@@ -365,7 +398,9 @@ async def test_text_sent_in_is_read_from_the_stored_copy(team_mind, notes, websi
             assert (whole.text, passage.text) == (KEYS, KEYS)
 
 
-async def test_text_sent_to_any_plugin_is_kept(team_mind, notes):
+async def test_text_sent_to_any_plugin_is_kept(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a plugin that stores a document's name but not its text
     page = notes / "other.md"
     page.write_text(WHALES)
@@ -384,7 +419,9 @@ async def test_text_sent_to_any_plugin_is_kept(team_mind, notes):
             assert whole.text == KEYS
 
 
-async def test_a_malformed_reference_does_not_stop_the_others(team_mind, notes):
+async def test_a_malformed_reference_does_not_stop_the_others(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a file, and a reference that isn't text
     page = notes / "a.md"
     page.write_text(KEYS)
@@ -397,7 +434,7 @@ async def test_a_malformed_reference_does_not_stop_the_others(team_mind, notes):
         assert "item 1 of uris" in reply.text
 
 
-async def test_the_last_text_sent_is_the_one_read_back(team_mind):
+async def test_the_last_text_sent_is_the_one_read_back(team_mind: TeamMind) -> None:
     # Given a text that two plugins stored
     note = {"uri": "note://1", "content": KEYS, "media_type": "text/markdown"}
     async with team_mind.server() as client:
@@ -414,7 +451,7 @@ async def test_the_last_text_sent_is_the_one_read_back(team_mind):
         assert whole.text == WHALES
 
 
-async def test_a_file_is_read_as_it_is_now(team_mind, notes):
+async def test_a_file_is_read_as_it_is_now(team_mind: TeamMind, notes: Path) -> None:
     # Given text sent in under a file's address to two plugins, and then the
     # file ingested by one of them
     page = notes / "a.md"
@@ -435,7 +472,9 @@ async def test_a_file_is_read_as_it_is_now(team_mind, notes):
         assert whole.text == "Changed"
 
 
-async def test_a_source_that_cannot_be_read_costs_no_text(team_mind, notes, website):
+async def test_a_source_that_cannot_be_read_costs_no_text(
+    team_mind: TeamMind, notes: Path, website: tuple[Path, str]
+) -> None:
     # Given texts sent in under the addresses of a missing web page and of a file
     # that is not text
     _, address = website
@@ -454,7 +493,7 @@ async def test_a_source_that_cannot_be_read_costs_no_text(team_mind, notes, webs
             assert whole.text == KEYS
 
 
-async def test_a_retracted_passage_is_not_in_any_list(team_mind):
+async def test_a_retracted_passage_is_not_in_any_list(team_mind: TeamMind) -> None:
     # Given text sent in to two plugins, with one passage that has been retracted
     note = {
         "uri": "note://1",
@@ -483,7 +522,9 @@ async def test_a_retracted_passage_is_not_in_any_list(team_mind):
             assert WHALES in listed.text
 
 
-async def test_only_ingested_documents_can_be_read(team_mind, notes, website):
+async def test_only_ingested_documents_can_be_read(
+    team_mind: TeamMind, notes: Path, website: tuple[Path, str]
+) -> None:
     # Given a file and a web page that exist but were never ingested
     folder, address = website
     (folder / "keys.md").write_text(KEYS)

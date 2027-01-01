@@ -4,7 +4,7 @@ import pytest
 from stored import run_sql, save_parent, save_record
 
 from team_mind_mcp.revisions import match_pieces
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordFeedback, SegmentFeedback, StorageAdapter
 
 KEYS = "Rotate the signing keys every quarter."
 LUNCH = "The office lunch is on Friday."
@@ -116,6 +116,12 @@ def save_document(
     return one, two
 
 
+def feedback_on(segment: SegmentFeedback) -> RecordFeedback:
+    """The feedback on a segment, which has to have some."""
+    assert segment["feedback"] is not None
+    return segment["feedback"]
+
+
 def test_feedback_can_be_read_and_given_to_the_new_segment(
     storage: StorageAdapter,
 ) -> None:
@@ -134,7 +140,7 @@ def test_feedback_can_be_read_and_given_to_the_new_segment(
     # When the document is stored again and the new segment gets it
     storage.delete_by_uri("file:///a", "notes", "document")
     _, new = save_document(storage)
-    storage.restore_feedback(new, two["feedback"])
+    storage.restore_feedback(new, feedback_on(two))
 
     # Then the new segment has the same feedback, and the next rating builds on it
     _, two = storage.read_segment_feedback("file:///a", "notes", "document")
@@ -152,7 +158,7 @@ def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
     new, _ = save_document(storage, "file:///renamed")
 
     # When the new segment gets the feedback
-    storage.restore_feedback(new, one["feedback"])
+    storage.restore_feedback(new, feedback_on(one))
 
     # Then the reason is listed for the new document, and no more for the old one
     [entry] = storage.read_feedback_log(["file:///renamed"], limit=5)
@@ -170,7 +176,7 @@ def test_feedback_from_before_ratings_were_counted_is_read(
 
     # When the feedback is read, then the rating is there
     one, _ = storage.read_segment_feedback("file:///a", "notes", "document")
-    assert one["feedback"]["usage_score"] == 4.5
+    assert feedback_on(one)["usage_score"] == 4.5
 
 
 def test_only_the_feedback_on_that_document_is_read(storage: StorageAdapter) -> None:

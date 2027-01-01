@@ -3,8 +3,14 @@
 Roadmap item: multi-tenancy and metadata search.
 """
 
+from pathlib import Path
 
-async def test_each_tenant_has_its_own_data_file(team_mind, notes):
+from installation import TeamMind
+
+
+async def test_each_tenant_has_its_own_data_file(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a note
     (notes / "a.md").write_text("Alpha")
     async with team_mind.server() as client:
@@ -20,7 +26,7 @@ async def test_each_tenant_has_its_own_data_file(team_mind, notes):
         assert "Nothing has been ingested" in reply.text
 
 
-async def test_records_can_be_filtered_by_their_metadata(team_mind):
+async def test_records_can_be_filtered_by_their_metadata(team_mind: TeamMind) -> None:
     # Given a happy entry and a sad one
     moods = {"journal://1": "happy", "journal://2": "sad"}
     async with team_mind.server() as client:
@@ -44,7 +50,9 @@ async def test_records_can_be_filtered_by_their_metadata(team_mind):
         assert [record["uri"] for record in found] == ["journal://2"]
 
 
-async def test_a_tenant_name_that_is_not_a_folder_name_is_refused(team_mind, notes):
+async def test_a_tenant_name_that_is_not_a_folder_name_is_refused(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a note and tenant names that would lead to another folder
     (notes / "a.md").write_text("Alpha")
     names = ["../../elsewhere", "..", ".", "a/b", "a\\b", "Default", str(notes / "new")]
@@ -74,7 +82,9 @@ async def test_a_tenant_name_that_is_not_a_folder_name_is_refused(team_mind, not
     assert list(team_mind.data_dir.glob("tenants/*")) == []
 
 
-async def test_a_tenants_content_can_be_found_read_and_rated(team_mind, notes):
+async def test_a_tenants_content_can_be_found_read_and_rated(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a note that belongs to one tenant
     page = notes / "a.md"
     page.write_text("Alpha")
@@ -100,7 +110,9 @@ async def test_a_tenants_content_can_be_found_read_and_rated(team_mind, notes):
         assert [s["metadata"]["chunk"] for s in segments.data["segments"]] == ["Alpha"]
 
 
-async def test_a_search_without_a_tenant_covers_all_of_them(team_mind, notes):
+async def test_a_search_without_a_tenant_covers_all_of_them(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two tenants with a note each
     (notes / "a.md").write_text("Alpha")
     (notes / "b.md").write_text("Beta")
@@ -118,7 +130,7 @@ async def test_a_search_without_a_tenant_covers_all_of_them(team_mind, notes):
         ]
 
 
-async def test_an_unknown_option_is_refused(team_mind):
+async def test_an_unknown_option_is_refused(team_mind: TeamMind) -> None:
     # Given a running server
     async with team_mind.server() as client:
         # When a search is given an option that does not exist
@@ -129,7 +141,9 @@ async def test_an_unknown_option_is_refused(team_mind):
         assert "tenat" in reply.text
 
 
-async def test_a_search_can_be_kept_to_records_with_certain_metadata(team_mind, notes):
+async def test_a_search_can_be_kept_to_records_with_certain_metadata(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two stored notes
     (notes / "a.md").write_text("Alpha")
     (notes / "b.md").write_text("Beta")

@@ -678,6 +678,7 @@ def test_a_plugin_gets_its_config_and_the_storage_it_takes(
 
     # Then it gets both
     expected = {storage_name: tenants} if storage_name else {}
+    assert isinstance(loaded, Configured)
     assert loaded.given == {**expected, "colour": "blue"}
 
 
@@ -692,6 +693,7 @@ def test_the_storage_does_not_take_the_place_of_a_setting(
     )
 
     # Then that has its usual value
+    assert isinstance(loaded, Configured)
     assert loaded.given == {"path": "log.txt", "colour": "red"}
 
 

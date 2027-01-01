@@ -5,14 +5,16 @@ processor.
 """
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from installation import TeamMind
 
 KEYS = "Rotate the signing keys every quarter."
 
 
 @pytest.fixture
-def with_real_model(team_mind):
+def with_real_model(team_mind: TeamMind) -> TeamMind:
     """An installation that searches as it does for people, not with the small model.
 
     The model is downloaded if it isn't on this computer yet (about 440 MB).
@@ -21,7 +23,9 @@ def with_real_model(team_mind):
     return replace(team_mind, env=env)
 
 
-async def test_reworded_questions_find_the_right_document(with_real_model, notes):
+async def test_reworded_questions_find_the_right_document(
+    with_real_model: TeamMind, notes: Path
+) -> None:
     # Given notes on eight different subjects, and a reworded question for some
     subjects = {
         "keys": KEYS,
@@ -52,7 +56,9 @@ async def test_reworded_questions_find_the_right_document(with_real_model, notes
             assert subjects[subject] in [r["metadata"]["chunk"] for r in top], question
 
 
-async def test_an_older_database_can_be_searched_after_a_rebuild(team_mind, notes):
+async def test_an_older_database_can_be_searched_after_a_rebuild(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given rated records of two plugins, stored before search went by meaning
     (notes / "keys.md").write_text(KEYS)
     journal = {
@@ -95,8 +101,8 @@ async def test_an_older_database_can_be_searched_after_a_rebuild(team_mind, note
 
 
 async def test_a_rebuild_without_the_model_says_what_is_missing(
-    team_mind, notes, tmp_path
-):
+    team_mind: TeamMind, notes: Path, tmp_path: Path
+) -> None:
     # Given an older database on a computer that has no copy of the model
     (notes / "keys.md").write_text(KEYS)
     assert team_mind.run("ingest", str(notes)).returncode == 0
@@ -114,7 +120,9 @@ async def test_a_rebuild_without_the_model_says_what_is_missing(
         assert (await client.call("semantic_search", query=KEYS)).is_error
 
 
-async def test_a_rebuild_names_the_records_that_it_cannot_do(team_mind):
+async def test_a_rebuild_names_the_records_that_it_cannot_do(
+    team_mind: TeamMind,
+) -> None:
     # Given an older record of a plugin that has been removed
     record = {
         "uri": "journal://1",

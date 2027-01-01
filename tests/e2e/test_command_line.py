@@ -12,19 +12,22 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from installation import TeamMind
 
 KEYS = "Rotate the signing keys every quarter."
 WHALES = "Blue whales sing at very low frequencies."
 
 
-async def stored_chunks(team_mind) -> set[str]:
+async def stored_chunks(team_mind: TeamMind) -> set[str]:
     """Every paragraph the server can see."""
     async with team_mind.server() as client:
         found = await client.search("anything", limit=100)
     return {record["metadata"]["chunk"] for record in found}
 
 
-async def test_ingested_folder_is_searchable_from_the_server(team_mind, notes):
+async def test_ingested_folder_is_searchable_from_the_server(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a folder with a subfolder
     (notes / "keys.md").write_text(KEYS)
     (notes / "sea").mkdir()
@@ -38,7 +41,7 @@ async def test_ingested_folder_is_searchable_from_the_server(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS, WHALES}
 
 
-async def test_the_installed_command_starts_the_server(team_mind):
+async def test_the_installed_command_starts_the_server(team_mind: TeamMind) -> None:
     # Given the command that installing the package adds
     installed = shutil.which("team-mind-mcp", path=Path(sys.executable).parent)
     assert installed
@@ -52,8 +55,8 @@ async def test_the_installed_command_starts_the_server(team_mind):
 
 
 async def test_the_settings_file_limits_what_markdown_takes(
-    team_mind, notes, isolated_home
-):
+    team_mind: TeamMind, notes: Path, isolated_home: Path
+) -> None:
     # Given a settings file that keeps the markdown plugin to one semantic type
     (isolated_home / ".team-mind.toml").write_text(
         '[markdown_plugin]\nsemantic_types = ["architecture_docs"]\n'
@@ -78,7 +81,9 @@ async def test_the_settings_file_limits_what_markdown_takes(
 
 
 @pytest.mark.parametrize("reliability", ["50", "-0.5", "nan", "high"])
-def test_a_reliability_outside_the_range_is_a_failure(team_mind, notes, reliability):
+def test_a_reliability_outside_the_range_is_a_failure(
+    team_mind: TeamMind, notes: Path, reliability: str
+) -> None:
     # Given a note
     (notes / "keys.md").write_text(KEYS)
 
@@ -91,7 +96,7 @@ def test_a_reliability_outside_the_range_is_a_failure(team_mind, notes, reliabil
     assert "Ingesting" not in done.stderr
 
 
-def test_nothing_to_ingest_is_a_failure(team_mind, notes):
+def test_nothing_to_ingest_is_a_failure(team_mind: TeamMind, notes: Path) -> None:
     # Given a path that does not exist
     # When it is ingested
     done = team_mind.run("ingest", str(notes / "missing.md"))
@@ -116,8 +121,8 @@ def test_nothing_to_ingest_is_a_failure(team_mind, notes):
     ],
 )
 async def test_a_missing_file_next_to_a_good_one_is_a_failure(
-    team_mind, notes, missing
-):
+    team_mind: TeamMind, notes: Path, missing: str
+) -> None:
     # Given a file, named by its address, and a link that leads to itself
     (notes / "my keys.md").write_text(KEYS)
     if missing == "circle":
@@ -133,7 +138,9 @@ async def test_a_missing_file_next_to_a_good_one_is_a_failure(
     assert done.returncode == 1
 
 
-async def test_an_unreadable_file_costs_a_folder_only_that_file(team_mind, notes):
+async def test_an_unreadable_file_costs_a_folder_only_that_file(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a folder with a file, and a link to a name that no file can have
     (notes / "keys.md").write_text(KEYS)
     (notes / "broken.md").symlink_to("long" * 100)
@@ -151,7 +158,9 @@ async def test_an_unreadable_file_costs_a_folder_only_that_file(team_mind, notes
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")
-async def test_a_subfolder_that_cannot_be_listed_is_named(team_mind, notes):
+async def test_a_subfolder_that_cannot_be_listed_is_named(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a folder with a file, and a subfolder that the command may not list
     (notes / "keys.md").write_text(KEYS)
     (notes / "locked").mkdir(mode=0)
@@ -169,7 +178,9 @@ async def test_a_subfolder_that_cannot_be_listed_is_named(team_mind, notes):
     assert team_mind.run("ingest", str(notes), "--no-recursive").returncode == 0
 
 
-async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
+async def test_an_address_that_cannot_be_used_is_named(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a good file and an address that is not well formed
     (notes / "keys.md").write_text(KEYS)
 
@@ -182,7 +193,9 @@ async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
     assert done.returncode == 1
 
 
-async def test_data_stays_in_the_chosen_folder(team_mind, notes, isolated_home):
+def test_data_stays_in_the_chosen_folder(
+    team_mind: TeamMind, notes: Path, isolated_home: Path
+) -> None:
     # Given a data folder chosen with --db-path
     (notes / "keys.md").write_text(KEYS)
 
@@ -194,7 +207,9 @@ async def test_data_stays_in_the_chosen_folder(team_mind, notes, isolated_home):
     assert list(isolated_home.iterdir()) == []
 
 
-async def test_two_databases_in_one_folder_stay_separate(team_mind, notes):
+async def test_two_databases_in_one_folder_stay_separate(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two database files in the same folder
     (notes / "keys.md").write_text(KEYS)
     other = replace(team_mind, db_name="other.sqlite")
@@ -207,7 +222,9 @@ async def test_two_databases_in_one_folder_stay_separate(team_mind, notes):
 
 
 @pytest.mark.parametrize("already_there", [None, "folder", "file"])
-def test_data_from_an_older_version_is_pointed_out(team_mind, notes, already_there):
+def test_data_from_an_older_version_is_pointed_out(
+    team_mind: TeamMind, notes: Path, already_there: str | None
+) -> None:
     # Given data that is directly in the folder, where older versions put it
     # for every file name
     (notes / "keys.md").write_text(KEYS)
@@ -225,7 +242,9 @@ def test_data_from_an_older_version_is_pointed_out(team_mind, notes, already_the
     assert f"--db-path {team_mind.data_dir / 'database.sqlite'}" in done.stderr
 
 
-def test_a_database_that_exists_opens_without_a_notice(team_mind, notes):
+def test_a_database_that_exists_opens_without_a_notice(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two databases in one folder
     (notes / "keys.md").write_text(KEYS)
     other = replace(team_mind, db_name="other")
@@ -238,7 +257,9 @@ def test_a_database_that_exists_opens_without_a_notice(team_mind, notes):
         assert "new database" not in each.run("ingest", str(notes)).stderr
 
 
-def test_a_file_that_is_no_database_is_refused(team_mind, notes):
+def test_a_file_that_is_no_database_is_refused(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a file
     (notes / "keys.md").write_text(KEYS)
 
@@ -254,7 +275,9 @@ def test_a_file_that_is_no_database_is_refused(team_mind, notes):
 
 
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])
-async def test_ordinary_file_names_work(team_mind, notes, name):
+async def test_ordinary_file_names_work(
+    team_mind: TeamMind, notes: Path, name: str
+) -> None:
     # Given a file whose name has a space or an accent
     (notes / name).write_text(KEYS)
 
@@ -267,8 +290,8 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
 
 
 async def test_a_file_is_stored_once_whichever_way_it_is_reached(
-    team_mind, notes, tmp_path
-):
+    team_mind: TeamMind, notes: Path, tmp_path: Path
+) -> None:
     # Given a file, a linked folder that leads to it, and a link to the file itself
     (notes / "keys.md").write_text(KEYS)
     folder, link = tmp_path / "linked", tmp_path / "link.md"
@@ -289,7 +312,9 @@ async def test_a_file_is_stored_once_whichever_way_it_is_reached(
     assert addresses == {(notes / "keys.md").as_uri(), link.as_uri()}
 
 
-async def test_a_link_without_an_extension_stands_for_its_file(team_mind, notes):
+async def test_a_link_without_an_extension_stands_for_its_file(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a link whose name doesn't tell how to read the file
     (notes / "2026-12-26.md").write_text(KEYS)
     (notes / "latest").symlink_to("2026-12-26.md")
@@ -305,7 +330,9 @@ async def test_a_link_without_an_extension_stands_for_its_file(team_mind, notes)
     assert addresses == {(notes / "2026-12-26.md").as_uri()}
 
 
-async def test_a_link_does_not_bring_in_an_excluded_file(team_mind, notes):
+async def test_a_link_does_not_bring_in_an_excluded_file(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a link to a file in a folder that is to be left out
     (notes / "archive").mkdir()
     (notes / "archive" / "whales.md").write_text(WHALES)
@@ -323,7 +350,9 @@ async def test_a_link_does_not_bring_in_an_excluded_file(team_mind, notes):
 @pytest.mark.parametrize(
     "pattern", ["draft-*", "sea", "sea/*/*.md", "sea/deep", "sea/deep/", "./sea"]
 )
-async def test_excluded_files_are_left_out(team_mind, notes, pattern):
+async def test_excluded_files_are_left_out(
+    team_mind: TeamMind, notes: Path, pattern: str
+) -> None:
     # Given two files, one of them in a subfolder
     (notes / "keys.md").write_text(KEYS)
     (notes / "sea" / "deep").mkdir(parents=True)
@@ -338,7 +367,9 @@ async def test_excluded_files_are_left_out(team_mind, notes, pattern):
 
 
 @pytest.mark.parametrize("pattern", ["a*.md", "archive/*.md", "deep/plan.md"])
-async def test_a_star_stays_within_one_folder(team_mind, notes, pattern):
+async def test_a_star_stays_within_one_folder(
+    team_mind: TeamMind, notes: Path, pattern: str
+) -> None:
     # Given a file deep in a folder whose name starts like the pattern
     (notes / "archive" / "deep").mkdir(parents=True)
     (notes / "archive" / "deep" / "plan.md").write_text(KEYS)
@@ -351,8 +382,8 @@ async def test_a_star_stays_within_one_folder(team_mind, notes, pattern):
 
 
 async def test_the_current_folder_is_not_excluded_by_its_name(
-    team_mind, notes, monkeypatch
-):
+    team_mind: TeamMind, notes: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Given a file in the current folder
     (notes / "keys.md").write_text(KEYS)
     monkeypatch.chdir(notes)
@@ -365,7 +396,9 @@ async def test_the_current_folder_is_not_excluded_by_its_name(
 
 
 @pytest.mark.parametrize("pattern", ["", ".", "..", "/", "**/keys.md"])
-def test_an_exclusion_that_could_not_work_is_refused(team_mind, notes, pattern):
+def test_an_exclusion_that_could_not_work_is_refused(
+    team_mind: TeamMind, notes: Path, pattern: str
+) -> None:
     # Given a folder with a file
     (notes / "keys.md").write_text(KEYS)
 
@@ -377,7 +410,9 @@ def test_an_exclusion_that_could_not_work_is_refused(team_mind, notes, pattern):
     assert "argument --exclude" in done.stderr
 
 
-async def test_what_is_named_can_be_excluded_too(team_mind, notes):
+async def test_what_is_named_can_be_excluded_too(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two files, one behind a link, and a folder with a third
     (notes / "keys.md").write_text(KEYS)
     (notes / "whales.md").write_text(WHALES)
@@ -395,7 +430,7 @@ async def test_what_is_named_can_be_excluded_too(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-async def test_recursion_can_be_turned_off(team_mind, notes):
+async def test_recursion_can_be_turned_off(team_mind: TeamMind, notes: Path) -> None:
     # Given a folder with a file, and a subfolder with another
     (notes / "keys.md").write_text(KEYS)
     (notes / "sea").mkdir()
@@ -409,7 +444,9 @@ async def test_recursion_can_be_turned_off(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-async def test_web_page_is_stored(team_mind, website):
+async def test_web_page_is_stored(
+    team_mind: TeamMind, website: tuple[Path, str]
+) -> None:
     # Given a page on a web server
     folder, address = website
     (folder / "keys.md").write_text(KEYS)
@@ -421,7 +458,9 @@ async def test_web_page_is_stored(team_mind, website):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-async def test_plugins_added_through_the_server_take_part(team_mind, notes, tmp_path):
+async def test_plugins_added_through_the_server_take_part(
+    team_mind: TeamMind, notes: Path, tmp_path: Path
+) -> None:
     # Given an observer that was added through the server
     log = tmp_path / "events.jsonl"
     log.touch()
@@ -438,8 +477,8 @@ async def test_plugins_added_through_the_server_take_part(team_mind, notes, tmp_
 
 
 async def test_a_plugin_that_is_gone_does_not_stop_the_command(
-    team_mind, notes, tmp_path
-):
+    team_mind: TeamMind, notes: Path, tmp_path: Path
+) -> None:
     # Given an added plugin whose code can't be found any more
     async with team_mind.server() as client:
         await client.add_plugin("EventLog", config={"path": str(tmp_path / "log")})
@@ -459,8 +498,8 @@ async def test_a_plugin_that_is_gone_does_not_stop_the_command(
     ("options", "score"), [(["--reliability", "0.8"], 0.8), ([], 0.0)]
 )
 async def test_the_stated_reliability_is_the_starting_score(
-    team_mind, notes, options, score
-):
+    team_mind: TeamMind, notes: Path, options: list[str], score: float
+) -> None:
     # Given a note
     (notes / "keys.md").write_text(KEYS)
 
@@ -477,7 +516,9 @@ async def test_the_stated_reliability_is_the_starting_score(
     "types",
     [["contracts", "recipes"], ["recipes", "contracts"], ["contracts"], []],
 )
-async def test_the_stated_semantic_types_choose_the_plugins(team_mind, notes, types):
+async def test_the_stated_semantic_types_choose_the_plugins(
+    team_mind: TeamMind, notes: Path, types: list[str]
+) -> None:
     # Given a note, and a plugin that handles recipes only
     (notes / "keys.md").write_text(KEYS)
     async with team_mind.server() as client:

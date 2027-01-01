@@ -4,10 +4,14 @@ Roadmap items: usage-based ranking, information decay, tombstoning, reliability
 seeding, document lifecycle.
 """
 
+from pathlib import Path
+from typing import Any
+
 import pytest
+from installation import JsonObject, TeamMind
 
 
-def entry(number: int, **extra) -> dict:
+def entry(number: int, **extra: Any) -> JsonObject:
     """A structured journal entry."""
     return {
         "record_type": "journal_entry",
@@ -17,12 +21,14 @@ def entry(number: int, **extra) -> dict:
     }
 
 
-def texts(records: list[dict]) -> list[str]:
+def texts(records: list[JsonObject]) -> list[str]:
     """The text of each result, in order."""
     return [r["metadata"].get("chunk") or r["metadata"]["text"] for r in records]
 
 
-async def test_feedback_is_averaged_and_moves_a_result_up(team_mind, notes):
+async def test_feedback_is_averaged_and_moves_a_result_up(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given two notes, of which a search prefers the first
     (notes / "a.md").write_text("Alpha")
     (notes / "b.md").write_text("Beta")
@@ -41,7 +47,9 @@ async def test_feedback_is_averaged_and_moves_a_result_up(team_mind, notes):
         assert best["id"] == second["id"]
 
 
-async def test_feedback_outside_the_scale_is_refused(team_mind, notes):
+async def test_feedback_outside_the_scale_is_refused(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given an ingested note
     (notes / "a.md").write_text("Alpha")
     async with team_mind.server() as client:
@@ -58,7 +66,9 @@ async def test_feedback_outside_the_scale_is_refused(team_mind, notes):
         assert "-5 to +5" in reply.text
 
 
-async def test_a_hidden_result_stays_away_until_it_is_shown_again(team_mind, notes):
+async def test_a_hidden_result_stays_away_until_it_is_shown_again(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given an ingested note
     (notes / "a.md").write_text("Alpha")
     async with team_mind.server() as client:
@@ -74,7 +84,9 @@ async def test_a_hidden_result_stays_away_until_it_is_shown_again(team_mind, not
         assert texts(await client.search("Alpha")) == ["Alpha"]
 
 
-async def test_hiding_the_best_matches_brings_up_the_next_ones(team_mind, notes):
+async def test_hiding_the_best_matches_brings_up_the_next_ones(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given ten notes, with the best five matches for a search hidden
     for number in range(10):
         (notes / f"{number}.md").write_text(f"Note {number}")
@@ -91,7 +103,9 @@ async def test_hiding_the_best_matches_brings_up_the_next_ones(team_mind, notes)
         assert texts(found) == texts(everything[5:])
 
 
-async def test_a_filtered_search_reaches_every_matching_record(team_mind):
+async def test_a_filtered_search_reaches_every_matching_record(
+    team_mind: TeamMind,
+) -> None:
     # Given one happy entry among many others that are closer to the search
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
@@ -122,7 +136,9 @@ async def test_a_filtered_search_reaches_every_matching_record(team_mind):
         assert [record["uri"] for record in reply.data] == [last["uri"]]
 
 
-async def test_a_starting_score_ranks_a_source_higher(team_mind, notes):
+async def test_a_starting_score_ranks_a_source_higher(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given one source marked reliable and one that is not
     (notes / "rumour.md").write_text("Rumour")
     (notes / "manual.md").write_text("Manual")
@@ -138,7 +154,7 @@ async def test_a_starting_score_ranks_a_source_higher(team_mind, notes):
         assert best["usage_score"] == pytest.approx(0.9)
 
 
-async def test_a_plugin_can_declare_the_starting_score(team_mind):
+async def test_a_plugin_can_declare_the_starting_score(team_mind: TeamMind) -> None:
     # Given a plugin whose records start at 0.6
     async with team_mind.server() as client:
         await client.add_plugin("Journal", config={"default_reliability": 0.6})
@@ -154,7 +170,9 @@ async def test_a_plugin_can_declare_the_starting_score(team_mind):
 
 
 @pytest.mark.parametrize("signal", [-2, 0, 3])
-async def test_a_starting_score_still_counts_after_feedback(team_mind, notes, signal):
+async def test_a_starting_score_still_counts_after_feedback(
+    team_mind: TeamMind, notes: Path, signal: int
+) -> None:
     # Given a reliable source and an unknown one
     (notes / "rumour.md").write_text("Rumour")
     (notes / "manual.md").write_text("Manual")
@@ -172,7 +190,9 @@ async def test_a_starting_score_still_counts_after_feedback(team_mind, notes, si
         assert best["usage_score"] > other["usage_score"]
 
 
-async def test_a_starting_score_outside_the_range_is_refused(team_mind, notes):
+async def test_a_starting_score_outside_the_range_is_refused(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a note
     (notes / "a.md").write_text("Alpha")
     async with team_mind.server() as client:
@@ -185,7 +205,9 @@ async def test_a_starting_score_outside_the_range_is_refused(team_mind, notes):
         assert await client.by_score() == []
 
 
-async def test_an_old_record_fades_when_its_plugin_declares_decay(team_mind):
+async def test_an_old_record_fades_when_its_plugin_declares_decay(
+    team_mind: TeamMind,
+) -> None:
     # Given two entries that lose half their weight every 30 days
     async with team_mind.server() as client:
         await client.add_plugin("Journal", config={"half_life_days": 30})
@@ -203,7 +225,7 @@ async def test_an_old_record_fades_when_its_plugin_declares_decay(team_mind):
         assert [r["id"] for r in await client.by_score()] == [second["id"], first["id"]]
 
 
-async def test_feedback_survives_an_edit(team_mind, notes):
+async def test_feedback_survives_an_edit(team_mind: TeamMind, notes: Path) -> None:
     # Given a rated note
     page = notes / "keys.md"
     page.write_text("Rotate the signing keys every quarter.")
@@ -221,7 +243,9 @@ async def test_feedback_survives_an_edit(team_mind, notes):
         assert edited["usage_score"] == 4
 
 
-async def test_hidden_text_stays_hidden_after_an_edit(team_mind, notes):
+async def test_hidden_text_stays_hidden_after_an_edit(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a hidden note
     page = notes / "keys.md"
     page.write_text("Rotate the signing keys every quarter.")
@@ -238,7 +262,9 @@ async def test_hidden_text_stays_hidden_after_an_edit(team_mind, notes):
         assert await client.search("keys") == []
 
 
-async def test_feedback_stays_with_its_paragraph(team_mind, notes):
+async def test_feedback_stays_with_its_paragraph(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a page with a rated and a hidden paragraph
     page = notes / "page.md"
     rotate = "Rotate the signing keys every quarter."
@@ -261,7 +287,9 @@ async def test_feedback_stays_with_its_paragraph(team_mind, notes):
         assert found == {rotate: 4, "Welcome to the handbook.": 0}
 
 
-async def test_the_reasons_for_feedback_can_be_read_later(team_mind, notes):
+async def test_the_reasons_for_feedback_can_be_read_later(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given a page with a rated and a hidden paragraph
     page = notes / "my page.md"
     rotate = "Rotate the signing keys every quarter."
@@ -291,7 +319,9 @@ async def test_the_reasons_for_feedback_can_be_read_later(team_mind, notes):
     assert by_paragraph == by_plain_path == kept
 
 
-async def test_only_searchable_pieces_are_ranked_by_score(team_mind, notes):
+async def test_only_searchable_pieces_are_ranked_by_score(
+    team_mind: TeamMind, notes: Path
+) -> None:
     # Given an ingested note
     (notes / "a.md").write_text("Alpha\n\nBeta")
     async with team_mind.server() as client:
@@ -304,7 +334,9 @@ async def test_only_searchable_pieces_are_ranked_by_score(team_mind, notes):
         assert {r["record_type"] for r in found} == {"markdown_chunk"}
 
 
-async def test_the_default_number_of_results_is_the_stated_one(team_mind):
+async def test_the_default_number_of_results_is_the_stated_one(
+    team_mind: TeamMind,
+) -> None:
     # Given twelve records
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
