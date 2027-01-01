@@ -103,7 +103,7 @@ stories:
     verified_by:
       - tests/e2e/test_tenants.py
       - tests/core/test_scatter_gather.py
-      - tests/core/test_feedback_tenant.py
+      - tests/core/test_feedback_tool.py
     description: >
       Update semantic_search tool: add tenant_ids (list[str], optional)
       and metadata_filters (dict, optional) parameters. Make query

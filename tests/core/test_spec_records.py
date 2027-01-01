@@ -7,13 +7,17 @@ import pytest
 
 ROOT = Path(__file__).parents[2]
 SPECS = ROOT / "agent-os" / "specs"
-SPEC_FOLDERS = sorted(SPECS.glob("SPEC-*"))
+SPEC_FOLDERS = {folder.name[:8]: folder for folder in sorted(SPECS.glob("SPEC-*"))}
+
+each_spec = pytest.mark.parametrize(
+    "folder", SPEC_FOLDERS.values(), ids=SPEC_FOLDERS.keys()
+)
 
 
 def _entries(text: str, key: str) -> dict[str, str]:
     """Split YAML text into its entries like ``  STORY-001:`` at indent two."""
     parts = re.split(rf"(?m)^  ({key}-\d+):\n", text.split("\nverification:")[0])
-    return dict(zip(parts[1::2], parts[2::2]))
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
 def _field(entry: str, name: str) -> str:
@@ -30,13 +34,13 @@ def _stories(folder: Path) -> dict[str, str]:
     return _entries((folder / "stories.yml").read_text(encoding="utf-8"), "STORY")
 
 
-def test_the_index_lists_every_spec():
-    folders = [folder.name[:8] for folder in SPEC_FOLDERS]
-    assert folders and folders == sorted(_index())
+def test_the_index_lists_every_spec() -> None:
+    assert SPEC_FOLDERS
+    assert sorted(_index()) == list(SPEC_FOLDERS)
 
 
-@pytest.mark.parametrize("folder", SPEC_FOLDERS, ids=lambda folder: folder.name[:8])
-def test_a_spec_agrees_with_itself(folder):
+@each_spec
+def test_a_spec_agrees_with_itself(folder: Path) -> None:
     """The README's table and the index say the same as stories.yml."""
     # Given the status of each story
     statuses = {
@@ -56,8 +60,8 @@ def test_a_spec_agrees_with_itself(folder):
     assert (_field(spec, "status") == "complete") == (passing == len(statuses))
 
 
-@pytest.mark.parametrize("folder", SPEC_FOLDERS, ids=lambda folder: folder.name[:8])
-def test_a_passing_story_names_its_proof(folder):
+@each_spec
+def test_a_passing_story_names_its_proof(folder: Path) -> None:
     """A story passes on tests that exist, or on a check of its documents."""
     for story, entry in _stories(folder).items():
         # Given a story that is marked as passing

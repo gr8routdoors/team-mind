@@ -1,288 +1,161 @@
 """
 SPEC-008 / STORY-007: MCP Tool and CLI Semantic Type Parameter
-
-BDD-style tests covering:
-- AC-001: ingest_documents tool passes semantic_types to pipeline
-- AC-002: CLI --semantic-type flag passes types to pipeline (the flag itself is
-  tested in tests/e2e/test_command_line.py)
-- AC-003: missing semantic_types in tool call -> None passed to pipeline (graceful)
-- AC-004: CLI config file provides default semantic type associations
-- AC-005: missing config file -> built-in defaults (markdown_plugin = ["*"])
 """
 
 from pathlib import Path
 
 import pytest
+from command_line import run_command
+from files import write_file
+from stand_ins import StandInProcessor
+from stored import read_records
+from tool_calls import ask_for_text
 
 from team_mind_mcp.cli import load_cli_config
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
-from team_mind_mcp.server import IngestProcessor, PluginRegistry
+from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
-# ---------------------------------------------------------------------------
-# Test helpers
-# ---------------------------------------------------------------------------
-
-
-class _TrackingProcessor(IngestProcessor):
-    """Processor that records every bundle it receives."""
-
-    def __init__(self, proc_name: str, media_types: list[str] | None = None):
-        self._name = proc_name
-        self._media_types = media_types
-        self.received_bundles: list[IngestionBundle] = []
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def supported_media_types(self) -> list[str] | None:
-        return self._media_types
-
-    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        self.received_bundles.append(bundle)
-        return [IngestionEvent(plugin=self.name, record_type="doc", uris=bundle.uris)]
-
-
-# ---------------------------------------------------------------------------
-# AC-001: ingest_documents tool passes semantic_types to pipeline
-# ---------------------------------------------------------------------------
+BOTH_TYPES = ["architecture_docs", "meeting_notes"]
 
 
 @pytest.mark.asyncio
-async def test_ingest_documents_tool_passes_semantic_types(tmp_path):
+@pytest.mark.parametrize(
+    ("options", "received"),
+    [
+        pytest.param({"semantic_types": BOTH_TYPES}, BOTH_TYPES, id="AC-001 stated"),
+        pytest.param({}, [], id="AC-003 not stated"),
+    ],
+)
+async def test_the_tool_passes_on_the_semantic_types(
+    registry: PluginRegistry,
+    tenants: TenantStorageManager,
+    page: Path,
+    options: dict[str, list[str]],
+    received: list[str],
+) -> None:
     """
-    AC-001: the ingest_documents tool accepts and passes semantic_types to the pipeline.
+    AC-001: MCP Tool Accepts semantic_types Parameter
+    AC-003: Parameter Propagates to Pipeline
     """
-    # Given a registry with a wildcard processor
-    proc = _TrackingProcessor("proc_wildcard")
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
+    # Given a plugin that takes everything, and one that takes architecture only
+    everything, architecture = StandInProcessor("all"), StandInProcessor("some")
+    registry.register(everything, semantic_types=["*"])
+    registry.register(architecture, semantic_types=["architecture_docs"])
 
-    plugin = IngestionPlugin(registry)
-
-    md_file = tmp_path / "design.md"
-    md_file.write_text("# Design doc")
-
-    # When calling the tool with semantic_types
-    response = await plugin.call_tool(
-        "ingest_documents",
-        {
-            "uris": [md_file.as_uri()],
-            "semantic_types": ["architecture_docs", "meeting_notes"],
-        },
+    # When a page is ingested with the tool
+    tool = IngestionPlugin(registry, tenant_manager=tenants)
+    answer = await ask_for_text(
+        tool, "ingest_documents", uris=[page.as_uri()], **options
     )
 
-    # Then the tool succeeds without error
-    assert len(response) == 1
-    assert "Stored 1 item." in response[0].text
+    # Then the first plugin is told the types that were stated, which may be none
+    assert "Stored 1 item." in answer
+    assert [bundle.semantic_types for bundle in everything.received] == [received]
 
-    # And the bundle passed to the processor has the expected semantic_types
-    assert len(proc.received_bundles) == 1
-    assert proc.received_bundles[0].semantic_types == [
-        "architecture_docs",
-        "meeting_notes",
-    ]
+    # And the second receives the page only if its type was stated
+    assert len(architecture.received) == (1 if received else 0)
 
 
-# ---------------------------------------------------------------------------
-# AC-002: CLI --semantic-type flag passes types to pipeline
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_the_pipeline_hands_on_the_semantic_types(tmp_path):
+def test_the_tool_offers_semantic_types_as_an_option(registry: PluginRegistry) -> None:
     """
-    AC-002: what the CLI passes to pipeline.ingest() reaches the plugins.
+    AC-001: MCP Tool Accepts semantic_types Parameter
     """
-    # Given a registry with a tracking processor and a real pipeline
-    proc = _TrackingProcessor("proc_wildcard")
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
+    # Given the tool that ingests documents
+    tools = {tool.name: tool for tool in IngestionPlugin(registry).get_tools()}
+    schema = tools["ingest_documents"].inputSchema
 
-    pipeline = IngestionPipeline(registry)
-
-    md_file = tmp_path / "notes.md"
-    md_file.write_text("# Meeting notes")
-
-    # When the pipeline is called with semantic types, as the CLI does
-    bundle = await pipeline.ingest(
-        [md_file.as_uri()],
-        semantic_types=["architecture_docs", "meeting_notes"],
-    )
-
-    # Then the resulting bundle has the expected semantic_types
-    assert bundle is not None
-    assert bundle.semantic_types == ["architecture_docs", "meeting_notes"]
-
-    # And the processor received those semantic_types
-    assert len(proc.received_bundles) == 1
-    assert proc.received_bundles[0].semantic_types == [
-        "architecture_docs",
-        "meeting_notes",
-    ]
+    # Then it takes a list of types, and can do without
+    option = schema["properties"]["semantic_types"]
+    assert (option["type"], option["items"]) == ("array", {"type": "string"})
+    assert "semantic_types" not in schema.get("required", [])
 
 
-# ---------------------------------------------------------------------------
-# AC-003: missing semantic_types in tool call -> None passed to pipeline (graceful)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_ingest_documents_tool_without_semantic_types(tmp_path):
+@pytest.mark.parametrize(
+    ("options", "stored"),
+    [
+        pytest.param(
+            [
+                "--semantic-type",
+                "architecture_docs",
+                "--semantic-type",
+                "meeting_notes",
+            ],
+            "architecture_docs,meeting_notes",
+            id="AC-002 stated",
+        ),
+        pytest.param([], "", id="AC-003 not stated"),
+    ],
+)
+def test_the_command_passes_on_the_semantic_types(
+    tenants: TenantStorageManager,
+    storage: StorageAdapter,
+    page: Path,
+    options: list[str],
+    stored: str,
+) -> None:
     """
-    AC-003: calling ingest_documents without semantic_types passes None to pipeline gracefully.
-    When semantic_types is omitted, only wildcard ["*"] processors receive the bundle.
+    AC-002: CLI Accepts Repeatable --semantic-type Flag
+    AC-003: Parameter Propagates to Pipeline
     """
-    # Given a registry with a wildcard processor
-    proc = _TrackingProcessor("proc_fallback")
-    registry = PluginRegistry()
-    # Registered as wildcard — receives all bundles regardless of semantic type
-    registry.register(proc, semantic_types=["*"])
+    # Given a page
+    # When it is ingested with the command
+    status = run_command("--db-path", tenants.base_path, "ingest", str(page), *options)
 
-    plugin = IngestionPlugin(registry)
-
-    md_file = tmp_path / "doc.md"
-    md_file.write_text("# some doc")
-
-    # When calling the tool WITHOUT semantic_types
-    response = await plugin.call_tool(
-        "ingest_documents",
-        {"uris": [md_file.as_uri()]},
-    )
-
-    # Then the tool succeeds without error (graceful handling)
-    assert len(response) == 1
-    assert "Stored 1 item." in response[0].text
-
-    # And the wildcard processor received the bundle
-    assert len(proc.received_bundles) == 1
-
-    # And the bundle has an empty semantic_types list (pipeline assigns [] when None is provided)
-    assert proc.received_bundles[0].semantic_types == []
+    # Then the page is stored with the types that were stated
+    assert status == 0
+    [document] = read_records(storage, "markdown_source")
+    assert document.semantic_type == stored
 
 
-@pytest.mark.asyncio
-async def test_ingest_documents_tool_schema_has_semantic_types():
+@pytest.mark.parametrize(
+    ("settings", "semantic_types"),
+    [
+        pytest.param(
+            '[markdown_plugin]\nsemantic_types = ["*"]',
+            {"markdown_plugin": ["*"]},
+            id="a list",
+        ),
+        pytest.param(
+            '[markdown_plugin]\nsemantic_types = "architecture_docs, meeting_notes"',
+            {"markdown_plugin": BOTH_TYPES},
+            id="a text",
+        ),
+        pytest.param(
+            '[markdown_plugin]\nsemantic_types = ["*"]\n'
+            '[code_plugin]\nsemantic_types = ["code_reviews"]',
+            {"markdown_plugin": ["*"], "code_plugin": ["code_reviews"]},
+            id="several plugins",
+        ),
+    ],
+)
+def test_the_settings_file_says_what_each_plugin_receives(
+    isolated_home: Path, settings: str, semantic_types: dict[str, list[str]]
+) -> None:
     """
-    AC-003: the tool schema includes semantic_types as an optional property.
+    AC-004: CLI Config File Provides Default Semantic Types
     """
-    # Given the IngestionPlugin
-    registry = PluginRegistry()
-    plugin = IngestionPlugin(registry)
+    # Given a settings file in the home folder
+    write_file(isolated_home / ".team-mind.toml", settings)
 
-    # When getting the tool list
-    tools = plugin.get_tools()
-
-    # Then ingest_documents includes semantic_types in its schema
-    tool = next(t for t in tools if t.name == "ingest_documents")
-    assert tool.name == "ingest_documents"
-    props = tool.inputSchema["properties"]
-    assert "semantic_types" in props
-
-    # And semantic_types is not in the required list
-    required = tool.inputSchema.get("required", [])
-    assert "semantic_types" not in required
-
-    # And semantic_types is described as an array of strings
-    assert props["semantic_types"]["type"] == "array"
-    assert props["semantic_types"]["items"]["type"] == "string"
+    # When it is read, then it gives the semantic types of each plugin
+    assert load_cli_config() == {
+        plugin: {"semantic_types": types} for plugin, types in semantic_types.items()
+    }
 
 
-# ---------------------------------------------------------------------------
-# AC-004: CLI config file provides default semantic type associations
-# ---------------------------------------------------------------------------
-
-
-def test_load_cli_config_reads_toml_file(tmp_path):
+def test_without_a_settings_file_markdown_receives_everything(
+    isolated_home: Path,
+) -> None:
     """
-    AC-004: load_cli_config() reads semantic_types from a TOML config file.
+    AC-005: Missing Config File Uses Built-In Defaults
     """
-    # Given a ~/.team-mind.toml config file with markdown_plugin section
-    config_file = tmp_path / ".team-mind.toml"
-    config_file.write_text('[markdown_plugin]\nsemantic_types = ["*"]\n')
+    # Given a home folder without a settings file, and a path that leads to none
+    missing = isolated_home / ".team-mind.toml"
+    assert not missing.exists()
 
-    # When load_cli_config is called with that path
-    config = load_cli_config(config_path=config_file)
-
-    # Then markdown_plugin has semantic_types=["*"]
-    assert "markdown_plugin" in config
-    assert config["markdown_plugin"]["semantic_types"] == ["*"]
-
-
-def test_load_cli_config_csv_string_semantic_types(tmp_path):
-    """
-    AC-004: load_cli_config() handles comma-separated string semantic_types.
-    """
-    # Given a config file with semantic_types as a string
-    config_file = tmp_path / ".team-mind.toml"
-    config_file.write_text(
-        '[markdown_plugin]\nsemantic_types = "architecture_docs, meeting_notes"\n'
-    )
-
-    # When load_cli_config is called
-    config = load_cli_config(config_path=config_file)
-
-    # Then semantic_types is parsed into a list
-    assert config["markdown_plugin"]["semantic_types"] == [
-        "architecture_docs",
-        "meeting_notes",
-    ]
-
-
-def test_load_cli_config_multiple_plugins(tmp_path):
-    """
-    AC-004: load_cli_config() handles multiple plugin sections.
-    """
-    # Given a config file with multiple plugin sections
-    config_file = tmp_path / ".team-mind.toml"
-    config_file.write_text(
-        '[markdown_plugin]\nsemantic_types = ["*"]\n\n'
-        '[code_plugin]\nsemantic_types = ["code_reviews"]\n'
-    )
-
-    # When load_cli_config is called
-    config = load_cli_config(config_path=config_file)
-
-    # Then both plugins are present
-    assert config["markdown_plugin"]["semantic_types"] == ["*"]
-    assert config["code_plugin"]["semantic_types"] == ["code_reviews"]
-
-
-# ---------------------------------------------------------------------------
-# AC-005: missing config file -> built-in defaults (markdown_plugin = ["*"])
-# ---------------------------------------------------------------------------
-
-
-def test_load_cli_config_missing_file_uses_defaults(tmp_path):
-    """
-    AC-005: when no config file exists, load_cli_config() returns built-in defaults.
-    """
-    # Given no config file exists at the specified path
-    nonexistent = tmp_path / ".team-mind.toml"
-    assert not nonexistent.exists()
-
-    # When load_cli_config is called with that path
-    config = load_cli_config(config_path=nonexistent)
-
-    # Then built-in defaults are returned
-    assert "markdown_plugin" in config
-    assert config["markdown_plugin"]["semantic_types"] == ["*"]
-
-
-def test_load_cli_config_default_path_missing(tmp_path, monkeypatch):
-    """
-    AC-005: when the default ~/.team-mind.toml is missing, built-in defaults apply.
-    """
-    # Given a home directory with no .team-mind.toml
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    # Ensure it does not exist
-    default_path = tmp_path / ".team-mind.toml"
-    assert not default_path.exists()
-
-    # When load_cli_config is called with no explicit path
-    config = load_cli_config()
-
-    # Then markdown_plugin defaults to ["*"]
-    assert config["markdown_plugin"]["semantic_types"] == ["*"]
+    # When the settings are read, then the built-in ones count
+    builtin = {"markdown_plugin": {"semantic_types": ["*"]}}
+    assert load_cli_config() == builtin
+    assert load_cli_config(missing) == builtin

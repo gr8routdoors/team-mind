@@ -1,8 +1,11 @@
 """Tests for the conversions between file URIs and paths."""
 
-import pathlib
+import re
+from pathlib import Path
 
 import pytest
+from files import write_file
+from stored import read_records
 
 from team_mind_mcp.file_uris import (
     canonical_uri,
@@ -11,16 +14,14 @@ from team_mind_mcp.file_uris import (
     source_uri,
 )
 from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
-from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.server import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 
 
 @pytest.mark.parametrize(
     "uri", ["file:///docs/my%20caf%C3%A9.md", "file:///docs/my café.md"]
 )
-def test_both_spellings_name_the_same_path(uri):
-    assert path_from_uri(uri) == pathlib.Path("/docs/my café.md")
+def test_both_spellings_name_the_same_path(uri: str) -> None:
+    assert path_from_uri(uri) == Path("/docs/my café.md")
     assert canonical_uri(uri) == "file:///docs/my%20caf%C3%A9.md"
 
 
@@ -37,75 +38,67 @@ def test_both_spellings_name_the_same_path(uri):
         "file://[2026] plan",
     ],
 )
-def test_other_uris_keep_their_spelling(uri):
+def test_other_uris_keep_their_spelling(uri: str) -> None:
     assert canonical_uri(uri) == uri
 
 
-def test_escaped_question_mark_and_hash_stay_in_the_name():
-    path = pathlib.Path("/docs/why? c#.md")
+def test_escaped_question_mark_and_hash_stay_in_the_name() -> None:
+    path = Path("/docs/why? c#.md")
 
     assert path_from_uri(path.as_uri()) == path
     assert canonical_uri(path.as_uri()) == path.as_uri()
 
 
-def test_a_doubled_slash_does_not_become_a_host_name():
+def test_a_doubled_slash_does_not_become_a_host_name() -> None:
+    assert path_from_uri("file:////docs/plain.md") == Path("/docs/plain.md")
     assert canonical_uri("file:////docs/plain.md") == "file:///docs/plain.md"
 
 
 @pytest.mark.parametrize("start", ["FILE:///", "file://localhost/", "file:/"])
-def test_other_ways_to_start_a_file_uri_give_the_same_document(start):
+def test_other_ways_to_start_a_file_uri_give_the_same_document(start: str) -> None:
     assert canonical_uri(f"{start}docs/plain.md") == "file:///docs/plain.md"
 
 
-def test_a_name_in_another_encoding_stays_itself():
+def test_a_name_in_another_encoding_stays_itself() -> None:
     assert canonical_uri("file:///caf%E9.md") == "file:///caf%E9.md"
 
 
-def test_the_part_after_the_path_is_kept():
+def test_the_part_after_the_path_is_kept() -> None:
     assert canonical_uri("file:///my doc.md?v=1#a b") == "file:///my%20doc.md?v=1#a b"
 
 
 @pytest.mark.parametrize(
-    ("uri", "error"),
+    ("uri", "error", "reason"),
     [
-        ("file://notes.md", ValueError),
-        ("file:notes.md", FileNotFoundError),
-        ("file://another-computer/etc", ValueError),
+        ("file://notes.md", ValueError, "Not a path on this computer"),
+        ("file://another-computer/etc", ValueError, "Not a path on this computer"),
+        ("file:notes.md", FileNotFoundError, "URI path does not exist"),
     ],
 )
 def test_a_file_uri_must_name_a_whole_path_on_this_computer(
-    uri, error, tmp_path, monkeypatch
-):
-    # Even where the server's own folder holds a file of that name
-    (tmp_path / "notes.md").write_text("Private")
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    uri: str,
+    error: type[Exception],
+    reason: str,
+) -> None:
+    # Given a file of that name in the server's own folder
+    write_file(tmp_path / "notes.md", "Private")
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(error):
+
+    # When a URI doesn't give the whole path to it, then it is refused
+    with pytest.raises(error, match=f"{reason}: {re.escape(uri)}"):
         ResourceResolver.resolve([uri])
 
 
-async def _ingest_with_declared_type(tmp_path, tenants):
-    page = tmp_path / "my notes.data"
-    page.write_text("Rotate the keys.")
-    storage = StorageAdapter(str(tmp_path / "data.sqlite"))
-    storage.initialize()
-    registry = PluginRegistry()
-    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
-    as_written = f"file://{page}#keys"
-    await IngestionPipeline(registry, storage).ingest(
-        [as_written], declared_media_types={as_written: "text/markdown"}
-    )
-    return storage, page
-
-
-def test_every_path_to_a_file_gives_one_uri(tmp_path):
+def test_every_path_to_a_file_gives_one_uri(tmp_path: Path) -> None:
     # Given a file, and a linked folder that leads to it
     folder = tmp_path / "folder"
     folder.mkdir()
-    (folder / "a.md").write_text("A")
+    uri = write_file(folder / "a.md", "A")
     (tmp_path / "link").symlink_to(folder)
-    uri = (folder / "a.md").as_uri()
 
-    # Then each path to it gives the same address
+    # When it is named by any path to it, then that gives the same address
     for path in ("link/a.md", "folder/../folder/a.md", "link/../folder/a.md"):
         assert canonical_uri(f"{tmp_path.as_uri()}/{path}") == uri
     for named in ("folder", "link"):
@@ -118,8 +111,11 @@ def test_every_path_to_a_file_gives_one_uri(tmp_path):
 
 
 @pytest.mark.parametrize("path", ["circle/a.md", "circle", "a%00b/c.md"])
-def test_a_path_that_leads_nowhere_keeps_its_uri(tmp_path, path):
+def test_a_path_that_leads_nowhere_keeps_its_uri(tmp_path: Path, path: str) -> None:
+    # Given a link that leads to itself
     (tmp_path / "circle").symlink_to(tmp_path / "circle")
+
+    # When a path goes through it, or can't exist, then its URI stays as it is
     uri = f"{tmp_path.as_uri()}/{path}"
     assert canonical_uri(uri) == uri
 
@@ -135,7 +131,7 @@ def test_a_path_that_leads_nowhere_keeps_its_uri(tmp_path, path):
         ("note://1#part", "note://1#part"),
     ],
 )
-def test_a_part_leads_to_the_whole_source(uri, whole):
+def test_a_part_leads_to_the_whole_source(uri: str, whole: str) -> None:
     assert source_uri(uri) == whole
 
 
@@ -149,15 +145,27 @@ def test_a_part_leads_to_the_whole_source(uri, whole):
         ("note://1#x#chunk-2", []),
     ],
 )
-def test_a_part_is_in_everything_down_to_the_whole_source(uri, enclosing):
+def test_a_part_is_in_everything_down_to_the_whole_source(
+    uri: str, enclosing: list[str]
+) -> None:
     assert enclosing_uris(uri) == [canonical_uri(uri), *enclosing]
 
 
 @pytest.mark.asyncio
-async def test_declared_type_follows_a_file_to_its_canonical_uri(tmp_path, tenants):
-    # Given a file whose extension says nothing, and a declared type for it
-    # When it is ingested under a URI of a part that is not spelled canonically
-    storage, page = await _ingest_with_declared_type(tmp_path, tenants)
+@pytest.mark.usefixtures("markdown")
+async def test_a_declared_type_follows_a_file_to_its_canonical_uri(
+    tmp_path: Path, storage: StorageAdapter, pipeline: IngestionPipeline
+) -> None:
+    # Given a file whose extension says nothing
+    page = tmp_path / "my notes.data"
+    uri = write_file(page, "Rotate the keys.")
 
-    # Then the declared type still routes it to the Markdown plugin
-    assert storage.find_root_documents(page.as_uri())
+    # When it is ingested with a declared type, under a part of it and unescaped
+    as_written = f"file://{page}#keys"
+    await pipeline.ingest(
+        [as_written], declared_media_types={as_written: "text/markdown"}
+    )
+
+    # Then the type still leads it to the Markdown plugin, under its own address
+    [document] = read_records(storage, "markdown_source")
+    assert (document.uri, document.media_type) == (uri, "text/markdown")

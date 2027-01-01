@@ -42,9 +42,9 @@ All in `tests/core/`.
 | STORY-003 | AC-005 | `test_submit_structured.py::test_valid_records_are_written` |
 | STORY-003 | AC-006 | `test_submit_structured.py::test_submitting_a_uri_again_updates_its_record` |
 | STORY-003 | AC-007 | `test_submit_structured.py::test_an_empty_batch_is_refused` |
-| STORY-004 | AC-001 | `test_discovery_plugin.py::test_ac_001_submittable_record_type_exposes_schema` |
-| STORY-004 | AC-002 | `test_discovery_plugin.py::test_ac_002_submittable_flag_distinguishes_pushable_types` |
-| STORY-004 | AC-003 | `test_discovery_plugin.py::test_ac_003_existing_plugin_and_record_filters_still_work` |
+| STORY-004 | AC-001 | `test_discovery_plugin.py::test_an_entry_tells_what_a_caller_can_submit` |
+| STORY-004 | AC-002 | `test_discovery_plugin.py::test_an_entry_tells_what_a_caller_can_submit` |
+| STORY-004 | AC-003 | `test_discovery_plugin.py::test_the_filters_choose_what_is_listed` |
 | STORY-005 | AC-001 | `test_markdown_compliance.py::test_ac001_ingestion_yields_parent_and_segments` |
 | STORY-005 | AC-002 | `test_markdown_compliance.py::test_ac002_chunk_metadata_is_payload_only` |
 | STORY-005 | AC-003 | `test_markdown_compliance.py::test_ac003_chunk_writes_go_through_validation`, `test_markdown_compliance.py::test_ac003_plugin_has_no_unvalidated_write_path` |
