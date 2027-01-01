@@ -15,7 +15,7 @@ from team_mind_mcp.embedding import VECTORS_VERSION
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
 
-_SAFE_METADATA_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
+_SAFE_METADATA_KEY_RE = re.compile(r"[A-Za-z0-9_]+")
 
 # The metadata key for a text that was sent in with its document. Reserved for
 # the pipeline; a plugin that keeps a text itself uses ``local_payload``.
@@ -150,7 +150,7 @@ def _metadata_condition(key: str, value: str | float) -> tuple[str, list[str | f
     Raises:
         ValueError: The key can't be used in a filter.
     """
-    if not _SAFE_METADATA_KEY_RE.match(key):
+    if not _SAFE_METADATA_KEY_RE.fullmatch(key):
         raise ValueError(
             f"Invalid metadata filter key {key!r}: "
             "only alphanumeric characters and underscores are allowed"
