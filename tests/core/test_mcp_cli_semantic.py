@@ -144,6 +144,23 @@ def test_the_settings_file_says_what_each_plugin_receives(
     }
 
 
+def test_a_setting_outside_a_plugin_is_pointed_out_and_ignored(
+    isolated_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Given a settings file with a setting above the first plugin's name
+    settings = isolated_home / ".team-mind.toml"
+    write_file(
+        settings,
+        'semantic_types = ["notes"]\n[markdown_plugin]\nsemantic_types = ["*"]',
+    )
+
+    # When it is read, then the plugin's own settings count
+    assert load_cli_config() == {"markdown_plugin": {"semantic_types": ["*"]}}
+
+    # And a message says what is ignored, and where it stands
+    assert f"{settings}: semantic_types is ignored" in capsys.readouterr().err
+
+
 def test_without_a_settings_file_markdown_receives_everything(
     isolated_home: Path,
 ) -> None:
