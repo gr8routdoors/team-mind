@@ -109,7 +109,6 @@ def read_notes(storage: StorageAdapter, uri: str) -> list[tuple[str, str | None]
 
 @pytest.mark.parametrize("text", ["Stored", "Newer"], ids=["same", "newer"])
 @pytest.mark.parametrize("replace", [add_and_remove, remove_and_add])
-@pytest.mark.asyncio
 async def test_a_text_is_kept_with_the_record_that_replaces_another(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -133,7 +132,6 @@ async def test_a_text_is_kept_with_the_record_that_replaces_another(
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, StepFailedError])
-@pytest.mark.asyncio
 async def test_a_failure_after_storing_keeps_the_new_text(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -155,7 +153,6 @@ async def test_a_failure_after_storing_keeps_the_new_text(
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, StepFailedError])
-@pytest.mark.asyncio
 async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -185,7 +182,6 @@ def try_in_vain(write: Write, storage: StorageAdapter, uri: str, text: str) -> N
         raise UndoneError
 
 
-@pytest.mark.asyncio
 async def test_a_second_try_keeps_the_new_text(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
@@ -203,7 +199,6 @@ async def test_a_second_try_keeps_the_new_text(
     assert read_notes(storage, NOTE) == [("Newer", "Newer")]
 
 
-@pytest.mark.asyncio
 async def test_a_text_whose_record_is_undone_is_not_kept(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -224,7 +219,6 @@ async def test_a_text_whose_record_is_undone_is_not_kept(
     assert read_notes(storage, file_uri) == [(THE_FILE, None)]
 
 
-@pytest.mark.asyncio
 async def test_an_old_text_goes_if_a_second_store_of_a_file_is_undone(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -247,7 +241,6 @@ async def test_an_old_text_goes_if_a_second_store_of_a_file_is_undone(
 
 
 @pytest.mark.parametrize("text", ["Sent", None], ids=["text", "file"])
-@pytest.mark.asyncio
 async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -278,7 +271,6 @@ async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
 
 
 @pytest.mark.parametrize("deleted_by", ["id", "uri"])
-@pytest.mark.asyncio
 async def test_a_text_outlives_a_record_of_the_plugins_progress(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -304,7 +296,6 @@ async def test_a_text_outlives_a_record_of_the_plugins_progress(
 
 @pytest.mark.parametrize("deleted_by", ["id", "uri"])
 @pytest.mark.parametrize("sent", ["Sent", None], ids=["text", "file"])
-@pytest.mark.asyncio
 async def test_a_text_outlives_a_copy_that_the_plugin_kept_for_a_while(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -329,7 +320,6 @@ async def test_a_text_outlives_a_copy_that_the_plugin_kept_for_a_while(
     assert read_notes(storage, file_uri) == [(sent or THE_FILE, sent)]
 
 
-@pytest.mark.asyncio
 async def test_a_text_that_arrives_meanwhile_outlives_a_helper_record(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -363,7 +353,6 @@ async def test_a_text_that_arrives_meanwhile_outlives_a_helper_record(
 
 
 @pytest.mark.parametrize("key", ["part", "local_payload"])
-@pytest.mark.asyncio
 async def test_a_text_moves_off_a_record_that_becomes_a_segment(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -391,7 +380,6 @@ async def test_a_text_moves_off_a_record_that_becomes_a_segment(
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["done", "fails"])
-@pytest.mark.asyncio
 async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -448,7 +436,6 @@ def test_a_text_is_deleted_with_its_record(storage: StorageAdapter) -> None:
 # --- Several plugins ---
 
 
-@pytest.mark.asyncio
 async def test_a_text_moves_to_the_record_of_another_plugin(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
@@ -472,7 +459,6 @@ async def test_a_text_moves_to_the_record_of_another_plugin(
     assert read_notes(storage, NOTE) == [("Sent", "Sent")]
 
 
-@pytest.mark.asyncio
 async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
@@ -493,7 +479,6 @@ async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(
 
 
 @pytest.mark.parametrize("way", ["updates", "replaces", "adds a parent"])
-@pytest.mark.asyncio
 async def test_a_plugin_with_a_payload_leaves_the_text_to_another(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -529,7 +514,6 @@ async def test_a_plugin_with_a_payload_leaves_the_text_to_another(
     assert storage.read_sent_texts(NOTE) == {"notes": "Sent"}
 
 
-@pytest.mark.asyncio
 async def test_a_text_that_one_plugin_skips_is_kept(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
@@ -555,7 +539,6 @@ async def test_a_text_that_one_plugin_skips_is_kept(
     assert read_notes(storage, NOTE) == [("Sent", "Sent\n")]
 
 
-@pytest.mark.asyncio
 async def test_a_second_text_replaces_the_first_next_to_a_plugin_with_its_own(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
@@ -582,7 +565,6 @@ async def test_a_second_text_replaces_the_first_next_to_a_plugin_with_its_own(
 
 
 @pytest.mark.parametrize("way", ["by id", "by uri", "payload"])
-@pytest.mark.asyncio
 async def test_each_plugin_has_its_own_copy_of_the_text(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -628,7 +610,6 @@ async def test_each_plugin_has_its_own_copy_of_the_text(
     ],
     ids=["second text last", "first text last", "text last", "file last"],
 )
-@pytest.mark.asyncio
 async def test_the_text_that_is_kept_is_the_one_that_was_stored_last(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -662,7 +643,6 @@ async def test_the_text_that_is_kept_is_the_one_that_was_stored_last(
 
 
 @pytest.mark.parametrize("sent", ["First", None], ids=["text", "file"])
-@pytest.mark.asyncio
 async def test_a_record_that_is_stored_twice_has_its_own_text(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -698,7 +678,6 @@ async def test_a_record_that_is_stored_twice_has_its_own_text(
     [("First", None), ("First", "Newer"), (None, "Newer")],
     ids=["text, then file", "text, then text", "file, then text"],
 )
-@pytest.mark.asyncio
 async def test_the_end_of_a_batch_leaves_what_was_stored_meanwhile(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -731,7 +710,6 @@ async def test_the_end_of_a_batch_leaves_what_was_stored_meanwhile(
     assert read_notes(storage, file_uri) == [(meanwhile or THE_FILE, meanwhile)]
 
 
-@pytest.mark.asyncio
 async def test_a_file_leaves_a_text_that_another_plugin_stored_meanwhile(
     storage: StorageAdapter,
     registry: PluginRegistry,

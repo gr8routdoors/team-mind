@@ -37,7 +37,6 @@ def processor(registry: PluginRegistry) -> StandInProcessor:
     return plugin
 
 
-@pytest.mark.asyncio
 @stated_or_not
 async def test_the_pipeline_hands_on_the_reliability(
     pipeline: IngestionPipeline,
@@ -59,7 +58,6 @@ async def test_the_pipeline_hands_on_the_reliability(
     assert bundle.reliability_hint == hint
 
 
-@pytest.mark.asyncio
 @stated_or_not
 async def test_the_tool_hands_on_the_reliability(
     registry: PluginRegistry,

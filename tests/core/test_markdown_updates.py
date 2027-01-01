@@ -51,7 +51,6 @@ def while_embedding(
 # --- A new version ---
 
 
-@pytest.mark.asyncio
 async def test_a_chunk_keeps_its_feedback_in_a_new_version(
     storage: StorageAdapter, pipeline: IngestionPipeline
 ) -> None:
@@ -78,7 +77,6 @@ async def test_a_chunk_keeps_its_feedback_in_a_new_version(
     assert (entry["doc_id"], entry["reason"]) == (chunks[-1].id, "clear")
 
 
-@pytest.mark.asyncio
 async def test_a_newer_text_waits_for_the_older_one(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -122,7 +120,6 @@ def fail_at(
     monkeypatch.setattr(storage, "save_payload", save_or_fail)
 
 
-@pytest.mark.asyncio
 async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -151,7 +148,6 @@ async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     assert read_chunks(storage) == ["New.", "One.", "Two."]
 
 
-@pytest.mark.asyncio
 async def test_an_interruption_leaves_the_old_version(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -180,7 +176,6 @@ async def test_an_interruption_leaves_the_old_version(
     assert read_chunks(storage) == ["One.", "Two."]
 
 
-@pytest.mark.asyncio
 async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -221,7 +216,6 @@ def other_program(other_tenants: TenantStorageManager) -> IngestionPipeline:
     return IngestionPipeline(registry, tenant_manager=other_tenants)
 
 
-@pytest.mark.asyncio
 async def test_a_text_that_another_program_stores_first_is_stored_once(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -258,7 +252,6 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
 
 
 @pytest.mark.parametrize("sent", [None, "First."], ids=["from a file", "sent in"])
-@pytest.mark.asyncio
 async def test_a_text_sent_in_during_a_batch_is_kept(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -286,7 +279,6 @@ async def test_a_text_sent_in_during_a_batch_is_kept(
     assert storage.read_sent_texts(uri) == {markdown.name: "Newer."}
 
 
-@pytest.mark.asyncio
 async def test_an_older_version_does_not_replace_a_newer_one(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -313,7 +305,6 @@ async def test_an_older_version_does_not_replace_a_newer_one(
     assert bundle.failures == {}
 
 
-@pytest.mark.asyncio
 async def test_a_file_that_others_keep_storing_is_given_up(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -339,7 +330,6 @@ async def test_a_file_that_others_keep_storing_is_given_up(
     assert read_chunks(storage) == [texts[-1]]
 
 
-@pytest.mark.asyncio
 async def test_an_unchanged_text_does_not_wait_for_other_writers(
     storage: StorageAdapter, pipeline: IngestionPipeline
 ) -> None:
@@ -354,7 +344,6 @@ async def test_an_unchanged_text_does_not_wait_for_other_writers(
     assert bundle.unchanged_uris == [NOTE]
 
 
-@pytest.mark.asyncio
 async def test_other_work_goes_on_during_a_batch(
     storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
 ) -> None:

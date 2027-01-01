@@ -48,7 +48,6 @@ def test_an_observer_has_no_filter_unless_it_declares_one() -> None:
     assert PlainObserver().event_filter is None
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("event_filter", "heard"),
     [
@@ -90,7 +89,6 @@ async def test_an_observer_hears_what_its_filter_lets_through(
     assert observer.calls == [heard]
 
 
-@pytest.mark.asyncio
 async def test_an_observer_is_not_called_when_nothing_matches(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
 ) -> None:
@@ -106,7 +104,6 @@ async def test_an_observer_is_not_called_when_nothing_matches(
     assert observer.calls == []
 
 
-@pytest.mark.asyncio
 async def test_one_observers_filter_does_not_affect_another(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
 ) -> None:

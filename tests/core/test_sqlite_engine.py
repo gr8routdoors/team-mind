@@ -156,7 +156,6 @@ def write_slowly(storage: StorageAdapter, uri: str) -> None:
         time.sleep(0.25)
 
 
-@pytest.mark.asyncio
 async def test_another_program_can_write_during_a_large_batch(
     storage: StorageAdapter,
 ) -> None:
@@ -179,7 +178,6 @@ async def test_another_program_can_write_during_a_large_batch(
     assert read_records(storage)[0].plugin == "other"
 
 
-@pytest.mark.asyncio
 async def test_a_batch_that_writes_little_is_not_slowed_down(
     storage: StorageAdapter,
 ) -> None:

@@ -43,7 +43,6 @@ def records(storage: StorageAdapter) -> None:
         )
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("records")
 @pytest.mark.parametrize(
     ("options", "found"),
@@ -65,7 +64,6 @@ async def test_the_mode_says_what_records_are_ranked_by(
     assert [record["uri"] for record in results] == found
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("records")
 async def test_a_ranking_by_score_needs_no_text(
     retrieval: DocumentRetrievalPlugin,
@@ -74,7 +72,6 @@ async def test_a_ranking_by_score_needs_no_text(
     assert [record["uri"] for record in results] == BY_SCORE
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("records")
 @pytest.mark.parametrize(
     ("options", "found"),
@@ -95,7 +92,6 @@ async def test_both_modes_take_metadata_filters(
     assert [record["uri"] for record in results] == found
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("options", [{}, {"query_mode": "vector"}])
 async def test_a_search_by_closeness_needs_a_text(
     retrieval: DocumentRetrievalPlugin, options: dict[str, str]

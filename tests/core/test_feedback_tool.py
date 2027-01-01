@@ -63,7 +63,6 @@ def test_both_tools_are_offered(
     }
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("signals", "score"),
     [
@@ -92,7 +91,6 @@ async def test_a_rating_moves_the_score(
     assert read_weight(storage, record).usage_score == score
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("signal", [10, 6, -6, 2.5])
 async def test_a_signal_outside_the_range_is_refused(
     storage: StorageAdapter, feedback: FeedbackPlugin, record: int, signal: float
@@ -111,7 +109,6 @@ async def test_a_signal_outside_the_range_is_refused(
     assert read_weight(storage, record) == before
 
 
-@pytest.mark.asyncio
 async def test_a_record_that_does_not_exist_cannot_be_rated(
     feedback: FeedbackPlugin,
 ) -> None:
@@ -122,7 +119,6 @@ async def test_a_record_that_does_not_exist_cannot_be_rated(
         await rate(feedback, 99999, 1)
 
 
-@pytest.mark.asyncio
 async def test_the_reason_is_kept_with_the_rating(
     feedback: FeedbackPlugin, record: int
 ) -> None:
@@ -147,7 +143,6 @@ async def test_the_reason_is_kept_with_the_rating(
     }
 
 
-@pytest.mark.asyncio
 async def test_a_rating_counts_as_an_access(
     storage: StorageAdapter, feedback: FeedbackPlugin, record: int
 ) -> None:
@@ -164,7 +159,6 @@ async def test_a_rating_counts_as_an_access(
     assert answer["last_accessed"] >= weight.created_at
 
 
-@pytest.mark.asyncio
 async def test_each_feedback_is_kept_newest_first(
     feedback: FeedbackPlugin, record: int
 ) -> None:
@@ -186,7 +180,6 @@ async def test_each_feedback_is_kept_newest_first(
     assert newest == everything[:1]
 
 
-@pytest.mark.asyncio
 async def test_refused_feedback_is_not_kept(
     storage: StorageAdapter, feedback: FeedbackPlugin
 ) -> None:
@@ -201,7 +194,6 @@ async def test_refused_feedback_is_not_kept(
     assert await list_feedback(feedback) == []
 
 
-@pytest.mark.asyncio
 async def test_feedback_outlives_its_record(
     storage: StorageAdapter, feedback: FeedbackPlugin, record: int
 ) -> None:
@@ -216,7 +208,6 @@ async def test_feedback_outlives_its_record(
     assert (kept["doc_id"], kept["reason"]) == (record, "wrong")
 
 
-@pytest.mark.asyncio
 async def test_feedback_is_found_under_the_uri_as_it_is_stored(
     storage: StorageAdapter, feedback: FeedbackPlugin
 ) -> None:
@@ -229,7 +220,6 @@ async def test_feedback_is_found_under_the_uri_as_it_is_stored(
     assert [entry["reason"] for entry in listed] == ["right"]
 
 
-@pytest.mark.asyncio
 async def test_feedback_stays_in_the_tenant_that_it_names(
     tenants: TenantStorageManager,
     storage: StorageAdapter,
@@ -255,7 +245,6 @@ async def test_feedback_stays_in_the_tenant_that_it_names(
         assert [entry["reason"] for entry in listed] == [reason]
 
 
-@pytest.mark.asyncio
 async def test_a_record_of_another_tenant_cannot_be_rated(
     tenants: TenantStorageManager,
     storage: StorageAdapter,

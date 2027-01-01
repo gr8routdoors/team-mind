@@ -55,7 +55,6 @@ def test_the_listener_interface_is_gone() -> None:
     assert not hasattr(server, "IngestListener")
 
 
-@pytest.mark.asyncio
 async def test_a_processor_with_only_a_name_takes_any_file_and_stores_nothing(
     registry: PluginRegistry, pipeline: IngestionPipeline, tmp_path: Path
 ) -> None:
@@ -80,7 +79,6 @@ async def test_a_processor_with_only_a_name_takes_any_file_and_stores_nothing(
     assert bundle.events == []
 
 
-@pytest.mark.asyncio
 async def test_an_observer_with_only_a_name_lets_everything_pass(
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
@@ -103,7 +101,6 @@ async def test_an_observer_with_only_a_name_lets_everything_pass(
     assert caplog.messages == []
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_the_markdown_plugin_reports_what_it_stored(
     pipeline: IngestionPipeline, storage: StorageAdapter, tmp_path: Path

@@ -83,7 +83,6 @@ async def read_all(retrieval: DocumentRetrievalPlugin, uri: str) -> list[Any]:
 # --- Reading one document ---
 
 
-@pytest.mark.asyncio
 async def test_a_text_that_a_plugin_keeps_is_read_from_the_record(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -98,7 +97,6 @@ async def test_a_text_that_a_plugin_keeps_is_read_from_the_record(
     assert await read_all(retrieval, "virtual://in-db-only") == [text]
 
 
-@pytest.mark.asyncio
 async def test_a_file_is_read_from_where_it_is(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, page: Path
 ) -> None:
@@ -113,7 +111,6 @@ async def test_a_file_is_read_from_where_it_is(
     assert await read_all(retrieval, page.as_uri()) == ["This is live file content."]
 
 
-@pytest.mark.asyncio
 async def test_a_file_that_is_gone_is_an_error(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, page: Path
 ) -> None:
@@ -130,7 +127,6 @@ async def test_a_file_that_is_gone_is_an_error(
         await read_all(retrieval, page.as_uri())
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("plugin", "record_type", "suffix"),
     [
@@ -155,7 +151,6 @@ async def test_an_address_alone_does_not_make_a_file_readable(
     assert await read_all(retrieval, uri) == [{"n": 1}]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["get_full_document", "get_document_segments"])
 async def test_a_missing_uri_is_named_in_the_error(
     retrieval: DocumentRetrievalPlugin, tool: str
@@ -164,7 +159,6 @@ async def test_a_missing_uri_is_named_in_the_error(
         await ask(retrieval, tool)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["get_full_document", "get_document_segments"])
 async def test_each_tenant_reads_its_own_document(
     tenants: TenantStorageManager, retrieval: DocumentRetrievalPlugin, tool: str
@@ -291,7 +285,6 @@ class StoresThenFails(StandInProcessor):
         raise RuntimeError("broken")
 
 
-@pytest.mark.asyncio
 async def test_a_plugin_that_fails_loses_no_text(
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
@@ -320,7 +313,6 @@ class UpdatesThenFails(StandInProcessor):
         raise RuntimeError("broken")
 
 
-@pytest.mark.asyncio
 async def test_a_plugin_that_fails_after_an_update_leaves_the_new_text(
     registry: PluginRegistry, pipeline: IngestionPipeline, storage: StorageAdapter
 ) -> None:
@@ -340,7 +332,6 @@ async def test_a_plugin_that_fails_after_an_update_leaves_the_new_text(
 # --- Reading a segment ---
 
 
-@pytest.mark.asyncio
 async def test_segments_come_from_the_oldest_document_that_has_some(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -359,7 +350,6 @@ async def test_segments_come_from_the_oldest_document_that_has_some(
     assert [segment["metadata"] for segment in listed["segments"]] == [{"by": "first"}]
 
 
-@pytest.mark.asyncio
 async def test_a_list_of_segments_leaves_out_the_whole_texts(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -374,7 +364,6 @@ async def test_a_list_of_segments_leaves_out_the_whole_texts(
         assert record["metadata"] == {"n": 1}
 
 
-@pytest.mark.asyncio
 async def test_a_segment_that_keeps_its_text_is_read_on_its_own(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -403,7 +392,6 @@ async def test_a_segment_that_keeps_its_text_is_read_on_its_own(
     assert read == [["One"], ["Everything"], ["Everything"]]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("asked", ["file:///my scan.pdf#1", "file:///my%20scan.pdf#1"])
 async def test_a_segment_is_found_however_its_path_is_spelled(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, asked: str
@@ -417,7 +405,6 @@ async def test_a_segment_is_found_however_its_path_is_spelled(
     assert await read_all(retrieval, asked) == ["Page one"]
 
 
-@pytest.mark.asyncio
 async def test_documents_that_share_a_segment_address_are_all_read(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, tmp_path: Path
 ) -> None:
@@ -438,7 +425,6 @@ async def test_documents_that_share_a_segment_address_are_all_read(
     assert "no longer available" in gone
 
 
-@pytest.mark.asyncio
 async def test_all_segments_that_share_an_address_are_read(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -465,7 +451,6 @@ async def test_all_segments_that_share_an_address_are_read(
     assert await read_all(retrieval, f"{uri}#0") == ["First", "Second", "Some text."]
 
 
-@pytest.mark.asyncio
 async def test_a_part_that_is_not_stored_leads_to_the_whole(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, page: Path
 ) -> None:
@@ -476,7 +461,6 @@ async def test_a_part_that_is_not_stored_leads_to_the_whole(
     assert await read_all(retrieval, f"{page.as_uri()}#part") == ["Some text."]
 
 
-@pytest.mark.asyncio
 async def test_a_part_never_stands_for_the_whole(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -493,7 +477,6 @@ async def test_a_part_never_stands_for_the_whole(
 # --- Reading everything under an address ---
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("uri", ["file:///my scan.pdf", "note://[2026] plan"])
 async def test_a_record_stored_under_an_unusual_uri_is_still_found(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, uri: str
@@ -505,7 +488,6 @@ async def test_a_record_stored_under_an_unusual_uri_is_still_found(
     assert await read_all(retrieval, uri) == [{"title": "Kept"}]
 
 
-@pytest.mark.asyncio
 async def test_the_escaped_spelling_goes_first(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -522,7 +504,6 @@ async def test_the_escaped_spelling_goes_first(
     assert read == ["New", "Old", {"n": 1}]
 
 
-@pytest.mark.asyncio
 async def test_everything_stored_under_an_address_is_read(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -550,7 +531,6 @@ async def test_everything_stored_under_an_address_is_read(
     assert records == [{"n": 1}, {"n": 2}]
 
 
-@pytest.mark.asyncio
 async def test_records_without_a_text_all_come_back(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -565,7 +545,6 @@ async def test_records_without_a_text_all_come_back(
     assert await read_all(retrieval, "service://billing") == [{"n": 1}, {"n": 2}]
 
 
-@pytest.mark.asyncio
 async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -589,7 +568,6 @@ async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(
         assert await read_all(retrieval, "note://1") == ["Sent", "Older"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("holder", ["notes", "removed"])
 async def test_a_text_that_was_sent_in_goes_before_the_file(
     storage: StorageAdapter,
@@ -609,7 +587,6 @@ async def test_a_text_that_was_sent_in_goes_before_the_file(
     assert await read_all(retrieval, uri) == ["Sent", {"n": 1}]
 
 
-@pytest.mark.asyncio
 async def test_each_text_that_a_plugin_keeps_comes_back(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -633,7 +610,6 @@ async def test_each_text_that_a_plugin_keeps_comes_back(
     assert read == ["Some text.", "A note", "Un texte.", "Ein Text."]
 
 
-@pytest.mark.asyncio
 async def test_a_text_that_is_kept_twice_comes_back_once(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -645,7 +621,6 @@ async def test_a_text_that_is_kept_twice_comes_back_once(
     assert await read_all(retrieval, "note://1") == ["Same", "Other"]
 
 
-@pytest.mark.asyncio
 async def test_a_plugin_that_keeps_the_text_needs_no_source(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -662,7 +637,6 @@ async def test_a_plugin_that_keeps_the_text_needs_no_source(
     assert await read_all(retrieval, uri) == [{"n": 1}]
 
 
-@pytest.mark.asyncio
 async def test_a_record_that_borrows_the_reserved_key_is_still_read(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
@@ -673,7 +647,6 @@ async def test_a_record_that_borrows_the_reserved_key_is_still_read(
     assert await read_all(retrieval, "note://1") == [{"n": 1}]
 
 
-@pytest.mark.asyncio
 async def test_a_retracted_record_comes_back_only_by_itself(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:

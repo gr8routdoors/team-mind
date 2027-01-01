@@ -46,7 +46,6 @@ def tool(registry: PluginRegistry, tenants: TenantStorageManager) -> IngestionPl
 # --- STORY-003: URI-based Bundle Ingestion Loop ---
 
 
-@pytest.mark.asyncio
 async def test_each_processor_gets_a_bundle_of_its_own(
     registry: PluginRegistry, pipeline: IngestionPipeline, tmp_path: Path
 ) -> None:
@@ -67,7 +66,6 @@ async def test_each_processor_gets_a_bundle_of_its_own(
     assert bundle.uris == files
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("uri", "reason"),
     [
@@ -97,7 +95,6 @@ async def test_an_address_that_cannot_be_used_costs_only_itself(
     assert [received.uris for received in processor.received] == [[page.as_uri()]]
 
 
-@pytest.mark.asyncio
 async def test_an_empty_folder_is_nothing_to_ingest(
     pipeline: IngestionPipeline, processor: StandInProcessor, tmp_path: Path
 ) -> None:
@@ -128,7 +125,6 @@ def test_the_ingestion_tool_is_offered(
     assert offered["ingest_documents"]["properties"]["uris"]["type"] == "array"
 
 
-@pytest.mark.asyncio
 async def test_the_tool_ingests_and_names_what_it_could_not(
     tool: IngestionPlugin, processor: StandInProcessor, page: Path
 ) -> None:

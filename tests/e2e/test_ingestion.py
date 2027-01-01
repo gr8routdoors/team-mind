@@ -6,8 +6,6 @@ storage engine, markdown processor, document lifecycle, idempotent ingestion.
 
 import pytest
 
-pytestmark = pytest.mark.asyncio
-
 KEYS = "Rotate the signing keys every quarter."
 WHALES = "Blue whales sing at very low frequencies."
 
@@ -303,7 +301,7 @@ async def test_names_with_reserved_characters_work_escaped(team_mind, notes, nam
 
 
 @pytest.mark.parametrize(
-    "bad, named",
+    ("bad", "named"),
     [
         ({"content": WHALES, "media_type": "text/plain"}, "'uri' is a required"),
         ("just text", "item 2 of documents"),

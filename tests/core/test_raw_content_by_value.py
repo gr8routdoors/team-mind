@@ -59,7 +59,6 @@ def read_chunks(storage: StorageAdapter) -> dict[str, str]:
 # --- The acceptance criteria ---
 
 
-@pytest.mark.asyncio
 async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
     storage: StorageAdapter,
     ingestion: IngestionPlugin,
@@ -95,7 +94,6 @@ async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
     assert found == text
 
 
-@pytest.mark.asyncio
 async def test_every_problem_is_named_when_nothing_can_be_stored(
     storage: StorageAdapter, ingestion: IngestionPlugin, tmp_path: Path
 ) -> None:
@@ -120,7 +118,6 @@ async def test_every_problem_is_named_when_nothing_can_be_stored(
     assert count_parts(storage) == NOTHING
 
 
-@pytest.mark.asyncio
 async def test_a_file_and_an_inline_text_can_be_ingested_together(
     storage: StorageAdapter, ingestion: IngestionPlugin, page: Path
 ) -> None:
@@ -142,7 +139,6 @@ async def test_a_file_and_an_inline_text_can_be_ingested_together(
     }
 
 
-@pytest.mark.asyncio
 async def test_a_text_takes_the_place_of_the_earlier_one_with_its_uri(
     storage: StorageAdapter, ingestion: IngestionPlugin
 ) -> None:
@@ -162,7 +158,6 @@ async def test_a_text_takes_the_place_of_the_earlier_one_with_its_uri(
     assert read_chunks(storage) == {f"{uri}#chunk-0": "Second body."}
 
 
-@pytest.mark.asyncio
 async def test_only_processors_for_its_media_type_receive_an_inline_text(
     registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
@@ -186,7 +181,6 @@ async def test_only_processors_for_its_media_type_receive_an_inline_text(
 # --- A text is never lost without telling the caller ---
 
 
-@pytest.mark.asyncio
 async def test_a_declared_media_type_ignores_case_and_parameters(
     storage: StorageAdapter, ingestion: IngestionPlugin
 ) -> None:
@@ -201,7 +195,6 @@ async def test_a_declared_media_type_ignores_case_and_parameters(
     ]
 
 
-@pytest.mark.asyncio
 async def test_a_text_that_no_plugin_takes_is_named(
     storage: StorageAdapter, ingestion: IngestionPlugin
 ) -> None:
@@ -236,7 +229,6 @@ async def test_a_text_that_no_plugin_takes_is_named(
         ),
     ],
 )
-@pytest.mark.asyncio
 async def test_one_uri_with_two_sources_is_rejected(
     storage: StorageAdapter, ingestion: IngestionPlugin, items: dict[str, Any]
 ) -> None:
@@ -249,7 +241,6 @@ async def test_one_uri_with_two_sources_is_rejected(
     assert count_parts(storage) == NOTHING
 
 
-@pytest.mark.asyncio
 async def test_rejected_items_do_not_stop_the_others(
     storage: StorageAdapter, ingestion: IngestionPlugin, tmp_path: Path
 ) -> None:
@@ -286,7 +277,6 @@ async def test_rejected_items_do_not_stop_the_others(
         ("uris", "", "item 1 of uris (it has to be a string"),
     ],
 )
-@pytest.mark.asyncio
 async def test_a_malformed_item_does_not_stop_the_others(
     storage: StorageAdapter,
     ingestion: IngestionPlugin,
@@ -307,7 +297,6 @@ async def test_a_malformed_item_does_not_stop_the_others(
     assert named in reply
 
 
-@pytest.mark.asyncio
 async def test_a_folder_that_cannot_be_listed_is_named(
     storage: StorageAdapter,
     ingestion: IngestionPlugin,
@@ -331,7 +320,6 @@ async def test_a_folder_that_cannot_be_listed_is_named(
     assert reply == f"Stored 1 item. Not stored: {folder} (No access)."
 
 
-@pytest.mark.asyncio
 async def test_what_cannot_be_read_in_a_folder_costs_only_itself(
     storage: StorageAdapter,
     ingestion: IngestionPlugin,
@@ -372,7 +360,6 @@ async def test_what_cannot_be_read_in_a_folder_costs_only_itself(
     assert read_chunks(storage)[f"{broken.as_uri()}#chunk-0"] == "Sent."
 
 
-@pytest.mark.asyncio
 async def test_a_file_that_is_listed_twice_is_stored_once(
     storage: StorageAdapter, ingestion: IngestionPlugin, page: Path
 ) -> None:

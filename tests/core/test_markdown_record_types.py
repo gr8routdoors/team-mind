@@ -28,7 +28,6 @@ def test_markdown_declares_a_source_and_its_chunks(markdown: MarkdownPlugin) -> 
     assert list(chunk.schema["properties"]) == ["chunk"]
 
 
-@pytest.mark.asyncio
 async def test_records_say_which_plugin_and_type_they_are_of(
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
@@ -56,7 +55,6 @@ async def test_records_say_which_plugin_and_type_they_are_of(
     assert found["metadata"] == {"chunk": "Some text."}
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("filters", "expected"),
     [

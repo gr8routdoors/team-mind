@@ -61,7 +61,6 @@ def test_the_server_introduces_itself_by_name() -> None:
     assert options.capabilities.tools is not None
 
 
-@pytest.mark.asyncio
 async def test_a_plugins_tools_are_offered() -> None:
     """
     AC-002: Plugin Registration
@@ -82,7 +81,6 @@ async def test_a_plugins_tools_are_offered() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_a_tool_that_is_not_there_is_an_error() -> None:
     """
     AC-003: Rejects Unregistered Tools
@@ -130,7 +128,6 @@ TWO_LISTS = {
 }
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tool", "arguments", "reason"),
     [
@@ -156,7 +153,6 @@ async def test_a_call_that_does_not_fit_the_schema_is_refused(
     assert reply == (True, f"Input validation error: {reason}")
 
 
-@pytest.mark.asyncio
 async def test_a_tool_can_judge_the_items_of_a_list_by_itself() -> None:
     # Given a tool that answers for each item of a list
     gateway = gateway_with(EchoingPlugin(TWO_LISTS))
@@ -166,7 +162,6 @@ async def test_a_tool_can_judge_the_items_of_a_list_by_itself() -> None:
     assert reply == (False, '{"numbers": [1, "a"]}')
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "schema",
     [

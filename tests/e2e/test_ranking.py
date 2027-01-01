@@ -6,8 +6,6 @@ seeding, document lifecycle.
 
 import pytest
 
-pytestmark = pytest.mark.asyncio
-
 
 def entry(number: int, **extra) -> dict:
     """A structured journal entry."""

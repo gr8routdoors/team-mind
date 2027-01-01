@@ -8,8 +8,6 @@ from dataclasses import replace
 
 import pytest
 
-pytestmark = pytest.mark.asyncio
-
 KEYS = "Rotate the signing keys every quarter."
 
 

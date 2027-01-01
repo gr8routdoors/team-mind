@@ -70,7 +70,6 @@ def statuses(results: list[dict[str, Any]]) -> list[str]:
 # --- Writing records ---
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "services",
     [
@@ -109,7 +108,6 @@ async def test_valid_records_are_written(
     ]
 
 
-@pytest.mark.asyncio
 async def test_submitting_a_uri_again_updates_its_record(
     pipeline: IngestionPipeline, storage: StorageAdapter
 ) -> None:
@@ -127,7 +125,6 @@ async def test_submitting_a_uri_again_updates_its_record(
     assert read_record(storage, first["doc_id"]).metadata == changed["payload"]
 
 
-@pytest.mark.asyncio
 async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
     pipeline: IngestionPipeline,
     storage: StorageAdapter,
@@ -151,7 +148,6 @@ async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
     assert stored.metadata["summary"] == "Newer."
 
 
-@pytest.mark.asyncio
 async def test_a_submitted_record_can_be_read_back(
     ingestion: IngestionPlugin, registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -169,7 +165,6 @@ async def test_a_submitted_record_can_be_read_back(
 # --- Refusing records ---
 
 
-@pytest.mark.asyncio
 async def test_an_empty_batch_is_refused(
     ingestion: IngestionPlugin, storage: StorageAdapter
 ) -> None:
@@ -182,7 +177,6 @@ async def test_an_empty_batch_is_refused(
     assert read_records(storage) == []
 
 
-@pytest.mark.asyncio
 async def test_an_invalid_record_does_not_hold_up_the_others(
     pipeline: IngestionPipeline, storage: StorageAdapter
 ) -> None:
@@ -202,7 +196,6 @@ async def test_an_invalid_record_does_not_hold_up_the_others(
     assert results[1]["errors"] == ["'summary' is a required property"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("record_type", ["nobodys_type", "internal_type"])
 async def test_a_type_that_is_not_submittable_is_refused(
     pipeline: IngestionPipeline,
@@ -232,7 +225,6 @@ def without(field: str) -> dict[str, Any]:
     return record
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("malformed", "complaint"),
     [
@@ -304,7 +296,6 @@ async def test_a_malformed_record_is_reported_beside_its_valid_sibling(
     assert stored_uris(storage) == ["service://ok"]
 
 
-@pytest.mark.asyncio
 async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
     pipeline: IngestionPipeline, registry: PluginRegistry, storage: StorageAdapter
 ) -> None:
@@ -333,7 +324,6 @@ async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
 # --- Telling the observers ---
 
 
-@pytest.mark.asyncio
 async def test_observers_hear_of_the_record_types_they_filter_for(
     pipeline: IngestionPipeline, registry: PluginRegistry
 ) -> None:
@@ -360,7 +350,6 @@ async def test_observers_hear_of_the_record_types_they_filter_for(
     assert other.calls == []
 
 
-@pytest.mark.asyncio
 async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
     pipeline: IngestionPipeline,
     registry: PluginRegistry,
@@ -405,7 +394,6 @@ class FailingObserver(StandInObserver):
         raise self._error
 
 
-@pytest.mark.asyncio
 async def test_an_observer_that_fails_does_not_hide_what_was_written(
     ingestion: IngestionPlugin,
     registry: PluginRegistry,
@@ -429,7 +417,6 @@ async def test_an_observer_that_fails_does_not_hide_what_was_written(
     assert "Observer 'failing_observer' failed" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_an_observer_that_is_cancelled_cancels_the_call(
     pipeline: IngestionPipeline, registry: PluginRegistry
 ) -> None:

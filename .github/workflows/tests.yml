@@ -30,8 +30,8 @@ jobs:
         run: uv sync --locked --python "${{ matrix.python }}"
       - name: Format
         run: uv run --locked ruff format --check
-      - name: Lint the source
-        run: uv run --locked ruff check src
+      - name: Lint
+        run: uv run --locked ruff check
       - name: Keep the search model between runs
         uses: actions/cache@v4
         with:

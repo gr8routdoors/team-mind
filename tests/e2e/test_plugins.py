@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.asyncio
-
 MARKDOWN_PLUGIN = "team_mind_mcp.markdown.MarkdownPlugin"
 
 

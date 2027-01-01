@@ -136,7 +136,6 @@ def test_the_model_is_loaded_once_for_all_threads(
     assert len(loaded) == 1
 
 
-@pytest.mark.asyncio
 async def test_work_in_the_background_gives_the_same_vectors() -> None:
     # Given more texts than one share of the work holds
     texts = [f"Text {number}." for number in range(150)]
@@ -149,7 +148,6 @@ async def test_work_in_the_background_gives_the_same_vectors() -> None:
         assert vector == pytest.approx(expected, abs=1e-5)
 
 
-@pytest.mark.asyncio
 async def test_work_in_the_background_can_be_cancelled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

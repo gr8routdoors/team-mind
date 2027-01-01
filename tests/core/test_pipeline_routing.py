@@ -20,7 +20,6 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 # --- STORY-005: Pipeline Semantic Type Routing ---
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("semantic_types", "receivers"),
     [
@@ -84,7 +83,6 @@ async def test_a_bundle_goes_to_the_processors_for_its_semantic_types(
     assert bundle.semantic_types == (semantic_types or [])
 
 
-@pytest.mark.asyncio
 async def test_a_bundle_that_no_processor_is_for_gives_no_events(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
 ) -> None:
@@ -101,7 +99,6 @@ async def test_a_bundle_that_no_processor_is_for_gives_no_events(
     assert bundle.unaccepted == {page.as_uri(): "text/markdown"}
 
 
-@pytest.mark.asyncio
 async def test_a_processor_gets_only_the_media_types_it_supports(
     registry: PluginRegistry, pipeline: IngestionPipeline, tmp_path: Path
 ) -> None:
@@ -130,7 +127,6 @@ async def test_a_processor_gets_only_the_media_types_it_supports(
 # --- STORY-003: Semantic Types on Plugin Registration ---
 
 
-@pytest.mark.asyncio
 async def test_a_processor_is_registered_for_the_same_types_after_a_restart(
     registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:

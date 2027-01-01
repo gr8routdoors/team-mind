@@ -36,7 +36,6 @@ from team_mind_mcp.toolkit import RecordValidationError, write_record
 # --- Records ---
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
     storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
@@ -78,7 +77,6 @@ async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
     ["\r\n\r\n", "\n  \n", "\n\t\n", "\n\n\n"],
     ids=["Windows", "with spaces", "with a tab", "two in a row"],
 )
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_every_kind_of_blank_line_separates_paragraphs(
     storage: StorageAdapter, pipeline: IngestionPipeline, page: Path, blank_line: str
@@ -95,7 +93,6 @@ async def test_every_kind_of_blank_line_separates_paragraphs(
     assert texts == ["One,\nstill one.", "Two."]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone(
     storage: StorageAdapter, pipeline: IngestionPipeline, tmp_path: Path
@@ -137,7 +134,6 @@ async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone
     ],
     ids=["none", "one", "two"],
 )
-@pytest.mark.asyncio
 async def test_records_and_events_have_the_semantic_types_of_the_page(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -192,7 +188,6 @@ def test_a_chunk_has_to_be_a_text(
 
 
 @pytest.mark.parametrize("record_type", ["markdown_source", "markdown_chunk"])
-@pytest.mark.asyncio
 async def test_the_plugin_stores_nothing_that_its_schemas_refuse(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -248,7 +243,6 @@ class CertainMarkdown(MarkdownPlugin):
         pytest.param(CertainMarkdown, 0.3, 0.95, id="AC-004 plugin before hint"),
     ],
 )
-@pytest.mark.asyncio
 async def test_a_chunk_starts_with_the_reliability_of_its_page(
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -294,7 +288,6 @@ def test_the_plugin_offers_semantic_search(registry: PluginRegistry) -> None:
     assert [tool.name for tool in registry.get_all_tools()] == ["semantic_search"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_many_files_try_a_missing_model_once(
     pipeline: IngestionPipeline, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -320,7 +313,6 @@ async def test_many_files_try_a_missing_model_once(
     assert len(downloads) == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_a_long_document_is_embedded_in_the_background(
     pipeline: IngestionPipeline, monkeypatch: pytest.MonkeyPatch

@@ -58,7 +58,6 @@ def site() -> Iterator[str]:
         ("/my%20notes.md?a=1&b=%26#part", "/my%20notes.md?a=1&b=%26"),
     ],
 )
-@pytest.mark.asyncio
 async def test_a_web_page_is_asked_for_and_decoded(
     site: str, address: str, asked_for: str
 ) -> None:
@@ -70,7 +69,6 @@ async def test_a_web_page_is_asked_for_and_decoded(
     assert text == f"Café {asked_for}"
 
 
-@pytest.mark.asyncio
 async def test_a_slow_site_does_not_hold_up_other_work(site: str) -> None:
     # Given a page that arrives only once other work was done
     RELEASED.clear()
@@ -85,7 +83,6 @@ async def test_a_slow_site_does_not_hold_up_other_work(site: str) -> None:
     assert await reading == "Café /slow"
 
 
-@pytest.mark.asyncio
 async def test_other_kinds_of_address_are_refused() -> None:
     # Given an address that is neither a file nor a web page
     # When it is read, then it is refused
@@ -100,7 +97,6 @@ async def test_other_kinds_of_address_are_refused() -> None:
         ("/broken.md", "closed the connection halfway"),
     ],
 )
-@pytest.mark.asyncio
 async def test_what_is_not_the_document_is_refused(
     site: str, page: str, reason: str
 ) -> None:
@@ -110,14 +106,12 @@ async def test_what_is_not_the_document_is_refused(
         await read_source(site + page, accept_html=False)
 
 
-@pytest.mark.asyncio
 async def test_html_is_read_for_a_document_that_may_be_html(site: str) -> None:
     # Given a page in HTML
     # When a document that may be HTML is read from it, then its text comes back
     assert await read_source(f"{site}/sign-in.md") == "Café /sign-in.md"
 
 
-@pytest.mark.asyncio
 async def test_a_page_that_is_too_large_is_given_up(
     site: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -129,7 +123,6 @@ async def test_a_page_that_is_too_large_is_given_up(
         await read_source(f"{site}/long.md")
 
 
-@pytest.mark.asyncio
 async def test_a_page_that_keeps_coming_is_given_up(
     site: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -146,7 +139,6 @@ async def test_a_page_that_keeps_coming_is_given_up(
         await read_source(f"{site}/long.md")
 
 
-@pytest.mark.asyncio
 async def test_a_password_in_an_address_is_not_repeated() -> None:
     # Given an address with a password in it
     # When it is read, then it is refused without repeating the password
@@ -155,7 +147,6 @@ async def test_a_password_in_an_address_is_not_repeated() -> None:
     assert "secret" not in str(refusal.value)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("typed", "sent"),
     [

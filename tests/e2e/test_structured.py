@@ -5,10 +5,6 @@ Roadmap item: structured ingestion contracts.
 
 import json
 
-import pytest
-
-pytestmark = pytest.mark.asyncio
-
 
 def entry(uri: str, text: object = "Today") -> dict:
     """A journal record; any text that is not a string breaks its schema."""

@@ -33,7 +33,6 @@ def test_the_tool_is_offered(
     assert list(tool.inputSchema["properties"]) == ["plugins", "record_types"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("filters", "listed"),
     [
@@ -100,7 +99,6 @@ async def test_the_filters_choose_what_is_listed(
     assert [f"{entry['plugin']} {entry['name']}" for entry in found] == listed
 
 
-@pytest.mark.asyncio
 async def test_an_entry_tells_what_a_caller_can_submit(
     registry: PluginRegistry, discovery: DoctypeDiscoveryPlugin
 ) -> None:
@@ -136,7 +134,6 @@ async def test_an_entry_tells_what_a_caller_can_submit(
     ]
 
 
-@pytest.mark.asyncio
 async def test_without_record_types_the_list_is_empty(
     registry: PluginRegistry, discovery: DoctypeDiscoveryPlugin
 ) -> None:

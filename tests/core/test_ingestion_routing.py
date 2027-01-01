@@ -17,7 +17,6 @@ from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("options", "tenant_id"),
     [
@@ -54,7 +53,6 @@ async def test_a_processor_gets_the_storage_of_the_tenant(
     assert listed == {"default", "known", tenant_id}
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_each_tenant_has_a_copy_of_its_own(
     pipeline: IngestionPipeline,

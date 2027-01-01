@@ -26,7 +26,6 @@ def test_the_tenant_tools_are_offered(
     assert tools == ["register_tenant", "list_tenants"]
 
 
-@pytest.mark.asyncio
 async def test_every_tenant_is_listed(
     plugin: TenantPlugin, tenants: TenantStorageManager
 ) -> None:
@@ -43,7 +42,6 @@ async def test_every_tenant_is_listed(
     assert listed == tenants.list_tenants()
 
 
-@pytest.mark.asyncio
 async def test_a_tenant_can_be_registered_again(
     plugin: TenantPlugin, tenants: TenantStorageManager
 ) -> None:

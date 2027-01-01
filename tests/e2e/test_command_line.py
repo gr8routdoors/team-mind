@@ -24,7 +24,6 @@ async def stored_chunks(team_mind) -> set[str]:
     return {record["metadata"]["chunk"] for record in found}
 
 
-@pytest.mark.asyncio
 async def test_ingested_folder_is_searchable_from_the_server(team_mind, notes):
     # Given a folder with a subfolder
     (notes / "keys.md").write_text(KEYS)
@@ -39,7 +38,6 @@ async def test_ingested_folder_is_searchable_from_the_server(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS, WHALES}
 
 
-@pytest.mark.asyncio
 async def test_the_installed_command_starts_the_server(team_mind):
     # Given the command that installing the package adds
     installed = shutil.which("team-mind-mcp", path=Path(sys.executable).parent)
@@ -53,7 +51,6 @@ async def test_the_installed_command_starts_the_server(team_mind):
     assert "semantic_search" in tools
 
 
-@pytest.mark.asyncio
 async def test_the_settings_file_limits_what_markdown_takes(
     team_mind, notes, isolated_home
 ):
@@ -118,7 +115,6 @@ def test_nothing_to_ingest_is_a_failure(team_mind, notes):
         f"http://example.invalid/{'long' * 100}.md",
     ],
 )
-@pytest.mark.asyncio
 async def test_a_missing_file_next_to_a_good_one_is_a_failure(
     team_mind, notes, missing
 ):
@@ -126,7 +122,7 @@ async def test_a_missing_file_next_to_a_good_one_is_a_failure(
     (notes / "my keys.md").write_text(KEYS)
     if missing == "circle":
         missing = str(notes / "circle")
-        Path(missing).symlink_to(missing)
+        os.symlink(missing, missing)
 
     # When it is ingested together with one that can't be read
     done = team_mind.run("ingest", missing, (notes / "my keys.md").as_uri())
@@ -137,7 +133,6 @@ async def test_a_missing_file_next_to_a_good_one_is_a_failure(
     assert done.returncode == 1
 
 
-@pytest.mark.asyncio
 async def test_an_unreadable_file_costs_a_folder_only_that_file(team_mind, notes):
     # Given a folder with a file, and a link to a name that no file can have
     (notes / "keys.md").write_text(KEYS)
@@ -156,7 +151,6 @@ async def test_an_unreadable_file_costs_a_folder_only_that_file(team_mind, notes
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")
-@pytest.mark.asyncio
 async def test_a_subfolder_that_cannot_be_listed_is_named(team_mind, notes):
     # Given a folder with a file, and a subfolder that the command may not list
     (notes / "keys.md").write_text(KEYS)
@@ -175,7 +169,6 @@ async def test_a_subfolder_that_cannot_be_listed_is_named(team_mind, notes):
     assert team_mind.run("ingest", str(notes), "--no-recursive").returncode == 0
 
 
-@pytest.mark.asyncio
 async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
     # Given a good file and an address that is not well formed
     (notes / "keys.md").write_text(KEYS)
@@ -189,7 +182,6 @@ async def test_an_address_that_cannot_be_used_is_named(team_mind, notes):
     assert done.returncode == 1
 
 
-@pytest.mark.asyncio
 async def test_data_stays_in_the_chosen_folder(team_mind, notes, isolated_home):
     # Given a data folder chosen with --db-path
     (notes / "keys.md").write_text(KEYS)
@@ -202,7 +194,6 @@ async def test_data_stays_in_the_chosen_folder(team_mind, notes, isolated_home):
     assert list(isolated_home.iterdir()) == []
 
 
-@pytest.mark.asyncio
 async def test_two_databases_in_one_folder_stay_separate(team_mind, notes):
     # Given two database files in the same folder
     (notes / "keys.md").write_text(KEYS)
@@ -263,7 +254,6 @@ def test_a_file_that_is_no_database_is_refused(team_mind, notes):
 
 
 @pytest.mark.parametrize("name", ["my notes.md", "café.md"])
-@pytest.mark.asyncio
 async def test_ordinary_file_names_work(team_mind, notes, name):
     # Given a file whose name has a space or an accent
     (notes / name).write_text(KEYS)
@@ -276,7 +266,6 @@ async def test_ordinary_file_names_work(team_mind, notes, name):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@pytest.mark.asyncio
 async def test_a_file_is_stored_once_whichever_way_it_is_reached(
     team_mind, notes, tmp_path
 ):
@@ -300,7 +289,6 @@ async def test_a_file_is_stored_once_whichever_way_it_is_reached(
     assert addresses == {(notes / "keys.md").as_uri(), link.as_uri()}
 
 
-@pytest.mark.asyncio
 async def test_a_link_without_an_extension_stands_for_its_file(team_mind, notes):
     # Given a link whose name doesn't tell how to read the file
     (notes / "2026-12-26.md").write_text(KEYS)
@@ -317,7 +305,6 @@ async def test_a_link_without_an_extension_stands_for_its_file(team_mind, notes)
     assert addresses == {(notes / "2026-12-26.md").as_uri()}
 
 
-@pytest.mark.asyncio
 async def test_a_link_does_not_bring_in_an_excluded_file(team_mind, notes):
     # Given a link to a file in a folder that is to be left out
     (notes / "archive").mkdir()
@@ -336,7 +323,6 @@ async def test_a_link_does_not_bring_in_an_excluded_file(team_mind, notes):
 @pytest.mark.parametrize(
     "pattern", ["draft-*", "sea", "sea/*/*.md", "sea/deep", "sea/deep/", "./sea"]
 )
-@pytest.mark.asyncio
 async def test_excluded_files_are_left_out(team_mind, notes, pattern):
     # Given two files, one of them in a subfolder
     (notes / "keys.md").write_text(KEYS)
@@ -352,7 +338,6 @@ async def test_excluded_files_are_left_out(team_mind, notes, pattern):
 
 
 @pytest.mark.parametrize("pattern", ["a*.md", "archive/*.md", "deep/plan.md"])
-@pytest.mark.asyncio
 async def test_a_star_stays_within_one_folder(team_mind, notes, pattern):
     # Given a file deep in a folder whose name starts like the pattern
     (notes / "archive" / "deep").mkdir(parents=True)
@@ -365,7 +350,6 @@ async def test_a_star_stays_within_one_folder(team_mind, notes, pattern):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@pytest.mark.asyncio
 async def test_the_current_folder_is_not_excluded_by_its_name(
     team_mind, notes, monkeypatch
 ):
@@ -393,7 +377,6 @@ def test_an_exclusion_that_could_not_work_is_refused(team_mind, notes, pattern):
     assert "argument --exclude" in done.stderr
 
 
-@pytest.mark.asyncio
 async def test_what_is_named_can_be_excluded_too(team_mind, notes):
     # Given two files, one behind a link, and a folder with a third
     (notes / "keys.md").write_text(KEYS)
@@ -412,7 +395,6 @@ async def test_what_is_named_can_be_excluded_too(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@pytest.mark.asyncio
 async def test_recursion_can_be_turned_off(team_mind, notes):
     # Given a folder with a file, and a subfolder with another
     (notes / "keys.md").write_text(KEYS)
@@ -427,7 +409,6 @@ async def test_recursion_can_be_turned_off(team_mind, notes):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@pytest.mark.asyncio
 async def test_web_page_is_stored(team_mind, website):
     # Given a page on a web server
     folder, address = website
@@ -440,7 +421,6 @@ async def test_web_page_is_stored(team_mind, website):
     assert await stored_chunks(team_mind) == {KEYS}
 
 
-@pytest.mark.asyncio
 async def test_plugins_added_through_the_server_take_part(team_mind, notes, tmp_path):
     # Given an observer that was added through the server
     log = tmp_path / "events.jsonl"
@@ -457,7 +437,6 @@ async def test_plugins_added_through_the_server_take_part(team_mind, notes, tmp_
     assert "markdown_chunk" in [event["record_type"] for event in events]
 
 
-@pytest.mark.asyncio
 async def test_a_plugin_that_is_gone_does_not_stop_the_command(
     team_mind, notes, tmp_path
 ):
@@ -479,7 +458,6 @@ async def test_a_plugin_that_is_gone_does_not_stop_the_command(
 @pytest.mark.parametrize(
     ("options", "score"), [(["--reliability", "0.8"], 0.8), ([], 0.0)]
 )
-@pytest.mark.asyncio
 async def test_the_stated_reliability_is_the_starting_score(
     team_mind, notes, options, score
 ):
@@ -499,7 +477,6 @@ async def test_the_stated_reliability_is_the_starting_score(
     "types",
     [["contracts", "recipes"], ["recipes", "contracts"], ["contracts"], []],
 )
-@pytest.mark.asyncio
 async def test_the_stated_semantic_types_choose_the_plugins(team_mind, notes, types):
     # Given a note, and a plugin that handles recipes only
     (notes / "keys.md").write_text(KEYS)

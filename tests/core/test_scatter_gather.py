@@ -212,7 +212,6 @@ class SlowProcessor(StandInProcessor):
         return []
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("room_for_one")
 async def test_a_search_during_an_ingestion_does_not_break_it(
     ranked_notes: TenantStorageManager,
@@ -250,7 +249,6 @@ async def search(
     return [int(record["uri"].removeprefix("note://")) for record in found]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tool", "how"),
     [
@@ -283,7 +281,6 @@ async def test_the_search_tools_rank_across_tenants(
     assert await search(ranked_notes, tool, **how, metadata_filters=both) == [2]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("how", [{"query": "question"}, {}])
 async def test_a_search_can_be_kept_to_a_record_type(
     ranked_notes: TenantStorageManager, how: dict[str, str]
@@ -297,7 +294,6 @@ async def test_a_search_can_be_kept_to_a_record_type(
     assert found == [3, 4]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("how", [{"query": "question"}, {}])
 @pytest.mark.parametrize(
     ("value", "found"),
@@ -321,7 +317,6 @@ async def test_a_filter_tells_types_apart(
     assert sorted(numbers) == found
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("tool", "query", "error"),
     [

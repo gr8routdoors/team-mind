@@ -20,7 +20,6 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 BOTH_TYPES = ["architecture_docs", "meeting_notes"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("options", "received"),
     [

@@ -122,7 +122,6 @@ def test_the_lifecycle_tools_are_offered(registry: PluginRegistry) -> None:
     ]
 
 
-@pytest.mark.asyncio
 async def test_a_plugin_is_registered_by_its_module_path(
     lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -145,7 +144,6 @@ async def test_a_plugin_is_registered_by_its_module_path(
     assert record["module_path"] == TOOL_PLUGIN
 
 
-@pytest.mark.asyncio
 async def test_unregistering_a_plugin_removes_its_tools(
     lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -166,7 +164,6 @@ async def test_unregistering_a_plugin_removes_its_tools(
     assert tenants.has_plugin_record("sample_tool") is True
 
 
-@pytest.mark.asyncio
 async def test_the_roster_has_core_and_added_plugins(
     lifecycle: LifecyclePlugin,
 ) -> None:
@@ -179,7 +176,6 @@ async def test_the_roster_has_core_and_added_plugins(
     assert [plugin["name"] for plugin in plugins] == ["lifecycle_plugin", "sample_tool"]
 
 
-@pytest.mark.asyncio
 async def test_a_module_path_that_cannot_be_imported_is_an_error(
     lifecycle: LifecyclePlugin,
 ) -> None:
@@ -188,7 +184,6 @@ async def test_a_module_path_that_cannot_be_imported_is_an_error(
         await ask(lifecycle, "register_plugin", module_path="nonexistent.module.Plugin")
 
 
-@pytest.mark.asyncio
 async def test_registering_again_changes_only_the_types_given(
     lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -225,7 +220,6 @@ async def test_registering_again_changes_only_the_types_given(
     assert record["supported_media_types"] == ["text/html"]
 
 
-@pytest.mark.asyncio
 async def test_registering_again_changes_the_media_types(
     lifecycle: LifecyclePlugin, registry: PluginRegistry
 ) -> None:
@@ -263,7 +257,6 @@ class PricedProcessor(SampleIngestProcessor, IngestObserver):
 PRICED_PROCESSOR = f"{__name__}.PricedProcessor"
 
 
-@pytest.mark.asyncio
 async def test_new_types_leave_the_other_settings_alone(
     lifecycle: LifecyclePlugin, tenants: TenantStorageManager
 ) -> None:
@@ -285,7 +278,6 @@ async def test_new_types_leave_the_other_settings_alone(
     assert record["semantic_types"] == ["notes"]
 
 
-@pytest.mark.asyncio
 async def test_new_types_come_with_no_other_change(
     lifecycle: LifecyclePlugin, tenants: TenantStorageManager
 ) -> None:
@@ -314,7 +306,6 @@ async def test_new_types_come_with_no_other_change(
     assert record["semantic_types"] == ["designs"]
 
 
-@pytest.mark.asyncio
 async def test_new_types_keep_an_old_empty_list_of_media_types_harmless(
     lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -338,7 +329,6 @@ async def test_new_types_keep_an_old_empty_list_of_media_types_harmless(
     assert registry.get_media_types(processor) is None
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("again", "error"),
     [
@@ -370,7 +360,6 @@ async def test_registering_again_without_new_types_fails(
     assert record["semantic_types"] == ["designs"]
 
 
-@pytest.mark.asyncio
 async def test_registering_an_observer_again_does_not_change_its_filter(
     lifecycle: LifecyclePlugin, tenants: TenantStorageManager
 ) -> None:
@@ -390,7 +379,6 @@ async def test_registering_an_observer_again_does_not_change_its_filter(
     assert record["event_filter"] == first
 
 
-@pytest.mark.asyncio
 async def test_a_built_in_plugin_takes_no_new_types(
     lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -547,7 +535,6 @@ def test_a_stored_event_filter_never_lets_more_through_than_it_says(
     assert registry.get_media_types(processor) == ["text/markdown"]
 
 
-@pytest.mark.asyncio
 async def test_list_plugins_shows_the_filter_in_effect(
     registry: PluginRegistry, tenants: TenantStorageManager
 ) -> None:
@@ -569,7 +556,6 @@ class ReadingToolPlugin(SampleToolPlugin, IngestProcessor):
     """Has a tool and processes documents, as the Markdown plugin does."""
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("plugin", "semantic_types", "status"),
     [

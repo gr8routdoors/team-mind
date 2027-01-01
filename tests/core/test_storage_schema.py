@@ -161,6 +161,7 @@ def test_an_older_database_is_brought_up_to_date(
 ) -> None:
     """
     SPEC-002 / STORY-002: Existing databases get the new columns
+    SPEC-005 / STORY-001 / AC-006: and an index for looking up a source
     SPEC-004 / STORY-002 / AC-005: and a table for weights, without any in it
     SPEC-009 / STORY-002 / AC-001, AC-002, AC-007: doctype becomes record_type
     SPEC-011 / STORY-001 / AC-002: and no record has a parent

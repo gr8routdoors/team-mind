@@ -151,7 +151,6 @@ def test_a_part_is_in_everything_down_to_the_whole_source(
     assert enclosing_uris(uri) == [canonical_uri(uri), *enclosing]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_a_declared_type_follows_a_file_to_its_canonical_uri(
     tmp_path: Path, storage: StorageAdapter, pipeline: IngestionPipeline

@@ -49,7 +49,10 @@ def test_nothing_is_opened_before_it_is_initialized(tmp_path: Path) -> None:
 def test_initialize_creates_registered_plugins_table(
     tenants: TenantStorageManager,
 ) -> None:
-    """AC-2: initialize() creates system.sqlite with required tables"""
+    """
+    AC-2: initialize() creates system.sqlite with required tables
+    SPEC-006 / STORY-003 / AC-001: Table Created on Init
+    """
     # Given an initialized manager
     # When its system database is inspected
     with closing(sqlite3.connect(Path(tenants.base_path, "system.sqlite"))) as system:

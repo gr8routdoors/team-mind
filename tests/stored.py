@@ -228,7 +228,7 @@ def run_sql(
     For what only one test needs; anything else has a helper above.
     """
     with closing(sqlite3.connect(storage.db_path)) as database, database:
-        allow = True  # It is taken by position only.
+        allow = True  # It can't be given by name, which Ruff asks for.
         database.enable_load_extension(allow)
         sqlite_vec.load(database)
         return database.execute(statement, parameters).fetchall()

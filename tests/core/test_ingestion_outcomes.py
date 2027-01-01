@@ -61,7 +61,6 @@ async def ingest(
     return bundle
 
 
-@pytest.mark.asyncio
 async def test_each_item_gets_one_outcome(pipeline: IngestionPipeline) -> None:
     # Given a processor that stores one item, and cannot read another
     processor = UnevenProcessor("notes", stores=["n:1"], cannot_read=["n:2"])
@@ -79,7 +78,6 @@ async def test_each_item_gets_one_outcome(pipeline: IngestionPipeline) -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_an_item_that_one_processor_stored_is_stored(
     pipeline: IngestionPipeline,
 ) -> None:
@@ -93,7 +91,6 @@ async def test_an_item_that_one_processor_stored_is_stored(
     assert bundle.failures == {}
 
 
-@pytest.mark.asyncio
 async def test_a_processor_that_skips_an_item_hides_no_failure(
     pipeline: IngestionPipeline,
 ) -> None:
@@ -107,7 +104,6 @@ async def test_a_processor_that_skips_an_item_hides_no_failure(
     assert bundle.unchanged_uris == []
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "others",
     [
@@ -133,7 +129,6 @@ async def test_what_a_failing_processor_did_is_reported_as_uncertain(
     )
 
 
-@pytest.mark.asyncio
 async def test_a_failing_processor_does_not_silence_the_others(
     pipeline: IngestionPipeline,
 ) -> None:
@@ -160,7 +155,6 @@ async def test_a_failing_processor_does_not_silence_the_others(
     )
 
 
-@pytest.mark.asyncio
 async def test_a_failing_observer_does_not_silence_the_others(
     pipeline: IngestionPipeline, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -179,7 +173,6 @@ async def test_a_failing_observer_does_not_silence_the_others(
     assert caplog.messages == ["Observer 'broken' failed on completed ingestion"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_unchanged_and_unreadable_files_are_told_apart(
     pipeline: IngestionPipeline, page: Path, tmp_path: Path

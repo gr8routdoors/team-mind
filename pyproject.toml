@@ -35,6 +35,7 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 include = ["src/**/*.py", "tests/**/*.py"]
