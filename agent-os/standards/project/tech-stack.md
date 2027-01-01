@@ -13,6 +13,9 @@ At its core, the system acts as an **MCP (Model Context Protocol) Server**, prov
 - **Why:** Python is the undisputed king of ML, embeddings, and NLP pipelines. While Go is incredibly fast and great for static binaries, Python provides zero-friction access to `sentence-transformers`, `langchain`, and local models (like Ollama). For an MVP that relies heavily on vector processing and LLM-as-a-judge validation, Python will drastically reduce development time.
 - **Components:** `mcp` (official Python SDK for writing the server).
 
+## Code Quality
+- **Ruff** formats and lints, and **Pyright** checks types in strict mode, for source and tests. The rules are in `pyproject.toml`, and the versions in `uv.lock`. Every pull request has to pass them (see `testing.md`).
+
 ## Database / Storage
 **Abstracted Storage Layer (Starting Embedded)**
 - **MVP (Phase 1):** **SQLite (with `sqlite-vec` + JSON extensions)**. Modern SQLite is incredibly powerful. It provides native JSON document views (allowing us to store arbitrary, schema-less plugin metadata just like MongoDB) alongside specialized vector math extensions for semantic search. This provides a robust, zero-deployment relational/document hybrid database entirely in-process. 
@@ -28,4 +31,4 @@ At its core, the system acts as an **MCP (Model Context Protocol) Server**, prov
 
 ---
 
-_Last updated: 2026-03-10_
+_Last updated: 2027-01-01_

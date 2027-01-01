@@ -9,6 +9,9 @@ This project uses pure **`pytest`** as the primary testing framework. We reject 
 - **Run all tests:** `uv run pytest`
 - **Run specific test file:** `uv run pytest tests/core/test_mcp_gateway.py`
 - **Verbose output (to see print statements):** `uv run pytest -vv -s`
+- **Run every check that a pull request runs:** `uv run ruff format --check && uv run ruff check && uv run pyright && uv run pytest`
+
+An `async def test_...` needs no mark: pytest runs it as it is.
 
 ## Testing Philosophy
 
@@ -17,6 +20,9 @@ This project uses pure **`pytest`** as the primary testing framework. We reject 
 - We do not use `pytest-bdd`. The "Feature file" concept is redundant since our ACs are already documented in markdown.
 - Tests should be written in a single location with clear structural comments (`# Given`, `# When`, `# Then`) dividing the setup, execution, and assertion phases.
 - Test names should clearly reference the AC they cover.
+
+### Shared Helpers
+- Helpers that several test files use are plain modules in `tests/`, such as `ingesting.py`, `stored.py`, `tool_calls.py` and `stand_ins.py`. Look there before you write a new one. Fixtures that every test gets are in `tests/conftest.py`.
 
 ### Unit tests
 - Fast, isolated unit tests for core deterministic logic (e.g., chunking logic, URI parsing).
@@ -40,9 +46,11 @@ This project uses pure **`pytest`** as the primary testing framework. We reject 
 - `tests/e2e/test_search_by_meaning.py` has the one test that needs the real model. It downloads about 440 MB to the usual Hugging Face cache once, and fails where huggingface.co can't be reached.
 
 ### Continuous Integration
-- `.github/workflows/tests.yml` runs the whole suite on every pull request and on `main`, on the oldest supported Python and a current one. It keeps the search model between runs.
+- `.github/workflows/tests.yml` runs the format check, Ruff, Pyright and then the whole suite on every pull request and on `main`, on the oldest supported Python and a current one. It keeps the search model between runs.
 
 ## Quality Gates
 Test pass rate ensures behavioral correctness, but quality involves more than just passing tests:
-- **Type Checking:** `uv run pyright` must pass completely without ignoring core typing rules.
-- **Linting & Formatting:** `uv run ruff check` and `uv run ruff format --check` must pass. Code should be clean and standardized.
+- **Type Checking:** `uv run pyright` must report nothing, in strict mode, for source and tests alike.
+- **Linting & Formatting:** `uv run ruff check` and `uv run ruff format --check` must report nothing. Lines hold up to 88 characters, and no function is over 15 in complexity or branches.
+- **No exceptions:** there is no list of ignored rules or files, and no `noqa` or `type: ignore` comments. Change the code instead.
+- **Readability:** code should read like a plain description of what it does. Passing the checks is the least of it.

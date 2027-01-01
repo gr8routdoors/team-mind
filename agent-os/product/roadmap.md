@@ -68,9 +68,9 @@
 2. **Shared test setup** *(done)*: add common fixtures, then drop duplicate and empty tests. This comes before typing because it removes much of the typing work.
 3. **Types** *(done)*: source first, then tests.
 4. **Storage interface:** describe what Team Mind asks of a store, covering the records and also the lists of tenants and plugins. The SQLite code becomes the first store behind it, split into setup, writes, search and scoring, and only that code knows about SQLite. Plugins are handed the interface too.
-5. **Other structure:** move the plugin contracts out of `server.py`, simplify `process_bundle`, and stop modules reaching into each other's private parts.
-6. **Words:** names (including the last uses of `doctype`), comments and the living docs.
-7. **Turn on the strict checks:** add Ruff, the format check and Pyright strict to the tests that already run on every pull request, on Python 3.11 and 3.13.
+5. **Other structure** *(done)*: move the plugin contracts out of `server.py`, simplify `process_bundle`, and stop modules reaching into each other's private parts.
+6. **Words** *(done, apart from the storage code, which step 4 rewrites)*: names (including the last uses of `doctype`), comments and the living docs.
+7. **Turn on the strict checks** *(done)*: add Ruff, the format check and Pyright strict to the tests that already run on every pull request, on Python 3.11 and 3.13.
 
 *How the interface works is **PROPOSED**. The design is SPEC-013, with the decisions in ADR-012, and waits for Devon's answer before it is built:*
 
