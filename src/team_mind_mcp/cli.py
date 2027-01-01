@@ -12,7 +12,7 @@ from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.file_uris import files_in, path_from_uri
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
-from team_mind_mcp.json_types import is_json_array
+from team_mind_mcp.json_types import is_json_array, is_json_object
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.media_types import MEDIA_TYPE_MAP
@@ -44,6 +44,13 @@ def load_cli_config(config_path: Path | None = None) -> dict[str, PluginSettings
     # Parse each section: semantic_types can be a list or comma-separated string
     result: dict[str, PluginSettings] = {}
     for plugin_name, section in data.items():
+        if not is_json_object(section):
+            print(
+                f"{config_path}: {plugin_name} is ignored. Settings belong in a "
+                "section with a plugin's name, such as [markdown_plugin].",
+                file=sys.stderr,
+            )
+            continue
         raw: Any = section.get("semantic_types", [])
         if isinstance(raw, str):
             types = [t.strip() for t in raw.split(",") if t.strip()]
