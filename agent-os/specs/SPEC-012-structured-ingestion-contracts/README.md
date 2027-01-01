@@ -100,6 +100,6 @@ See `stories.yml` for status and `acs/` for acceptance criteria.
 
 `acs/coverage-matrix.md` names the test for each acceptance criterion.
 
-## Note: SPEC-013 retired
+## Note: the first SPEC-013
 
-There is no SPEC-013. Its two candidate ideas resolved into this spec: raw content by-value became **one story here**, and the framework-owned decoder subsystem was **rejected** (see Out of scope). The `record_type`/`semantic_type` conflation from the earlier drafts is corrected throughout.
+SPEC-013 was first meant for two other ideas, and now is the Storage Interface. Those two resolved into this spec: raw content by-value became **one story here**, and the framework-owned decoder subsystem was **rejected** (see Out of scope). The `record_type`/`semantic_type` conflation from the earlier drafts is corrected throughout.

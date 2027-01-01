@@ -1,7 +1,7 @@
 """Drives Team Mind the way a person does: the real command line and server.
 
 Tests here use what a person or an MCP client can see, never Team Mind's own
-classes. The one exception is making data look older.
+classes.
 """
 
 import functools

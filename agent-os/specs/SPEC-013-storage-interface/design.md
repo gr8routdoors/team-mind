@@ -1,0 +1,320 @@
+# SPEC-013: Storage Interface — Design
+
+> **PROPOSED,** not built. Names and signatures can still move while it is built. The promises shouldn't.
+
+## The shape
+
+```
+tools, pipeline, command line, plugins
+        │
+        ▼
+   storage/interface.py      Storage ──records_of(tenant)──▶ RecordStore
+        │                    (the whole store)               (one tenant's records)
+        ▼
+   storage/sqlite/           the first store; Postgres is next
+```
+
+- **`RecordStore`** holds one tenant's records: save, find, rate, hide, delete.
+- **`Storage`** is the whole store. It lists and adds tenants, keeps the plugins that were added while the server ran, and hands out a tenant's `RecordStore`.
+
+A server opens one `Storage`. A plugin gets it in its constructor, and gets the records of the tenant at hand as `bundle.records`.
+
+No SQL, connection, database row or database error comes through either of them.
+
+```
+src/team_mind_mcp/storage/
+    interface.py      Storage and RecordStore, as abstract classes
+    records.py        what goes in and comes out, as frozen dataclasses
+    scoring.py        the score after a rating, and the rank in a search
+    errors.py
+    sqlite/
+        store.py      SqliteStorage: tenants, added plugins, open files
+        setup.py      tables, and bringing older files up to date
+        records.py    SqliteRecordStore, which puts the next three together
+        writes.py
+        search.py
+        vectors.py    the only code that touches sqlite-vec, which has no types
+```
+
+## One tenant's records
+
+```python
+class RecordStore(ABC):
+    """The records of one tenant."""
+
+    # Save and delete
+    async def save(self, record: RecordDraft) -> Saved: ...
+    async def find_source(self, key: RecordKey) -> StoredSource: ...
+    async def replace_source(
+        self, source: SourceDraft, *, replacing: Revision
+    ) -> SavedSource: ...
+    async def delete(self, key: RecordKey, sent: SentText | None = None) -> int: ...
+
+    # Read and search
+    async def versions_at(self, uri: str, plugin: str) -> list[StoredVersion]: ...
+    async def documents_at(self, uri: str) -> list[Document]: ...
+    async def find_nearest(
+        self, vector: Vector, *, limit: int, filters: SearchFilters
+    ) -> list[NearRecord]: ...
+    async def find_best_rated(
+        self, *, limit: int, filters: SearchFilters
+    ) -> list[RatedRecord]: ...
+    async def wait_until_findable(self) -> None: ...
+
+    # Feedback
+    async def add_feedback(
+        self, record_id: RecordId, feedback: Feedback
+    ) -> RecordScore: ...
+    async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]: ...
+
+    # Texts that were sent in
+    async def sent_texts_at(self, uri: str) -> dict[str, str]: ...
+    async def keep_sent_text(self, uri: str, plugin: str, sent: SentText) -> None: ...
+
+    # Upkeep of the vectors
+    async def has_outdated_vectors(self) -> bool: ...
+    async def count_vectors(self) -> Counter[RecordType]: ...
+    def each_record(self, record_type: RecordType) -> AsyncIterator[StoredRecord]: ...
+    async def replace_vector(self, record: StoredRecord, vector: Vector) -> None: ...
+    async def mark_vectors_current(self) -> None: ...
+```
+
+### Saving a record
+
+```python
+@dataclass(frozen=True)
+class RecordKey:
+    uri: str
+    plugin: str
+    record_type: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordDraft:
+    """A record that is ready to be stored."""
+
+    key: RecordKey
+    metadata: JsonObject
+    content_hash: str
+    vector: Vector | None
+    starting_score: float
+    half_life_days: float | None
+    parent_id: RecordId | None = None  # For a segment that is saved by itself.
+    plugin_version: str | None = None
+    semantic_type: str | None = None
+    media_type: str | None = None
+    sent: SentText | None = None
+```
+
+`save` is what `write_record` ends in. If a record with that key is there, it is replaced in place and keeps its id, score and hidden mark. What the draft leaves at None below `half_life_days` stays as it was. Otherwise the record is added with its starting score. `Saved` has the id, and the sent text that the plugin has there by now (see [Texts that were sent in](#texts-that-were-sent-in)).
+
+A tenant has at most one record for each key, also when two programs save at once. Older SQLite files can hold several, because nothing prevented it. There `save` updates the oldest, as today.
+
+`write_record` stays the single way in for records (ADR-011). It checks the payload, makes the vector and the hash, and calls `save`. Its first half becomes a function of its own, `prepare_record`, because segments need it too.
+
+### Replacing a source
+
+A source is a document with its segments. Replacing one is the whole step that plugins use `transaction()` for today.
+
+```python
+@dataclass(frozen=True)
+class SourceDraft:
+    """A document and its segments, in order, ready to be stored."""
+
+    document: DocumentDraft  # A RecordDraft without vector, score, half-life and parent.
+    segments: Sequence[SegmentDraft]
+
+
+@dataclass(frozen=True)
+class SegmentDraft:
+    record: RecordDraft
+    takes_over: RecordId | None = None  # The old segment that it is a new version of.
+```
+
+`find_source` tells what is stored under a key: the hash and plugin version, the segments with the hidden ones, and a `Revision`. That is a text which only the store understands. It changes whenever something is stored or deleted under the key, and "nothing is stored" has one too.
+
+`replace_source` puts the new version in place of everything under the key. It happens completely or not at all:
+
+- What was there is gone, with its segments and vectors. That includes an ordinary record, and the extra ones in older files.
+- A segment that takes over an old one gets its score, its count of ratings, its hidden mark and its entries in the feedback log, provided that the old one was ever rated or hidden. If not, it starts with the score in its draft. This is read inside the step, so a rating that arrives a moment before isn't lost.
+- A segment whose key belongs to a record of another document takes that record over, as `save` would. The same key twice in one draft is refused.
+- If the revision is no longer `replacing`, nothing happens, and `SourceChangedError` is raised.
+
+**Plugins call `store_sources`,** a function in the toolkit that does what each plugin has to do for itself today. The plugin gives it two functions: one reads the text of a URI, and one turns a text into the document's payload and the segments' payloads. Requests for the same URI, tenant and plugin take turns, in the order they arrived, so an older text never overwrites a newer one. For each URI of the bundle it then does this:
+
+1. Look up what is stored. This comes before reading, so that a version which another program stores meanwhile isn't overwritten by an older one.
+2. Take the text that was sent in, or read it.
+3. Stop if the same text was stored by the same plugin version. Nothing is embedded in that case.
+4. Parse, check the payloads and embed the segments.
+5. Find each old segment in the new version with `match_pieces`, by the text that it is found by.
+6. Call `replace_source`. If the source has changed meanwhile, a text that was sent in is the newest, and is tried again from step 1 with the vectors that it has. A text from the source is read again, after the other URIs, at most five times.
+
+An error costs only its own URI, and is noted in `bundle.failures` in the words used today. The function returns what it stored, for the plugin's events.
+
+All of it is in MarkdownPlugin now, and the plugin guide asks every author to write it again. The store knows nothing about text or matching, and its step stays short.
+
+### Searching
+
+`find_nearest` returns the records nearest to a vector, nearest first. `find_best_rated` returns those with the best score, with age taken into account. Both leave out hidden records and documents that only hold segments.
+
+- **Filters.** `SearchFilters` has plugins, record types and metadata fields. None means "any", and an empty list means "nothing", as today. A field must be equal and of the same type. Any field at the top level will do, if its name has only letters, digits and underscores. Any other name is an error, as today.
+- **Closeness** is the straight-line distance between two vectors of length 1. So 0 is the same, and 2 is the opposite. Clients see that number today.
+- **Ranking a search by meaning** is done once, in `scoring.py`: `distance − score × 0.1 × 0.5 ^ (age ÷ half-life)`. Team Mind asks the store for four times as many records as it will show, at most 4,096, so that a good score can lift a record over nearer ones. That is what happens inside the SQL today.
+- **Ranking by score alone** happens in the store, since only the store can sort all its records. The shared tests hold it to the same formula.
+- **Filters never leave a search short.** If enough records pass them, `limit` of them come back. A store whose index gives up early has to compare the rest one by one.
+- **An index may miss a near record** now and then in a large store. SQLite compares all of them and misses none. The shared tests use few enough records for every store to find them all.
+
+### When a record can be found
+
+In SQLite and Postgres a saved record can be found at once. MongoDB's search index follows a moment later. So the interface promises two things:
+
+- **What is hidden, deleted or replaced never comes back,** from the moment that the call returns. A store whose index lags checks each hit against the record itself, and looks further to fill the gap.
+- **`wait_until_findable`** returns once everything saved before it can be found. In SQLite and Postgres that is at once. Tests and the command line use it. Tools don't wait.
+
+### Feedback
+
+`add_feedback` rates a record, hides it, shows it again, or does two of these in one step. It keeps the call in the log with its reason. The new score comes from a plain function in `scoring.py`, which the store calls inside its step, so the averaging isn't written again in each database's language.
+
+`feedback_at` lists the calls on a document and its segments, newest first. They outlive the records.
+
+### Texts that were sent in
+
+When a text is sent in, rather than an address to read, Team Mind may hold the only copy. It is kept with what the plugin made of it, in the same step. Today `storage.py` calls back into `sent_texts.py` on each write, and that finds the ingest at work through a context variable. The text sits among the metadata of one of the plugin's records, under a reserved name, and moves to another one when that record goes.
+
+In the interface a sent text is a thing of its own. It belongs to **what one plugin stored under one URI,** and goes when the last of those records goes. So it never has to move.
+
+```python
+@dataclass(frozen=True)
+class SentText:
+    """What a write says about the text that was sent in for its URI."""
+
+    text: str | None                 # To keep, or None if the source was read.
+    replaces: Mapping[str, str]      # The earlier copies that this ends, by plugin.
+```
+
+- **A save, replacement or deletion can carry one,** and the store applies it in the same step. The plugin's own copy becomes `text`, whatever it was, because it has to match the record. Another plugin's copy goes if it is still the one in `replaces` and differs from `text`. A newer copy stays.
+- **`keep_sent_text` does it without a write,** at the end of an ingest. There the plugin's own copy, too, is only changed if it is still the one in `replaces`. That makes it one step, where `Ingest.finish` needs a transaction today. If there is nothing to change, it doesn't wait for other programs.
+- **A `local_payload` comes first.** A text isn't added where one of the plugin's documents under the URI has one. When a document that is there gets one, the plugin's copy of the text goes.
+- **`Document.sent_text`** has it when a document is read. It isn't in the metadata.
+
+**When** a text is kept or dropped stays in `sent_texts.py`, and the store isn't aware of it:
+
+- A write for a text that was sent in carries it.
+- A plain save or deletion for a source that is being read carries nothing. The plugin may yet fail to read it, and then the older text is the only copy. It is dropped when the plugin reports the URI as stored, or by `store_sources`, which has read it. `Saved` says which copy there was, so that a text sent in later isn't dropped with it.
+- There is one exception. If the plugin has saved a new record from the source and then deletes the old one, the deletion ends the older text, also when the plugin fails later on.
+
+The pipeline gives each plugin a `bundle.records` that adds the `SentText`, so a plugin does nothing for it, as today. That object belongs to one ingest, so the context variable goes.
+
+SQLite goes on keeping the text where it is today, so existing files stay valid. `submit_structured` goes on refusing the reserved name. The many tests on sent texts decide whether the simpler rule holds. Where it gives another result than today through a tool or the command line, today's result wins. One difference is known, and no tool can cause it: when a plugin deletes one of several records outside an ingest, the text stays with the others instead of going with that one.
+
+### Upkeep of the vectors
+
+`reindex` gives every record a new vector after the model changes. `each_record` takes the place of paging by id. It fetches some at a time, and keeps nothing open in between, because embedding takes a while. `replace_vector` does nothing if the record has changed since it was read.
+
+## The whole store
+
+```python
+class Storage(ABC):
+    """Everything that Team Mind stores."""
+
+    async def open(self) -> None: ...
+    async def close(self) -> None: ...
+
+    async def create_tenant(
+        self, tenant_id: str, metadata: JsonObject | None = None
+    ) -> None: ...
+    async def list_tenants(self) -> list[Tenant]: ...
+    async def records_of(self, tenant_id: str) -> RecordStore: ...
+
+    async def save_plugin(
+        self, plugin: PluginRecord, *, enabled: bool = True
+    ) -> None: ...
+    async def enabled_plugins(self) -> list[PluginRecord]: ...
+    async def has_plugin(self, name: str) -> bool: ...
+    async def disable_plugin(self, name: str) -> bool: ...
+```
+
+- **A `RecordStore` is light,** and can be kept for as long as the store is open. Today SQLite keeps 64 files open and closes the one that was used longest ago, and callers have to know that (`keep_open`, "get the adapter again after every `await`"). Each call now opens its file if it has to. None of them waits for anything halfway, so a file is never closed under a call.
+- **Searching several tenants** stays in Team Mind: it asks each one and merges the answers, and leaves out one that fails if others have results. A Postgres or MongoDB store that keeps all tenants together can add a faster way later.
+- **The rules for tenant ids** hold in every store, although only SQLite makes folders of them. Otherwise data couldn't move between stores.
+
+## Promises that hold for every call
+
+- **Steps are whole.** A call that fails has changed nothing.
+- **Steps don't wait for the plugin.** No lock is held between two calls.
+- **Calls are awaited, and may let other work run.** SQLite's don't: each one blocks for a moment, as today. Only `replace_source` pauses after its step, so that other programs can write. That is `let_others_write` today, which plugins have to call themselves.
+- **Ids are whole numbers,** unique within a tenant, and never used again. Nothing is promised about their order, and a replaced source gets new ones, as today.
+- **Order is promised where it matters:** segments as in the source, documents under a URI oldest first, feedback newest first.
+- **A record may be up to 10 MB** in every store. Above that a store may raise `RecordTooLargeError`, which is reported for that item alone. SQLite takes more, and goes on doing so.
+- **What is saved comes back the same:** the order of the metadata's fields, 3 apart from 3.0, and any character in a text. Clients see all of it.
+- **Times** are in UTC.
+- **Errors** are Team Mind's own: `TenantNotFoundError` and `RecordNotFoundError`, which are also `ValueError`s, then `SourceChangedError`, `RecordTooLargeError`, and `StorageError` for all else, with the database's error as its cause. The texts that people see stay. Two places name the kind of error too ("Not written: OperationalError: database is locked", and the list of plugin errors), and go on naming that of the cause.
+
+## Would it work on the other two?
+
+Checked against the documentation in December 2026 and January 2027, not built.
+
+| Need | Postgres with pgvector | MongoDB |
+|------|------------------------|---------|
+| A whole step | A transaction. The source's row is locked while its revision is compared. | A transaction over several documents, which needs a replica set. |
+| One record for each key | Unique index on a hash of the key, since a long URI doesn't fit in an index | Unique index, also on a hash, and `upsert` |
+| Whole-number ids | Identity column | A counter document |
+| Any-field filters | `jsonb` containment, next to a `json` column that keeps what was saved, since `jsonb` reorders fields | The index only filters on fields named in it. So each record has one list with a short hash of every field and its value, and the index names that list. |
+| Filters with nearest records | The index finds neighbors first and filters after. Iterative scans (pgvector 0.8 and later) go on for longer, up to a limit. If too few come back, the store compares all that pass the filters. | Filters apply inside the search. |
+| Distance | `<->` is the same number | It gives a score from 0 to 1, which is turned back into the distance. |
+| Hidden records stay away | At once | Hits are checked against the records. |
+| 10 MB records | Yes | Yes, its limit is 16 MB, and the list of hashes is short. |
+| Any character | It refuses the NUL character, so the store has to escape it. | Yes |
+
+## What each of today's calls becomes
+
+| Today | Then |
+|-------|------|
+| `save_payload`, `save_metadata_record`, `update_payload`, `update_metadata`, `set_decay_half_life` | `save` |
+| `save_parent`, `delete_by_uri`, `read_segment_feedback`, `restore_feedback`, `transaction`, `let_others_write` | `replace_source`, through `store_sources`; `delete` |
+| `lookup_existing_docs` | `versions_at` for the pipeline's contexts, `find_source` for a whole source |
+| `find_root_documents`, `get_document_with_segments` | `documents_at` |
+| `retrieve_by_vector_similarity`, `retrieve_by_weight` | `find_nearest` and ranking, `find_best_rated` |
+| `update_weight`, `read_feedback_log` | `add_feedback`, `feedback_at` |
+| `read_sent_texts`, `keep_sent_text`, `move_sent_text` | `sent_texts_at`, `keep_sent_text`, and the `SentText` that a write carries |
+| `read_records` | `each_record` |
+| `TenantStorageManager.get_adapter`, `keep_open` | `records_of` |
+| `TenantStorageManager.query_across_tenants` | A function in Team Mind, over `records_of` |
+| `delete_by_id`, `get_parent_aggregate_score`, `delete_plugin_record` | Gone. Only tests use them. |
+
+## What a plugin looks like then
+
+```python
+class NotesPlugin(IngestProcessor):
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        stored = await store_sources(
+            bundle, self, read=read_source, parse=self._parse
+        )
+        return stored.events()
+
+    def _parse(self, uri: str, text: str) -> ParsedSource:
+        notes = text.split("\n\n")
+        return ParsedSource(
+            document=Parsed("note_file", {"source_uri": uri}),
+            segments=[Parsed("note", {"text": note}) for note in notes],
+        )
+```
+
+Today the same plugin compares hashes, opens a transaction, compares them again inside it, reads the old feedback, deletes, saves the parent, writes each segment, matches the pieces, restores the feedback and lets others write. That takes MarkdownPlugin about 200 lines.
+
+## Turned down
+
+- **`transaction()` in the interface.** It is the most flexible, but it lets any plugin hold a database lock for as long as it likes, and each store would have to allow any mix of calls in it.
+- **A callback inside `replace_source`** that matches old and new pieces. The step would then run plugin code while it holds its locks.
+- **Blocking calls,** run in threads for the later stores. They look simpler in a plugin, but one slow query would hold up every other request unless each caller remembers the thread.
+- **Filter fields declared by each record type.** It would suit MongoDB, but takes away a filter that works today and makes a new field a change to the index.
+- **Ranking in each store.** It saves some traffic, and costs a second and third version of the formula.
+- **Text ids.** They suit MongoDB, but every client would see a change, and long ids are easier for an AI client to get wrong.
+- **The tenant as an argument of each call.** It suits one shared database, but makes forgetting it a leak between tenants.
+- **Protocols in place of abstract classes.** A store that lacks a method should fail when it is made, not when the method is first called.
+
+## How it is built
+
+The stories go in order, and after each pull request the server works as before. None of them changes behavior. Tests move to the interface together with the calls that they cover.
+
+The tests for storage today (`test_saving_records`, `test_searching_records`, `test_get_document_with_segments`, `test_storage_transactions`) become the shared ones, run on whichever store a fixture provides. The checks that look at tables and files stay with SQLite.

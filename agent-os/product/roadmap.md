@@ -58,35 +58,27 @@
 
 ### 2. Python Quality and Storage Interface
 
-*(PLANNED)* Port the quality setup from the ideator repo, and use it to leave a clear, well-written codebase, not only one that passes the checks. Turn the storage code into an interface that the rest of Team Mind works through, so that Postgres can replace SQLite behind it. **Nothing here changes what a person or an MCP client sees,** and SQLite stays underneath until the next milestone. The calls that plugins make to storage do change, and no published plugin depends on them.
+*(IN PROGRESS)* Port the quality setup from the ideator repo, and use it to leave a clear, well-written codebase, not only one that passes the checks. Turn the storage code into an interface that the rest of Team Mind works through, so that Postgres can replace SQLite behind it. **Nothing here changes what a person or an MCP client sees,** and SQLite stays underneath until the next milestone. The calls that plugins make to storage do change, and no published plugin depends on them.
 
 **Decided:** 88-character lines, strict types in tests as well as source, splitting `storage.py` in this milestone, and an interface designed with both Postgres and MongoDB in mind.
 
 **Starting point:** `StorageAdapter` is one SQLite class in a file of about 1,500 lines. `tenant_manager.py`, `cli.py` and about 30 test files also use SQLite or its connection directly. Before the fixes (`main` at 30c911f), Ruff reported 104 findings in source and 253 in tests, and Pyright strict reported 484 and 3,472. Both are counted again when this starts.
 
-1. **Set up and sweep:** add the Ruff and Pyright strict configuration (Python 3.11, tool versions in the `uv` lock file), remove committed junk and unused code, and let Ruff fix and format everything.
-2. **Shared test setup:** add common fixtures, then drop duplicate and empty tests. This comes before typing because it removes much of the typing work.
-3. **Types:** source first, then tests.
+1. **Set up and sweep** *(done)*: add the Ruff and Pyright strict configuration (Python 3.11, tool versions in the `uv` lock file), remove committed junk and unused code, and let Ruff fix and format everything.
+2. **Shared test setup** *(done)*: add common fixtures, then drop duplicate and empty tests. This comes before typing because it removes much of the typing work.
+3. **Types** *(done)*: source first, then tests.
 4. **Storage interface:** describe what Team Mind asks of a store, covering the records and also the lists of tenants and plugins. The SQLite code becomes the first store behind it, split into setup, writes, search and scoring, and only that code knows about SQLite. Plugins are handed the interface too.
-5. **Other structure:** move the plugin contracts out of `server.py`, simplify `process_bundle`, stop modules reaching into each other's private parts, and drop the `tenant_id` argument that `write_record` never uses.
+5. **Other structure:** move the plugin contracts out of `server.py`, simplify `process_bundle`, and stop modules reaching into each other's private parts.
 6. **Words:** names (including the last uses of `doctype`), comments and the living docs.
 7. **Turn on the strict checks:** add Ruff, the format check and Pyright strict to the tests that already run on every pull request, on Python 3.11 and 3.13.
 
-*How the interface works is **PROPOSED**, to be confirmed when the spec is shaped:*
+*How the interface works is **PROPOSED**. The design is SPEC-013, with the decisions in ADR-012, and waits for Devon's answer before it is built:*
 
 - **It speaks in Team Mind's terms,** for example: save a record, look up what is stored for a source, find by meaning, filter, rate, hide, delete. Search by words and by sound joins it when that is built. No SQL, connections, database rows or database errors come through it.
-- **It offers whole steps instead of transactions.** A step happens completely or not at all. The main one replaces a source's document and segments, and carries over the ratings and hidden marks of the pieces that stayed. Plugins use it in place of today's `transaction()`.
-- **It says when a saved record can be found.** In Postgres that is at once. MongoDB's text and vector search run in a separate program that catches up a moment later, also after a record is hidden or deleted. So the interface promises that hidden records never come back, and offers a way to wait until a saved one can be found.
-- **One shared set of storage tests** that every store must pass. SQLite passes it first, then Postgres, and a later MongoDB store has a clear target.
-
-*To settle in the spec, because each one is costly to change once two stores depend on it:*
-
-- **Filters:** SQLite and Postgres can filter a search on any metadata field. MongoDB can only filter a vector search on fields named in its index beforehand, so record types may have to declare theirs.
-- **Record ids and order:** ids are rising integers today, and segments and feedback are sorted by them. Both should work without that.
-- **Tenants:** whether every call names its tenant, instead of opening one store per tenant.
-- **Waiting on a server:** whether calls are asynchronous, since both later stores are reached over a network.
-- **Size and closeness:** how large one record may be, and one scale for how close a match is, the same in every store.
-- **Ranking:** whether the formula runs inside each store or once in Team Mind. Once is less work for each new store, and inside the store can be faster.
+- **It offers whole steps instead of transactions.** The main one replaces a source's document and segments, and carries over the ratings and hidden marks of the pieces that stayed.
+- **It says when a saved record can be found,** because MongoDB's search catches up a moment later. Hidden records never come back.
+- **One shared set of storage tests** that every store must pass.
+- **The questions that are costly to change later** each have a recommendation: filters, ids and order, tenants, asynchronous calls, size and closeness, and ranking.
 
 - *Done when:*
   - Ruff, formatting and Pyright strict report zero for source and tests, with no ignore list.

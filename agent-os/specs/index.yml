@@ -105,4 +105,12 @@ specs:
     stories: 7
     stories_complete: 7
 
-# Next spec number: 013
+  SPEC-013:
+    name: Storage Interface
+    slug: storage-interface
+    status: in_design
+    created: 2027-01-01
+    stories: 7
+    stories_complete: 0
+
+# Next spec number: 014
