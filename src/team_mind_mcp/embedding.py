@@ -111,7 +111,7 @@ class _Model:
         mask = np.array([encoding.attention_mask for encoding in encodings], np.int64)
         tokens = self._network.run(None, {"input_ids": ids, "attention_mask": mask})[0]
         sums = (tokens * mask[:, :, np.newaxis]).sum(axis=1)
-        lengths = np.sqrt(np.square(sums).sum(axis=1, keepdims=True))
+        lengths = np.linalg.norm(sums, axis=1, keepdims=True)
         return sums / np.maximum(lengths, 1e-9)
 
 
