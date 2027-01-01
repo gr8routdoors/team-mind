@@ -234,7 +234,9 @@ def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
     assert sorted(uris(by_score(storage, **filters))) == found
 
 
-@pytest.mark.parametrize("field", ["bad-key!", "'; DROP TABLE documents; --", ""])
+@pytest.mark.parametrize(
+    "field", ["bad-key!", "'; DROP TABLE documents; --", "", "status\n"]
+)
 @both_ways
 def test_a_filter_takes_only_plain_field_names(
     storage: StorageAdapter, search: Search, field: str
