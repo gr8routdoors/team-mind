@@ -117,7 +117,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_ingest_processor.py
+      - tests/core/test_ingest_interfaces.py
       - tests/core/test_idempotent_ingestion.py
 
   STORY-009:

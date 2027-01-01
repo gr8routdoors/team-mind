@@ -7,14 +7,15 @@ stories:
     description: Define the IngestionEvent dataclass that carries structured information about what an IngestProcessor wrote during ingestion.
     status: passing
     verified_by:
-      - tests/core/test_ingestion_event.py
+      - tests/core/test_ingest_interfaces.py
+      - tests/core/test_two_phase_pipeline.py
 
   STORY-002:
     name: Rename IngestListener to IngestProcessor
     description: Rename IngestListener to IngestProcessor across all interfaces, plugins, registry, pipeline, and tests. Update process_bundle() to return list[IngestionEvent].
     status: passing
     verified_by:
-      - tests/core/test_ingest_processor.py
+      - tests/core/test_ingest_interfaces.py
       - tests/e2e/test_plugins.py
 
   STORY-003:
@@ -23,7 +24,8 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_ingest_observer.py
+      - tests/core/test_ingest_interfaces.py
+      - tests/core/test_event_filter.py
 
   STORY-004:
     name: Two-Phase Ingestion Pipeline

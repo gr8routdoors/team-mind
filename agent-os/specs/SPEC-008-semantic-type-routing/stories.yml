@@ -21,6 +21,8 @@ stories:
     verified_by:
       - tests/e2e/test_plugins.py
       - tests/core/test_supported_media_types.py
+      - tests/core/test_ingest_interfaces.py
+      - tests/core/test_pipeline_routing.py
 
   STORY-003:
     name: Semantic Types on Plugin Registration
@@ -31,7 +33,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_semantic_type_registration.py
+      - tests/core/test_pipeline_routing.py
       - tests/core/test_plugin_lifecycle.py
 
   STORY-004:
@@ -42,7 +44,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_guide_examples.py
-      - tests/core/test_ingestion_bundle_event.py
+      - tests/core/test_pipeline_routing.py
       - tests/core/test_markdown_semantic.py
 
   STORY-005:

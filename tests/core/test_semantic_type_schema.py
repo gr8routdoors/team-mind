@@ -1,94 +1,50 @@
 """
 SPEC-008 / STORY-001: Semantic Type and Media Type Schema
 
-NOTE: The registered_plugins table moved to TenantStorageManager / system.sqlite
-per SPEC-010 / STORY-001. AC-005 and AC-006 updated accordingly.
+The plugins' types are in the ``system.sqlite`` of all tenants (SPEC-010 / STORY-001).
 """
 
-import os
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 
-import sqlite_vec
+import pytest
+from stored import read_records, run_sql, save_record
 
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
-def test_ac001_documents_table_has_semantic_type_column(tmp_path):
-    """AC-001: Documents Table Has semantic_type Column"""
-    db_path = tmp_path / "test.db"
-
-    # Given a freshly migrated database
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # When the documents table schema is inspected
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("PRAGMA table_info(documents)")
-        columns = {
-            row[1]: {"type": row[2], "default": row[4]} for row in cursor.fetchall()
-        }
-
-    # Then a semantic_type column exists with type TEXT and default value ''
-    assert "semantic_type" in columns
-    assert columns["semantic_type"]["type"] == "TEXT"
-    assert columns["semantic_type"]["default"] == "''"
-
-    adapter.close()
+@pytest.mark.parametrize("column", ["semantic_type", "media_type"])
+def test_a_record_has_a_semantic_type_and_a_media_type(
+    storage: StorageAdapter, column: str
+) -> None:
+    """
+    AC-001: Documents Table Has semantic_type Column
+    AC-002: Documents Table Has media_type Column
+    """
+    found = run_sql(
+        storage,
+        "SELECT type, dflt_value FROM pragma_table_info('documents') WHERE name = ?",
+        column,
+    )
+    assert found == [("TEXT", "''")]
 
 
-def test_ac002_documents_table_has_media_type_column(tmp_path):
-    """AC-002: Documents Table Has media_type Column"""
-    db_path = tmp_path / "test.db"
-
-    # Given a freshly migrated database
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # When the documents table schema is inspected
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("PRAGMA table_info(documents)")
-        columns = {
-            row[1]: {"type": row[2], "default": row[4]} for row in cursor.fetchall()
-        }
-
-    # Then a media_type column exists with type TEXT and default value ''
-    assert "media_type" in columns
-    assert columns["media_type"]["type"] == "TEXT"
-    assert columns["media_type"]["default"] == "''"
-
-    adapter.close()
-
-
-def test_ac003_index_on_semantic_type(tmp_path):
+def test_there_is_an_index_on_the_semantic_type(storage: StorageAdapter) -> None:
     """AC-003: Index on semantic_type"""
-    db_path = tmp_path / "test.db"
-
-    # Given a freshly migrated database
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # When the indexes on the documents table are listed
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
-        index_names = [row[0] for row in cursor.fetchall()]
-
-    # Then an index idx_documents_semantic_type exists on the semantic_type column
-    assert "idx_documents_semantic_type" in index_names
-
-    adapter.close()
+    indexed = run_sql(
+        storage, "SELECT name FROM pragma_index_info('idx_documents_semantic_type')"
+    )
+    assert indexed == [("semantic_type",)]
 
 
-def test_ac004_migration_applies_to_existing_data(tmp_path):
+def test_records_from_before_the_two_types_are_kept(tmp_path: Path) -> None:
     """AC-004: Migration Applies Cleanly to Existing Data"""
-    db_path = tmp_path / "test.db"
-
-    # Given a database with pre-existing rows in the documents table
-    # (simulate an older database without semantic_type / media_type columns)
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.execute("""
+    # Given a database from before both columns, with a record
+    database = tmp_path / "old.sqlite"
+    with closing(sqlite3.connect(database)) as old, old:
+        old.execute("""
             CREATE TABLE documents (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 uri TEXT NOT NULL,
@@ -99,157 +55,78 @@ def test_ac004_migration_applies_to_existing_data(tmp_path):
                 plugin_version TEXT DEFAULT '0.0.0'
             )
         """)
-        conn.execute("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS vec_documents USING vec0(
-                id INTEGER PRIMARY KEY,
-                embedding float[768]
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS doc_weights (
-                doc_id INTEGER PRIMARY KEY REFERENCES documents(id),
-                usage_score REAL DEFAULT 0.0,
-                signal_count INTEGER DEFAULT 0,
-                last_accessed TEXT,
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                tombstoned INTEGER DEFAULT 0,
-                decay_half_life_days REAL
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS registered_plugins (
-                plugin_name TEXT PRIMARY KEY,
-                plugin_type TEXT NOT NULL,
-                module_path TEXT NOT NULL,
-                config JSON,
-                event_filter JSON,
-                enabled INTEGER DEFAULT 1,
-                registered_at TEXT NOT NULL DEFAULT (datetime('now'))
-            )
-        """)
-        # Insert a pre-existing row
-        conn.execute(
-            (
-                "INSERT INTO documents (uri, plugin, doctype, plugin_version) VALUES "
-                "(?, ?, ?, ?)"
-            ),
-            ("file:///existing/doc.md", "old_plugin", "old_doctype", "1.0.0"),
+        old.execute(
+            "INSERT INTO documents "
+            "(uri, plugin, doctype, metadata, content_hash, plugin_version) "
+            "VALUES ('note://1', 'notes', 'note', '{\"text\": \"a\"}', 'h1', '1.0.0')"
         )
 
-    # When the migration adding semantic_type and media_type is applied
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
+    # When it is opened, and another record is saved
+    storage = StorageAdapter(str(database))
+    storage.initialize()
+    save_record(storage, "note://2")
+    kept, new = read_records(storage)
+    storage.close()
 
-    # Then all existing rows have semantic_type = '' and media_type = ''
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute(
-            "SELECT uri, plugin, record_type, plugin_version, semantic_type, "
-            "media_type FROM documents"
-        )
-        rows = cursor.fetchall()
-
-    assert len(rows) == 1
-    uri, plugin, record_type, plugin_version, semantic_type, media_type = rows[0]
-
-    # And no data loss occurs on the existing columns
-    assert uri == "file:///existing/doc.md"
-    assert plugin == "old_plugin"
-    assert record_type == "old_doctype"
-    assert plugin_version == "1.0.0"
-
-    # And new columns default to ''
-    assert semantic_type == ""
-    assert media_type == ""
-
-    adapter.close()
+    # Then the old one is as it was, and has neither type, like the new one
+    assert (kept.uri, kept.plugin, kept.record_type) == ("note://1", "notes", "note")
+    assert (kept.content_hash, kept.plugin_version) == ("h1", "1.0.0")
+    assert kept.metadata == {"text": "a"}
+    for record in (kept, new):
+        assert (record.semantic_type, record.media_type) == ("", "")
 
 
-def test_ac005_registered_plugins_has_semantic_types_and_supported_media_types_columns(
-    tmp_path,
-):
-    """AC-005: registered_plugins table in system.sqlite has semantic_types and supported_media_types."""
-    base = str(tmp_path / "mind")
-
-    # Given a freshly initialized TenantStorageManager
-    mgr = TenantStorageManager(base)
-    mgr.initialize()
-    mgr.close()
-
-    # When the registered_plugins table schema in system.sqlite is inspected
-    system_db = os.path.join(base, "system.sqlite")
-    with sqlite3.connect(system_db) as conn:
-        cursor = conn.execute("PRAGMA table_info(registered_plugins)")
-        columns = {
-            row[1]: {"type": row[2], "default": row[4]} for row in cursor.fetchall()
-        }
-
-    # Then semantic_types column exists with type JSON and no default (NULL)
-    assert "semantic_types" in columns
-    assert columns["semantic_types"]["type"] == "JSON"
-    assert columns["semantic_types"]["default"] is None
-
-    # And supported_media_types column exists with type JSON and no default (NULL)
-    assert "supported_media_types" in columns
-    assert columns["supported_media_types"]["type"] == "JSON"
-    assert columns["supported_media_types"]["default"] is None
-
-
-def test_ac006_registered_plugins_idempotent_in_system_sqlite(tmp_path):
-    """AC-006: TenantStorageManager.initialize() is idempotent on an existing system.sqlite with registered_plugins data."""
-    base = str(tmp_path / "mind")
-
-    # Given a system.sqlite pre-created with a registered_plugins row
-    os.makedirs(base, exist_ok=True)
-    system_db = os.path.join(base, "system.sqlite")
-    with sqlite3.connect(system_db) as conn:
-        conn.execute("""
+def test_plugins_from_before_their_types_are_kept(tmp_path: Path) -> None:
+    """STORY-003: semantic_types and supported_media_types on registered_plugins"""
+    # Given a system database from before both columns, with a plugin
+    with closing(sqlite3.connect(tmp_path / "system.sqlite")) as old, old:
+        old.execute("""
             CREATE TABLE registered_plugins (
                 plugin_name TEXT PRIMARY KEY,
                 plugin_type TEXT NOT NULL,
                 module_path TEXT NOT NULL,
                 config JSON,
                 event_filter JSON,
-                semantic_types JSON,
-                supported_media_types JSON,
                 enabled INTEGER DEFAULT 1,
                 registered_at TEXT NOT NULL DEFAULT (datetime('now'))
             )
         """)
-        conn.execute("""
-            CREATE TABLE tenants (
-                tenant_id TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                metadata JSON
+        old.execute(
+            "INSERT INTO registered_plugins (plugin_name, plugin_type, module_path) "
+            "VALUES ('old', 'ingest_processor', 'plugins.Old')"
+        )
+
+    # When it is opened, twice, and a plugin with types is added
+    for _ in range(2):
+        tenants = TenantStorageManager(str(tmp_path))
+        tenants.initialize()
+        tenants.save_plugin_record(
+            "new",
+            "ingest_processor",
+            "plugins.New",
+            semantic_types=["designs"],
+            supported_media_types=["text/plain"],
+        )
+        types = {
+            plugin["plugin_name"]: (
+                plugin["module_path"],
+                plugin["semantic_types"],
+                plugin["supported_media_types"],
             )
-        """)
-        conn.execute(
-            (
-                "INSERT INTO registered_plugins (plugin_name, plugin_type, "
-                "module_path) VALUES (?, ?, ?)"
-            ),
-            ("my_plugin", "tool_provider", "my.module.Plugin"),
-        )
+            for plugin in tenants.get_enabled_plugin_records()
+        }
+        tenants.close()
 
-    # When TenantStorageManager.initialize() is called on the existing DB
-    mgr = TenantStorageManager(base)
-    mgr.initialize()
+        # Then the old one is still there without types, and the new one has its own
+        assert types == {
+            "old": ("plugins.Old", None, None),
+            "new": ("plugins.New", ["designs"], ["text/plain"]),
+        }
 
-    # Then the pre-existing row is still intact
-    with sqlite3.connect(system_db) as conn:
-        cursor = conn.execute(
-            "SELECT plugin_name, plugin_type, module_path, semantic_types, "
-            "supported_media_types "
-            "FROM registered_plugins"
-        )
-        rows = cursor.fetchall()
-
-    assert len(rows) == 1
-    [row] = rows
-    plugin_name, plugin_type, module_path, semantic_types, supported_media_types = row
-    assert plugin_name == "my_plugin"
-    assert plugin_type == "tool_provider"
-    assert module_path == "my.module.Plugin"
-    assert semantic_types is None
-    assert supported_media_types is None
-
-    mgr.close()
+    # And each list is stored as JSON
+    with closing(sqlite3.connect(tmp_path / "system.sqlite")) as database:
+        stored = database.execute(
+            "SELECT semantic_types, supported_media_types FROM registered_plugins "
+            "WHERE plugin_name = 'new'"
+        ).fetchall()
+    assert stored == [('["designs"]', '["text/plain"]')]

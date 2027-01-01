@@ -7,7 +7,9 @@ stories:
     description: Define the DoctypeSpec dataclass and add an optional `doctypes` property to the ToolProvider and IngestListener base classes, allowing plugins to declare the document types they produce along with advisory schemas.
     status: passing
     verified_by:
-      - tests/core/test_doctype_model.py
+      - tests/core/test_doctype_registry.py
+      - tests/core/test_submittable_registration.py
+      - tests/core/test_discovery_plugin.py
 
   STORY-002:
     name: Storage Schema Evolution

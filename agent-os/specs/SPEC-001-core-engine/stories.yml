@@ -76,7 +76,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_ingestion.py
-      - tests/core/test_ingestion_plugin.py
+      - tests/core/test_ingestion_loop.py
 
   STORY-009:
     name: Decouple Plugin Interfaces
@@ -84,7 +84,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_ingest_processor.py
+      - tests/core/test_ingest_interfaces.py
       - tests/core/test_mcp_gateway.py
       - "The criteria still use the old name IngestListener"
 

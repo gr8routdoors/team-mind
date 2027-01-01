@@ -12,7 +12,6 @@ stories:
       and all internal references in register() and unregister().
     status: passing
     verified_by:
-      - tests/core/test_doctype_model.py
       - tests/core/test_doctype_registry.py
       - tests/core/test_event_filter_semantic.py
       - tests/core/test_event_filter.py
