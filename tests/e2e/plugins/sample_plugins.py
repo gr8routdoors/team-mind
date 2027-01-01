@@ -17,6 +17,7 @@ from team_mind_mcp.plugins import (
     RecordTypeSpec,
     ToolProvider,
 )
+from team_mind_mcp.storage import SearchFilters
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import write_record
 
@@ -72,10 +73,10 @@ class Journal(ToolProvider):
         self, name: str, arguments: dict[str, Any]
     ) -> list[TextContent]:
         del name, arguments
-        rows = self._storage.get_adapter("default").retrieve_by_weight(
-            limit=100, record_types=["journal_entry"]
+        entries = await self._storage.get_adapter("default").find_best_rated(
+            limit=100, filters=SearchFilters(record_types=["journal_entry"])
         )
-        return [TextContent(type="text", text=str(len(rows)))]
+        return [TextContent(type="text", text=str(len(entries)))]
 
 
 class SearchImpostor(ToolProvider):

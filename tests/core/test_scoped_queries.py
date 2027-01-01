@@ -59,7 +59,7 @@ def scattered(storage: StorageAdapter) -> StorageAdapter:
         pytest.param([], None, [], id="AC-007 no plugin"),
     ],
 )
-def test_a_search_keeps_to_the_plugins_and_types_it_names(
+async def test_a_search_keeps_to_the_plugins_and_types_it_names(
     scattered: StorageAdapter,
     plugins: list[str] | None,
     record_types: list[str] | None,
@@ -78,12 +78,12 @@ def test_a_search_keeps_to_the_plugins_and_types_it_names(
     # When some of them are asked for, then exactly those are found, nearest first
     nearest = vector(0.0)
     assert (
-        find_uris(scattered, nearest, plugins=plugins, record_types=record_types)
+        await find_uris(scattered, nearest, plugins=plugins, record_types=record_types)
         == found
     )
 
 
-def test_the_limit_counts_only_what_the_filter_lets_through(
+async def test_the_limit_counts_only_what_the_filter_lets_through(
     scattered: StorageAdapter,
 ) -> None:
     """
@@ -91,5 +91,5 @@ def test_the_limit_counts_only_what_the_filter_lets_through(
     """
     # Given two records of a type, behind and between nearer ones of other types
     # When two of that type are asked for, then both are found
-    found = find_uris(scattered, vector(0.0), limit=2, record_types=["type_b"])
+    found = await find_uris(scattered, vector(0.0), limit=2, record_types=["type_b"])
     assert found == ["xb1", "zb1"]

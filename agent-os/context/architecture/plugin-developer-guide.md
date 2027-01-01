@@ -78,8 +78,8 @@ class MyToolPlugin(ToolProvider):
             raise ValueError(f"Unknown tool: {name}")
 
         storage = self._tenants.get_adapter(arguments.get("tenant_id", "default"))
-        results = storage.retrieve_by_weight(limit=10)
-        uris = [result["uri"] for result in results]
+        best = await storage.find_best_rated(limit=10)
+        uris = [record.uri for record in best]
         return [TextContent(type="text", text="\n".join(uris))]
 ```
 
@@ -392,44 +392,42 @@ The `documents` table is shared, but your data is yours:
 ## Querying Data (Yours or Other Plugins')
 
 ```python
+from team_mind_mcp.embedding import embed_text
+from team_mind_mcp.search import find_by_meaning
+from team_mind_mcp.storage import SearchFilters
+
+vector = await asyncio.to_thread(embed_text, "somewhere to hike")
+
 # Query your own data
-results = storage.retrieve_by_vector_similarity(
-    vector, limit=10,
-    plugins=["my_plugin"],
-    record_types=["my_data_type"]
-)
+mine = SearchFilters(plugins=["my_plugin"], record_types=["my_data_type"])
+records = await find_by_meaning(storage, vector, limit=10, filters=mine)
 
 # Query another plugin's data (cross-plugin)
-results = storage.retrieve_by_vector_similarity(
-    vector, limit=10,
-    plugins=["travel_plugin"],
-    record_types=["interest", "dest_info"]
-)
+travel = SearchFilters(plugins=["travel_plugin"], record_types=["interest", "dest_info"])
+records = await find_by_meaning(storage, vector, limit=10, filters=travel)
 
 # Query across all plugins (no filters)
-results = storage.retrieve_by_vector_similarity(vector, limit=10)
+records = await find_by_meaning(storage, vector, limit=10)
 ```
 
-All filter parameters accept **lists**, so you can query multiple plugins and record types in a single call.
+Each record that is found has its `id`, `uri`, `plugin`, `record_type`, `metadata`, `score` and `parent_id`, and its `distance` from the vector. They come best first: by their distance, less a part of what time has left of their score. `storage.find_nearest` finds records by their distance alone.
+
+The filters for plugins and record types accept **lists**, so you can query several in a single call.
 
 ### Metadata Filters
 
 The `metadata` JSON column is queryable at search time through optional equality filters:
 
 ```python
-results = storage.retrieve_by_vector_similarity(
-    vector, limit=10,
-    metadata_filters={"interest_category": "sports", "league": "nfl"}
-)
-# → WHERE json_extract(metadata, '$.interest_category') = 'sports'
-#     AND json_extract(metadata, '$.league') = 'nfl'
+football = SearchFilters(metadata={"interest_category": "sports", "league": "nfl"})
+records = await find_by_meaning(storage, vector, limit=10, filters=football)
 ```
 
 Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only). A value matches only a field of the same type, so `"3"` doesn't find the number 3.
 
-Callers can use the same filters in `semantic_search` and `retrieve_documents`. A `semantic_search` without a `query` ranks the records by their score.
+Callers can use the same filters in `semantic_search` and `retrieve_documents`, where the ones on metadata are called `metadata_filters`. A `semantic_search` without a `query` ranks the records by their score.
 
-**Optional vector query:** `retrieve_by_vector_similarity` always needs a vector. To rank without one, call `retrieve_by_weight`, which takes the same filters, queries the `documents` table directly without a KNN join and ranks results by composite weight score (`usage_score * decay`) descending. All metadata, plugin, and record_type filters still apply.
+**Without a vector:** `storage.find_best_rated(limit=10, filters=football)` takes the same filters, and finds the records with the best scores. They come in the order of their `score_left`, which is what time has left of the score.
 
 ### Structural Fields vs. Metadata Fields
 
@@ -1178,7 +1176,7 @@ When there is no text to send back for a document (`service://billing`), its rec
 
 A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents answers in the same way.
 
-`semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.retrieval` first.
+`semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.search` first.
 
 > **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so the live source is read. Send the text in again to store it.
 
@@ -1188,16 +1186,27 @@ A segment with a URI of its own gives its own `local_payload`, if it has one and
 
 An `id` and a `uri` are unique only within a tenant, so pass a result's `tenant_id` on to `get_full_document`, `get_document_segments`, `provide_feedback` or `list_feedback`. The two feedback tools require it, because the same `id` can be another document in another tenant. The other two use the default tenant when none is given.
 
-If your own tool searches, do the same with `TenantStorageManager.query_across_tenants`:
+If your own tool searches, `search_tenants` from `team_mind_mcp.search` does the same, and returns what `semantic_search` shows:
 
 ```python
-results = self._tenants.query_across_tenants(
-    lambda storage: storage.retrieve_by_weight(limit=limit),
-    sort_key="weight_rank",      # or "final_rank" for retrieve_by_vector_similarity
-    sort_descending=True,        # False for "final_rank", where lower is better
-    tenant_ids=arguments.get("tenant_ids"),
+found = await search_tenants(
+    self._tenants,
+    arguments.get("query"),  # None ranks the records by their score
     limit=limit,
+    tenant_ids=arguments.get("tenant_ids"),
+    filters=SearchFilters(plugins=["my_plugin"]),
 )
+```
+
+To ask the tenants something else, use `ask_tenants`. It returns each record with its tenant's id, one tenant after the other, and leaves the ranking to you:
+
+```python
+found = await ask_tenants(
+    self._tenants,
+    lambda records: records.find_best_rated(limit=limit),
+    arguments.get("tenant_ids"),
+)
+found.sort(key=lambda each: each[1].score_left, reverse=True)
 ```
 
 A tenant whose data can't be read is left out with a warning in the log, if another tenant has results. If nothing was found and a tenant couldn't be read, the call is an error.
@@ -1390,7 +1399,7 @@ sequenceDiagram
 
 **Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `get_document_with_segments` queries with `ORDER BY id`, which maps directly to insertion sequence. Because each `write_record` completes its underlying INSERT before the next begins, ids increase monotonically and preserve call order.
 
-**Contrast with retrieval methods:** `retrieve_by_vector_similarity` and `retrieve_by_weight` return segments ranked by relevance or weight score — not by their positional order within the parent. Use `get_document_with_segments` when positional order matters (e.g., reconstructing a document from ordered paragraph chunks).
+**Contrast with searches:** these return segments ranked by relevance or by score — not by their positional order within the parent. Use `get_document_with_segments` when positional order matters (e.g., reconstructing a document from ordered paragraph chunks).
 
 ## Discovery: How Others Find Your Data
 

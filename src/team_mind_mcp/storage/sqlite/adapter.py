@@ -9,19 +9,21 @@ from contextlib import contextmanager
 
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
+from team_mind_mcp.storage.interface import RecordStore
 from team_mind_mcp.storage.records import (
+    NO_FILTERS,
     SENT_TEXT,
     DocumentWithSegments,
     Envelope,
     ExistingDocument,
     FeedbackLogEntry,
-    MetadataFilters,
+    NearRecord,
+    RatedRecord,
     RecordFeedback,
     SearchFilters,
     SegmentFeedback,
-    SimilarityHit,
     StoredRecord,
-    WeightHit,
+    Vector,
 )
 from team_mind_mcp.storage.sqlite import (
     documents,
@@ -38,7 +40,7 @@ _SECONDS_BEFORE_A_PAUSE = 0.2
 _SECONDS_OF_A_PAUSE = 0.12
 
 
-class StorageAdapter:
+class StorageAdapter(RecordStore):
     """The records of one tenant, in an SQLite file."""
 
     def __init__(self, db_path: str):
@@ -407,43 +409,14 @@ class StorageAdapter:
 
     # --- Searching ---
 
-    def retrieve_by_vector_similarity(
-        self,
-        target_vector: Sequence[float],
-        limit: int = 5,
-        plugins: list[str] | None = None,
-        record_types: list[str] | None = None,
-        metadata_filters: MetadataFilters | None = None,
-    ) -> list[SimilarityHit]:
-        """Find the records nearest to a vector, ranked by their score as well.
+    async def find_nearest(
+        self, vector: Vector, *, limit: int, filters: SearchFilters = NO_FILTERS
+    ) -> list[NearRecord]:
+        return search.find_nearest(self._connection, vector, limit, filters)
 
-        Hidden records are left out. A record passes the metadata filters if it has
-        each of these fields, with a value that is equal and of the same type.
-
-        Raises:
-            ValueError: The limit is more than one search can find, or a filter's name
-                has something else in it than letters, digits and underscores.
-        """
-        filters = SearchFilters(
-            plugins=plugins, record_types=record_types, metadata=metadata_filters
-        )
-        return search.find_nearest(self._connection, target_vector, limit, filters)
-
-    def retrieve_by_weight(
-        self,
-        limit: int = 5,
-        plugins: list[str] | None = None,
-        record_types: list[str] | None = None,
-        metadata_filters: MetadataFilters | None = None,
-    ) -> list[WeightHit]:
-        """Find the records with the best scores, by what time has left of each.
-
-        The filters are those of :meth:`retrieve_by_vector_similarity`. A document
-        that only holds its segments has no score, so it isn't among them.
-        """
-        filters = SearchFilters(
-            plugins=plugins, record_types=record_types, metadata=metadata_filters
-        )
+    async def find_best_rated(
+        self, *, limit: int, filters: SearchFilters = NO_FILTERS
+    ) -> list[RatedRecord]:
         return search.find_best_rated(self._connection, limit, filters)
 
     # --- Feedback ---
@@ -556,8 +529,7 @@ class StorageAdapter:
 
     # --- Upkeep of the vectors ---
 
-    def has_outdated_vectors(self) -> bool:
-        """Whether vectors may be from an older version, which can't be searched."""
+    async def has_outdated_vectors(self) -> bool:
         return vectors.are_outdated(self._connection)
 
     def mark_vectors_current(self) -> None:

@@ -112,16 +112,15 @@ graph LR
         INIT[initialize<br/>system.sqlite]
         CREATE[create_tenant]
         GET[get_adapter<br/>LRU cache, max 64]
-        QAT[query_across_tenants<br/>scatter-gather]
         LIST[list_tenants]
     end
 
     Pipeline -->|tenant_id| GET
     MCPTools -->|tenant_id| GET
-    MCPTools -->|tenant_ids| QAT
+    MCPTools -->|tenant_ids| ASK[ask_tenants<br/>scatter-gather]
+    ASK -->|each tenant_id| GET
     GET --> SYS[(system.sqlite)]
     GET --> SA[StorageAdapter<br/>per-tenant data.sqlite]
-    QAT --> SA
     INIT --> SYS
     CREATE --> SYS
     LIST --> SYS
@@ -132,38 +131,44 @@ graph LR
 - `get_adapter(tenant_id)` opens the tenant's `data.sqlite` lazily on first access and caches it (LRU eviction, max 64 open connections). `keep_open(tenant_id)` lends it for work that waits in between, such as an ingestion, and it isn't closed until that work is done. Raises `ValueError` for unregistered tenants, and for an id that doesn't name a folder of its own.
 - `create_tenant(tenant_id)` registers the tenant in `system.sqlite`; its directory is made on first access. Idempotent. Refuses an id that can't name a folder ([ADR-010](ADRs/ADR-010-tenant-sharding.md)).
 - `IngestionPipeline` auto-creates unregistered tenants on ingest (try → `ValueError` → create → retry).
-- `query_across_tenants` implements scatter-gather: runs `query_fn` on each shard sequentially, injects `tenant_id` into each result dict, merges and re-sorts.
+
+### Searching
+
+`search.py` holds what Team Mind does with a search, whatever store the records are in:
+
+- The store only finds: `find_nearest` the records by their distance, and `find_best_rated` those by their score. Both are part of `RecordStore`, the interface that a store implements ([ADR-012](ADRs/ADR-012-storage-interface.md)).
+- `find_by_meaning` ranks. It asks the store for a few times as many of the nearest records as are needed, and takes a part of each one's score off its distance, so that a good score can lift a record over nearer ones.
+- `ask_tenants` asks the same of several tenants, one after the other. `search_tenants` ranks the answers together and shows them as the tools do.
 
 ### Scatter-Gather Query Flow
 
 ```mermaid
 sequenceDiagram
     participant Tool as Search tool
-    participant TSM as TenantStorageManager
+    participant Search as search_tenants
     participant SA1 as StorageAdapter<br/>(user-123)
     participant SA2 as StorageAdapter<br/>(user-456)
 
-    Tool->>TSM: query_across_tenants(query_fn, tenant_ids=["user-123","user-456"], limit=5)
-    TSM->>SA1: query_fn(adapter) → rows
-    SA1-->>TSM: [{id, final_rank, ...}, ...]
-    TSM->>SA2: query_fn(adapter) → rows
-    SA2-->>TSM: [{id, final_rank, ...}, ...]
-    TSM->>TSM: inject tenant_id into each row
-    TSM->>TSM: merge + sort by sort_key, keep the best 5
-    TSM-->>Tool: [{id, tenant_id, final_rank, ...}, ...]
+    Tool->>Search: query, tenant_ids=["user-123","user-456"], limit=5
+    Search->>SA1: find_nearest(vector, limit=20)
+    SA1-->>Search: nearest records
+    Search->>SA2: find_nearest(vector, limit=20)
+    SA2-->>Search: nearest records
+    Search->>Search: rank by distance and score, keep the best 5
+    Search-->>Tool: [{id, final_rank, tenant_id, ...}, ...]
 ```
 
-**Sort direction:** `sort_descending=False` for vector queries (lower `final_rank` = better distance), `sort_descending=True` for weight-only queries (higher `weight_rank` = better score).
+A lower `final_rank` is better. Without a query, the records are ranked by `weight_rank`, where a higher one is better.
 
 When `tenant_ids` is omitted, all registered tenants are queried (full scatter-gather). Every result dict always includes `tenant_id` for consistent output.
 
-`semantic_search` and `retrieve_documents` always go through this query. `get_full_document`, `get_document_segments`, `provide_feedback` and `list_feedback` act on one tenant, given by `tenant_id`, because a URI or an id is unique only within a tenant. The two feedback tools require it; the others use `"default"` when it is left out.
+`semantic_search` and `retrieve_documents` always search this way. `get_full_document`, `get_document_segments`, `provide_feedback` and `list_feedback` act on one tenant, given by `tenant_id`, because a URI or an id is unique only within a tenant. The two feedback tools require it; the others use `"default"` when it is left out.
 
 A tenant that can't be read is left out with a warning in the log, if another one has results. If nothing was found and a tenant couldn't be read, the call is an error.
 
 ### Metadata Search
 
-The `metadata` JSON column is now queryable at search time through optional filter parameters on the storage methods `retrieve_by_vector_similarity` and `retrieve_by_weight`, and on the `semantic_search` and `retrieve_documents` tools:
+The `metadata` JSON column is queryable at search time through the `SearchFilters` that the store's `find_nearest` and `find_best_rated` take, and through `metadata_filters` on the `semantic_search` and `retrieve_documents` tools:
 
 ```python
 metadata_filters = {"interest_category": "sports", "league": "nfl"}
@@ -173,7 +178,7 @@ metadata_filters = {"interest_category": "sports", "league": "nfl"}
 
 Metadata filter keys are validated against `^[A-Za-z0-9_]+$` before SQL interpolation to prevent injection. A value matches only a field of the same type, so `"3"` doesn't find the number 3. Filters compose with existing `plugin` and `record_type` filters.
 
-**Vector query is optional.** `retrieve_by_weight`, `semantic_search` without a `query`, and `retrieve_documents` with `query_mode: "weight"` take no query. Results are ranked by composite weight score (`usage_score * decay`) descending — enabling pure metadata queries without semantic similarity.
+**Vector query is optional.** `find_best_rated`, `semantic_search` without a `query`, and `retrieve_documents` with `query_mode: "weight"` take no query. Results are ranked by composite weight score (`usage_score * decay`) descending — enabling pure metadata queries without semantic similarity.
 
 ### Structural Fields vs. Metadata Fields
 

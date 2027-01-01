@@ -117,7 +117,7 @@ CREATE TABLE feedback_log (
 
 ### 4. Composite Scoring at Query Time
 
-When `retrieve_by_vector_similarity` runs, the platform computes:
+When a search by meaning runs, the platform computes:
 
 ```
 final_rank = f(vector_distance, usage_score, age_decay)
@@ -128,7 +128,7 @@ Where:
 - `usage_score` = accumulated feedback signals
 - `age_decay` = `usage_score * (0.5 ^ (days_since_creation / half_life))` if decay is configured
 
-This is computed in SQL, with a JOIN on `doc_weights` around the KNN `MATCH`. The spike in SPEC-004, STORY-001 showed that sqlite-vec allows it.
+The store returns the distance, the score, the age and the half-life of the nearest records, and Team Mind works out the rank ([ADR-012](ADR-012-storage-interface.md)). Until then this was computed in SQL, which the spike in SPEC-004, STORY-001 had shown to work.
 
 ### 5. Feedback MCP Tool
 

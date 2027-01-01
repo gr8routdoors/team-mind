@@ -1,10 +1,13 @@
 """What goes into a store, and what comes out of it."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypeAlias, TypedDict
 
 from team_mind_mcp.json_types import JsonObject
+
+# The numbers that stand for what a text means.
+Vector: TypeAlias = Sequence[float]
 
 # The metadata key for a text that was sent in with its document. Reserved for
 # the pipeline; a plugin that keeps a text itself uses ``local_payload``.
@@ -29,6 +32,10 @@ class SearchFilters:
     def let_nothing_by(self) -> bool:
         """Whether no record can pass."""
         return self.plugins == [] or self.record_types == []
+
+
+# For a search that looks at every record.
+NO_FILTERS = SearchFilters()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,7 +67,8 @@ class StoredRecord(TypedDict):
     metadata: JsonObject
 
 
-class SearchHit(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class FoundRecord:
     """A record that a search found."""
 
     id: int
@@ -68,21 +76,28 @@ class SearchHit(TypedDict):
     plugin: str
     record_type: str
     metadata: JsonObject
-    usage_score: float
+    score: float
     parent_id: int | None
 
 
-class SimilarityHit(SearchHit):
-    """A record that is close to what was searched for. A lower rank is better."""
+@dataclass(frozen=True, kw_only=True)
+class NearRecord(FoundRecord):
+    """A record that is near a vector, with what its rank is worked out from.
 
-    score: float
-    final_rank: float
+    The distance is the length of the straight line between the two vectors. A score
+    halves with every half-life, and doesn't fade if there is none.
+    """
+
+    distance: float
+    age_in_days: float
+    half_life_days: float | None
 
 
-class WeightHit(SearchHit):
-    """A record found by its score alone. A higher rank is better."""
+@dataclass(frozen=True, kw_only=True)
+class RatedRecord(FoundRecord):
+    """A record found by its score, with what time has left of that."""
 
-    weight_rank: float
+    score_left: float
 
 
 class RecordFeedback(TypedDict):

@@ -14,7 +14,13 @@ from typing import Any, NamedTuple
 
 import sqlite_vec
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.search import find_by_meaning
+from team_mind_mcp.storage import (
+    MetadataFilters,
+    RecordStore,
+    SearchFilters,
+    StorageAdapter,
+)
 
 VECTOR_SIZE = 768
 
@@ -97,20 +103,21 @@ def make_older(storage: StorageAdapter, doc_id: int, *, days: int) -> None:
 # --- Searching ---
 
 
-def find_uris(
-    storage: StorageAdapter,
+async def find_uris(
+    records: RecordStore,
     near: list[float] = ANY_VECTOR,
     *,
     limit: int = 10,
     plugins: list[str] | None = None,
     record_types: list[str] | None = None,
-    metadata_filters: dict[str, str | float | bool] | None = None,
+    metadata: MetadataFilters | None = None,
 ) -> list[str]:
-    """The URIs of the records that a search finds near a vector, best first."""
-    found = storage.retrieve_by_vector_similarity(
-        near, limit, plugins, record_types, metadata_filters
+    """The URIs of the records that a search by meaning finds, best first."""
+    filters = SearchFilters(
+        plugins=plugins, record_types=record_types, metadata=metadata
     )
-    return [record["uri"] for record in found]
+    found = await find_by_meaning(records, near, limit=limit, filters=filters)
+    return [record.uri for record in found]
 
 
 # --- Looking inside ---
