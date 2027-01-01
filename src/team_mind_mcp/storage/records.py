@@ -21,7 +21,8 @@ MetadataFilters: TypeAlias = Mapping[str, str | float | bool]
 class SearchFilters:
     """What the records that a search finds have in common.
 
-    None means that anything will do, and an empty list that nothing will.
+    None means that anything will do, and an empty list that nothing will. A metadata
+    field has to be equal and of the same type: 3 is not "3", and not True either.
     """
 
     plugins: list[str] | None = None

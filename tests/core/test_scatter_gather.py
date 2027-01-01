@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from files import write_file
 from stand_ins import StandInProcessor, open_record_type
-from stored import ANY_VECTOR, find_uris, save_record
+from stored import ANY_VECTOR, find_uris, save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.embedding import embed_text
@@ -19,8 +19,13 @@ from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.search import search_tenants
-from team_mind_mcp.storage import SearchFilters, StorageAdapter
+from team_mind_mcp.search import ask_tenants, search_tenants
+from team_mind_mcp.storage import (
+    RatedRecord,
+    RecordStore,
+    SearchFilters,
+    StorageAdapter,
+)
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -294,6 +299,39 @@ async def test_a_result_shows_the_record_its_ranks_and_its_tenant(
     expected = best["score"] - 0.4 if how else 4
     assert best["usage_score"] == 4
     assert best[ranks[-1]] == pytest.approx(expected, abs=1e-4)
+
+
+@pytest.mark.parametrize("how", [{"query": "question"}, {}])
+async def test_a_segment_is_shown_with_its_documents_id(
+    tenants: TenantStorageManager, how: dict[str, str]
+) -> None:
+    """SPEC-011 / STORY-004: A search gives the id of each segment's document"""
+    # Given a document with a segment
+    storage = tenants.get_adapter("default")
+    document = save_parent(storage, "file:///page.md")
+    save_record(storage, "file:///page.md#1", parent_id=document)
+
+    # When the tenants are searched, then the segment leads to its document
+    [segment] = await ask(MarkdownPlugin(tenants), "semantic_search", **how)
+    assert segment["parent_id"] == document
+
+
+async def test_a_tenant_stays_open_until_it_has_answered(
+    ranked_notes: TenantStorageManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SPEC-013 / STORY-002: A question to several tenants may wait for other work"""
+    # Given room for a single open tenant
+    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 1)
+
+    # When a question opens another tenant before it asks for the records
+    async def find_after_other_work(records: RecordStore) -> list[RatedRecord]:
+        ranked_notes.get_adapter("default")
+        return await records.find_best_rated(limit=10)
+
+    found = await ask_tenants(ranked_notes, find_after_other_work, ["acme"])
+
+    # Then the records can still be read
+    assert len(found) == 2
 
 
 @pytest.mark.parametrize("how", [{"query": "question"}, {}])

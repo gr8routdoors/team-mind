@@ -83,7 +83,7 @@ class MyToolPlugin(ToolProvider):
         return [TextContent(type="text", text="\n".join(uris))]
 ```
 
-Get the adapter again after every `await`: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
+Get the adapter again after you wait for anything but the adapter itself, such as an embedding or a download: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
 
 `get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
 
@@ -397,13 +397,14 @@ from team_mind_mcp.search import find_by_meaning
 from team_mind_mcp.storage import SearchFilters
 
 vector = await asyncio.to_thread(embed_text, "somewhere to hike")
+storage = self._tenants.get_adapter(tenant_id)
 
 # Query your own data
 mine = SearchFilters(plugins=["my_plugin"], record_types=["my_data_type"])
 records = await find_by_meaning(storage, vector, limit=10, filters=mine)
 
 # Query another plugin's data (cross-plugin)
-travel = SearchFilters(plugins=["travel_plugin"], record_types=["interest", "dest_info"])
+travel = SearchFilters(plugins=["travel"], record_types=["interest", "dest_info"])
 records = await find_by_meaning(storage, vector, limit=10, filters=travel)
 
 # Query across all plugins (no filters)
@@ -1186,7 +1187,7 @@ A segment with a URI of its own gives its own `local_payload`, if it has one and
 
 An `id` and a `uri` are unique only within a tenant, so pass a result's `tenant_id` on to `get_full_document`, `get_document_segments`, `provide_feedback` or `list_feedback`. The two feedback tools require it, because the same `id` can be another document in another tenant. The other two use the default tenant when none is given.
 
-If your own tool searches, `search_tenants` from `team_mind_mcp.search` does the same, and returns what `semantic_search` shows:
+If your own tool searches, `search_tenants` from `team_mind_mcp.search` does the same, and returns what `semantic_search` shows. There, `score` is the distance and `usage_score` is the record's score:
 
 ```python
 found = await search_tenants(
@@ -1206,7 +1207,7 @@ found = await ask_tenants(
     lambda records: records.find_best_rated(limit=limit),
     arguments.get("tenant_ids"),
 )
-found.sort(key=lambda each: each[1].score_left, reverse=True)
+found.sort(key=lambda each: each.record.score_left, reverse=True)
 ```
 
 A tenant whose data can't be read is left out with a warning in the log, if another tenant has results. If nothing was found and a tenant couldn't be read, the call is an error.

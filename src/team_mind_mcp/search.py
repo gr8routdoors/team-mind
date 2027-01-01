@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, TypeVar
+from typing import Any, Generic, NamedTuple, TypeVar
 
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.json_types import JsonObject, JsonSchema
@@ -53,6 +53,13 @@ METADATA_FILTERS_OPTION: JsonSchema = {
 # --- Searching several tenants ---
 
 
+class FromTenant(NamedTuple, Generic[T]):
+    """Something that was found, with the tenant that has it."""
+
+    tenant_id: str
+    record: T
+
+
 async def search_tenants(
     tenants: TenantStorageManager,
     query: str | None,
@@ -95,7 +102,7 @@ async def _search_by_score(
         lambda records: records.find_best_rated(limit=limit, filters=filters),
         tenant_ids,
     )
-    found.sort(key=lambda each: each[1].score_left, reverse=True)
+    found.sort(key=lambda each: each.record.score_left, reverse=True)
     return [_show_rated(tenant_id, record) for tenant_id, record in found[:limit]]
 
 
@@ -123,7 +130,7 @@ async def _search_by_meaning(
             "`team-mind-mcp reindex` once to rebuild it. Until then, records can "
             "only be ranked by their score."
         )
-    found.sort(key=lambda each: rank_by_meaning(each[1]))
+    found.sort(key=lambda each: rank_by_meaning(each.record))
     return [_show_near(tenant_id, record) for tenant_id, record in found[:limit]]
 
 
@@ -131,7 +138,7 @@ async def ask_tenants(
     tenants: TenantStorageManager,
     question: Callable[[RecordStore], Awaitable[Sequence[T]]],
     tenant_ids: list[str] | None = None,
-) -> list[tuple[str, T]]:
+) -> list[FromTenant[T]]:
     """Ask the same of several tenants' records, and put the answers together.
 
     Args:
@@ -142,6 +149,7 @@ async def ask_tenants(
 
     Returns:
         Each thing that was found with its tenant's id, one tenant after the other.
+        A tenant's records stay open until it has answered.
 
     Raises:
         Exception: Whatever went wrong with a tenant, if nothing was found. A tenant
@@ -150,19 +158,20 @@ async def ask_tenants(
     if tenant_ids is None:
         tenant_ids = [tenant["tenant_id"] for tenant in tenants.list_tenants()]
 
-    answers: list[tuple[str, T]] = []
+    answers: list[FromTenant[T]] = []
     failures: list[Exception] = []
     for tenant_id in dict.fromkeys(tenant_ids):
         if not tenants.has_tenant(tenant_id):
             logger.warning("There is no tenant %r to query", tenant_id)
             continue
         try:
-            found = await question(tenants.get_adapter(tenant_id))
+            with tenants.keep_open(tenant_id) as records:
+                found = await question(records)
         except Exception as error:
             logger.warning("Tenant %r could not be queried: %s", tenant_id, error)
             failures.append(error)
             continue
-        answers += [(tenant_id, each) for each in found]
+        answers += [FromTenant(tenant_id, each) for each in found]
     if failures and not answers:
         raise failures[0]
     return answers

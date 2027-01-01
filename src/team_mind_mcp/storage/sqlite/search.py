@@ -17,7 +17,7 @@ _FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
 # A record without a weight counts as one that was made just now.
 _AGE_IN_DAYS = "(JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))"
 
-# The formula of ``scoring.score_left``, for a ranking of more records than are read.
+# The formula of ``scoring.score_left``, so that SQLite can sort all the records.
 _SCORE_LEFT = f"""
     w.usage_score * CASE WHEN w.decay_half_life_days > 0
     THEN POWER(0.5, {_AGE_IN_DAYS} / w.decay_half_life_days)
