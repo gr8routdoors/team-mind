@@ -7,7 +7,7 @@ from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.registry import PluginRegistry
 
 
-class DoctypeDiscoveryPlugin(ToolProvider):
+class RecordTypeDiscoveryPlugin(ToolProvider):
     """Exposes the record type catalog as an MCP tool for AI client discovery."""
 
     def __init__(self, registry: PluginRegistry):

@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 import anyio
 from mcp.server.stdio import stdio_server
 
-from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
+from team_mind_mcp.discovery import RecordTypeDiscoveryPlugin
 from team_mind_mcp.embedding import ModelNotAvailableError
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.file_uris import files_in, path_from_uri
@@ -145,7 +145,7 @@ async def run_server(db_path: Path) -> int:
     for plugin in (
         DocumentRetrievalPlugin(tenant_manager, registry),
         IngestionPlugin(registry, tenant_manager=tenant_manager),
-        DoctypeDiscoveryPlugin(registry),
+        RecordTypeDiscoveryPlugin(registry),
         FeedbackPlugin(tenant_manager),
         LifecyclePlugin(registry, tenant_manager),
         TenantPlugin(tenant_manager),

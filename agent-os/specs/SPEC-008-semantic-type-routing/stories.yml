@@ -63,7 +63,7 @@ stories:
     name: EventFilter Semantic Type Support
     description: >
       Add semantic_types field to EventFilter. Observers can filter by
-      semantic type alongside plugins and doctypes. Pipeline Phase 2
+      semantic type alongside plugins and record types. Pipeline Phase 2
       applies semantic type filtering.
     status: passing
     verified_by:

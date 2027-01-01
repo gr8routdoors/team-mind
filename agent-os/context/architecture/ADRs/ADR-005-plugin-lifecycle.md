@@ -149,4 +149,4 @@ Automatically discover plugins by scanning a `plugins/` directory.
 ### Neutral
 
 - Core plugins (Markdown, Retrieval, Ingestion, Discovery, Feedback, Lifecycle, Tenant) remain hardcoded in `cli.py`. The persistence table is for dynamically-added plugins, and for the Markdown plugin once it was unregistered. The other core plugins are back after a restart, because Team Mind can't be managed without them.
-- The `EventFilter` model mirrors the existing filter patterns in `StorageAdapter` and `DoctypeDiscoveryPlugin` — consistent API design.
+- The `EventFilter` model mirrors the existing filter patterns in `StorageAdapter` and `RecordTypeDiscoveryPlugin` — consistent API design.

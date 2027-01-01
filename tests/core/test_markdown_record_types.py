@@ -1,5 +1,5 @@
 """
-SPEC-002 / STORY-006: Migrate Existing Plugins to Doctypes
+SPEC-002 / STORY-006: Migrate Existing Plugins to Record Types
 SPEC-009 / STORY-004: MarkdownPlugin
 """
 
@@ -15,7 +15,7 @@ from team_mind_mcp.storage import StorageAdapter
 
 
 def test_markdown_declares_a_source_and_its_chunks(markdown: MarkdownPlugin) -> None:
-    """AC-001: MarkdownPlugin Declares Doctype"""
+    """AC-001: MarkdownPlugin Declares Record Type"""
     # Given the Markdown plugin
     # When its record types are read
     source, chunk = markdown.record_types
@@ -35,7 +35,7 @@ async def test_records_say_which_plugin_and_type_they_are_of(
     page: Path,
 ) -> None:
     """
-    AC-002: MarkdownPlugin Passes Plugin and Doctype on Save
+    AC-002: MarkdownPlugin Passes Plugin and Record Type on Save
     AC-005: Results Include Plugin and Record Type
     """
     # Given a Markdown file
@@ -88,7 +88,7 @@ async def test_a_search_can_be_limited_to_plugins_and_record_types(
     expected: set[str],
 ) -> None:
     """
-    AC-003: Semantic Search Accepts Plugin and Doctype Filters
+    AC-003: Semantic Search Accepts Plugin and Record Type Filters
     AC-004: Semantic Search Multi-Value Filters
     """
     # Given records of three plugins and two types

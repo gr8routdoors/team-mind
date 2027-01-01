@@ -10,7 +10,7 @@
 | AC-002 | No Weights Equals Baseline | Edge case |
 | AC-003 | Decay Reduces Effective Score Over Time | Happy path |
 | AC-004 | No Decay Means Full Score | Edge case |
-| AC-005 | Plugin and Doctype Filters Still Work | Integration |
+| AC-005 | Plugin and Record Type Filters Still Work | Integration |
 
 ---
 
@@ -46,8 +46,8 @@
 
 ---
 
-### AC-005: Plugin and Doctype Filters Still Work
+### AC-005: Plugin and Record Type Filters Still Work
 
-**Given** documents with weights across multiple plugins and doctypes
-**When** `retrieve_by_vector_similarity` is called with `plugins` and `doctypes` filters
+**Given** documents with weights across multiple plugins and record types
+**When** `retrieve_by_vector_similarity` is called with `plugins` and `record_types` filters
 **Then** filtering works correctly alongside composite scoring

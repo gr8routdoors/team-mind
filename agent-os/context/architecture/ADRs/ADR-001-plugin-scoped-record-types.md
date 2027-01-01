@@ -95,7 +95,7 @@ MCP tools would accept a single string filter, not lists.
 ### Neutral
 
 - No migration needed for existing databases in production — there are none yet (pre-release).
-- The `DoctypeDiscoveryPlugin` adds one more plugin to the registry, but it's lightweight (catalog lookup only, no storage).
+- The `RecordTypeDiscoveryPlugin` adds one more plugin to the registry, but it's lightweight (catalog lookup only, no storage).
 
 ## Implementation
 
@@ -107,4 +107,4 @@ See SPEC-002 for full stories and acceptance criteria. Key files affected:
 | `registry.py` | Catalog methods on `PluginRegistry` |
 | `storage.py` | `plugin`/`record_type` columns, indexes, updated `save_payload` and `retrieve_by_vector_similarity` signatures |
 | `markdown.py` | Declare `markdown_chunk` record type, pass plugin/record type on save, accept filters on `semantic_search` |
-| New: `discovery.py` | `DoctypeDiscoveryPlugin` exposing `list_record_types` MCP tool |
+| New: `discovery.py` | `RecordTypeDiscoveryPlugin` exposing `list_record_types` MCP tool |

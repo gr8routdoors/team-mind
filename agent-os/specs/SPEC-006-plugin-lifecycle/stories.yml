@@ -5,7 +5,7 @@ stories:
   STORY-001:
     name: EventFilter Data Model
     description: >
-      Define EventFilter dataclass with optional plugins and doctypes lists.
+      Define EventFilter dataclass with optional plugins and record types lists.
       Add event_filter property to IngestObserver (default None = fire hose).
     status: passing
     verified_by:

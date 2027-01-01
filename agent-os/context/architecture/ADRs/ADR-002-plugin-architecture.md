@@ -31,7 +31,7 @@ Plugins can implement any combination of interfaces:
 
 | Pattern | Example | Use Case |
 |---------|---------|----------|
-| ToolProvider only | `DocumentRetrievalPlugin`, `IngestionPlugin`, `DoctypeDiscoveryPlugin` | Exposes query/action tools without participating in ingestion |
+| ToolProvider only | `DocumentRetrievalPlugin`, `IngestionPlugin`, `RecordTypeDiscoveryPlugin` | Exposes query/action tools without participating in ingestion |
 | IngestProcessor only | *(future)* Silent metrics collector | Processes documents during ingestion without exposing tools |
 | IngestObserver only | *(future)* Audit plugin, notification plugin | Reacts to completed ingestion events without processing or exposing tools |
 | ToolProvider + IngestProcessor | `MarkdownPlugin` | Ingests documents AND exposes search tools |
@@ -221,7 +221,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `MarkdownPlugin` | ToolProvider + IngestProcessor | `semantic_search` | Vectorizes markdown chunks, exposes semantic search |
 | `DocumentRetrievalPlugin` | ToolProvider | `get_full_document`, `get_document_segments`, `retrieve_documents` | Fetches the full content of ingested documents; lists a document's segments and their combined score; weight-ranked retrieval |
 | `IngestionPlugin` | ToolProvider | `ingest_documents`, `submit_structured` | Exposes the ingestion pipeline as MCP tools; routes to correct tenant shard |
-| `DoctypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
+| `RecordTypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
 | `FeedbackPlugin` | ToolProvider | `provide_feedback`, `list_feedback` | Relevance feedback signals for weighting, and the reasons given with them; both require `tenant_id` (shard-scoped `doc_id`) |
 | `LifecyclePlugin` | ToolProvider | `register_plugin`, `unregister_plugin`, `list_plugins` | Runtime plugin management; operates on `system.sqlite` |
 | `TenantPlugin` | ToolProvider | `register_tenant`, `list_tenants` | Tenant lifecycle management via `TenantStorageManager` |
@@ -242,7 +242,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `src/team_mind_mcp/markdown.py` | `MarkdownPlugin` (ToolProvider + IngestProcessor); uses `bundle.storage` in `process_bundle` |
 | `src/team_mind_mcp/retrieval.py` | `DocumentRetrievalPlugin` (ToolProvider only) |
 | `src/team_mind_mcp/ingestion_plugin.py` | `IngestionPlugin` (ToolProvider only); passes `tenant_id` to pipeline |
-| `src/team_mind_mcp/discovery.py` | `DoctypeDiscoveryPlugin` (ToolProvider only) |
+| `src/team_mind_mcp/discovery.py` | `RecordTypeDiscoveryPlugin` (ToolProvider only) |
 | `src/team_mind_mcp/feedback.py` | `FeedbackPlugin` (ToolProvider only); accepts `tenant_id`, resolves adapter via `TenantStorageManager` |
 | `src/team_mind_mcp/tenant_plugin.py` | `TenantPlugin` (ToolProvider only); `register_tenant`, `list_tenants` |
 | `src/team_mind_mcp/cli.py` | CLI entry point, wires everything together; uses `TenantStorageManager` exclusively |

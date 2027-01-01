@@ -33,5 +33,5 @@
 - The line "Rename doctype → record_type (Phase B, separate spec)" updated to note that Phase B is SPEC-009.
 
 ### AC-008: No remaining stale doctype references in docs
-- No documentation files use `doctype` as a current identifier. The class name `DoctypeDiscoveryPlugin` stays.
+- No documentation files use `doctype` as a current identifier. The class name `DoctypeDiscoveryPlugin` was left alone, and was changed to `RecordTypeDiscoveryPlugin` in the later quality milestone.
 - The old name is fine as history: where the rename is told, and in the acceptance criteria and story texts of specs written before it.

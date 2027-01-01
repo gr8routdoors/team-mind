@@ -29,13 +29,13 @@
 
 ### AC-003: lookup_existing_docs Returns Matches
 
-**Given** two documents with URI `"file:///doc.md"`, plugin `"p"`, doctype `"t"`
+**Given** two documents with URI `"file:///doc.md"`, plugin `"p"`, record type `"t"`
 **When** `lookup_existing_docs("file:///doc.md", "p", "t")` is called
 **Then** it returns a list of dicts with `id`, `content_hash`, and `plugin_version` for both docs
 
 ### AC-004: lookup_existing_docs Returns Empty for No Match
 
-**Given** no documents matching the URI+plugin+doctype
+**Given** no documents matching the URI+plugin+record type
 **When** `lookup_existing_docs` is called
 **Then** an empty list is returned
 
@@ -49,4 +49,4 @@
 
 **Given** a freshly initialized StorageAdapter
 **When** indexes are inspected
-**Then** an index on `(uri, plugin, doctype)` exists for efficient URI lookups
+**Then** an index on `(uri, plugin, record_type)` exists for efficient URI lookups

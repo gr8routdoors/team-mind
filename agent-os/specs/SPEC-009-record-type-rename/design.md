@@ -2,7 +2,7 @@
 
 ## Overview
 
-Purely mechanical rename completing the three-type model from ADR-007. No new behavior is introduced. Every `doctype` identifier becomes `record_type` (singular) or `record_types` (plural list fields), except the class name `DoctypeDiscoveryPlugin`.
+Purely mechanical rename completing the three-type model from ADR-007. No new behavior is introduced. Every `doctype` identifier becomes `record_type` (singular) or `record_types` (plural list fields), except the class name `DoctypeDiscoveryPlugin`, which became `RecordTypeDiscoveryPlugin` later, in the quality milestone.
 
 ## Rename Map
 
