@@ -4,14 +4,19 @@ Roadmap item: structured ingestion contracts.
 """
 
 import json
+from pathlib import Path
+
+from installation import JsonObject, TeamMind
 
 
-def entry(uri: str, text: object = "Today") -> dict:
+def entry(uri: str, text: object = "Today") -> JsonObject:
     """A journal record; any text that is not a string breaks its schema."""
     return {"record_type": "journal_entry", "uri": uri, "payload": {"text": text}}
 
 
-async def test_a_record_is_stored_found_and_read_back_whole(team_mind):
+async def test_a_record_is_stored_found_and_read_back_whole(
+    team_mind: TeamMind,
+) -> None:
     # Given a plugin that declares the record type
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
@@ -28,7 +33,7 @@ async def test_a_record_is_stored_found_and_read_back_whole(team_mind):
         assert whole["parent"]["metadata"] == record["payload"]
 
 
-async def test_sending_a_record_again_updates_it(team_mind):
+async def test_sending_a_record_again_updates_it(team_mind: TeamMind) -> None:
     # Given a stored record that someone has rated
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
@@ -45,7 +50,7 @@ async def test_sending_a_record_again_updates_it(team_mind):
         assert (after["id"], after["usage_score"]) == (before["id"], 4)
 
 
-async def test_an_invalid_record_does_not_stop_the_others(team_mind):
+async def test_an_invalid_record_does_not_stop_the_others(team_mind: TeamMind) -> None:
     # Given one valid record and one that breaks the schema
     async with team_mind.server() as client:
         await client.add_plugin("Journal")
@@ -60,7 +65,9 @@ async def test_an_invalid_record_does_not_stop_the_others(team_mind):
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 
-async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
+async def test_a_record_with_no_address_does_not_stop_the_others(
+    team_mind: TeamMind,
+) -> None:
     # Given one complete record, one with no address, and one that is plain text
     nameless = {"record_type": "journal_entry", "payload": {"text": "Lost"}}
     async with team_mind.server() as client:
@@ -78,7 +85,9 @@ async def test_a_record_with_no_address_does_not_stop_the_others(team_mind):
         assert [r["uri"] for r in await client.search("Today")] == ["journal://good"]
 
 
-async def test_a_record_about_a_file_has_one_address(team_mind, notes, tmp_path):
+async def test_a_record_about_a_file_has_one_address(
+    team_mind: TeamMind, notes: Path, tmp_path: Path
+) -> None:
     # Given a file with a space in its name, and a linked folder that leads to it
     page = notes / "my notes.md"
     page.write_text("Elsewhere")
@@ -101,7 +110,9 @@ async def test_a_record_about_a_file_has_one_address(team_mind, notes, tmp_path)
     assert (found["uri"], found["metadata"]["text"]) == (page.as_uri(), "Entry 2")
 
 
-async def test_a_record_is_read_from_the_stored_copy(team_mind, notes, website):
+async def test_a_record_is_read_from_the_stored_copy(
+    team_mind: TeamMind, notes: Path, website: tuple[Path, str]
+) -> None:
     # Given records saved under addresses that lead to nothing or to other text
     _, address = website
     page = notes / "other.md"
@@ -118,7 +129,7 @@ async def test_a_record_is_read_from_the_stored_copy(team_mind, notes, website):
             assert whole["parent"]["metadata"] == {"text": "Today"}
 
 
-async def test_records_that_share_an_address_all_read_back(team_mind):
+async def test_records_that_share_an_address_all_read_back(team_mind: TeamMind) -> None:
     # Given two plugins that each saved something under one address
     async with team_mind.server() as client:
         await client.add_plugin("Journal")

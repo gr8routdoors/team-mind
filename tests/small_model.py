@@ -8,7 +8,7 @@ the real code around the model.
 from pathlib import Path
 
 import numpy as np
-from onnx import TensorProto, helper, numpy_helper, save
+from onnx import TensorProto, helper, numpy_helper
 from tokenizers import Tokenizer, models
 
 LONGEST_TEXT = 384
@@ -58,4 +58,4 @@ def make_small_model(folder: Path) -> None:
     (folder / "onnx").mkdir()
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
     model.ir_version = 8  # What that version of the operators belongs to.
-    save(model, str(folder / "onnx" / "model.onnx"))
+    (folder / "onnx" / "model.onnx").write_bytes(model.SerializeToString())

@@ -8,7 +8,7 @@ others (ADR-011, section 5).
 import asyncio
 import sqlite3
 import time
-from typing import Any
+from typing import Any, TypeAlias
 
 import pytest
 from stand_ins import StandInObserver, StandInToolProvider, open_record_type
@@ -16,7 +16,12 @@ from stored import read_record, read_records
 from tool_calls import ask, ask_for_text
 
 from team_mind_mcp.embedding import embed_text
-from team_mind_mcp.ingestion import IngestionEvent, IngestionPipeline
+from team_mind_mcp.ingestion import (
+    IngestionEvent,
+    IngestionPipeline,
+    RefusedRecord,
+    WrittenRecord,
+)
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import EventFilter, PluginRegistry, RecordTypeSpec
@@ -63,8 +68,24 @@ def stored_uris(storage: StorageAdapter) -> list[str]:
     return [record.uri for record in read_records(storage)]
 
 
-def statuses(results: list[dict[str, Any]]) -> list[str]:
+# The answer for each record of a batch.
+Results: TypeAlias = list[WrittenRecord | RefusedRecord]
+
+
+def statuses(results: Results) -> list[str]:
     return [result["status"] for result in results]
+
+
+def written_id(result: WrittenRecord | RefusedRecord) -> int:
+    """The id of a submitted record, which has to be written."""
+    assert result["status"] == "written"
+    return result["doc_id"]
+
+
+def errors_of(result: WrittenRecord | RefusedRecord) -> list[str]:
+    """What is wrong with a submitted record, which has to be refused."""
+    assert result["status"] == "error"
+    return result["errors"]
 
 
 # --- Writing records ---
@@ -120,9 +141,9 @@ async def test_submitting_a_uri_again_updates_its_record(
     [second] = await pipeline.ingest_structured([changed])
 
     # Then that record is updated, and there is no other
-    assert second["doc_id"] == first["doc_id"]
+    assert written_id(second) == written_id(first)
     assert stored_uris(storage) == ["service://a"]
-    assert read_record(storage, first["doc_id"]).metadata == changed["payload"]
+    assert read_record(storage, written_id(first)).metadata == changed["payload"]
 
 
 async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
@@ -193,7 +214,7 @@ async def test_an_invalid_record_does_not_hold_up_the_others(
     assert stored_uris(storage) == ["service://a", "service://c"]
 
     # And the answer says what is wrong with it
-    assert results[1]["errors"] == ["'summary' is a required property"]
+    assert errors_of(results[1]) == ["'summary' is a required property"]
 
 
 @pytest.mark.parametrize("record_type", ["nobodys_type", "internal_type"])
@@ -213,8 +234,7 @@ async def test_a_type_that_is_not_submittable_is_refused(
     [result] = await pipeline.ingest_structured([record])
 
     # Then it is refused and nothing is written
-    assert result["status"] == "error"
-    assert result["errors"] == [f"Record type '{record_type}' is not submittable."]
+    assert errors_of(result) == [f"Record type '{record_type}' is not submittable."]
     assert read_records(storage) == []
 
 
@@ -289,7 +309,7 @@ async def test_a_malformed_record_is_reported_beside_its_valid_sibling(
 
     # Then the malformed one is refused for what is wrong with it
     assert statuses(results) == ["error", "written"]
-    [error] = results[0]["errors"]
+    [error] = errors_of(results[0])
     assert complaint in error
 
     # And only the valid one is written
@@ -317,7 +337,7 @@ async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
 
     # Then only that one is an error
     assert statuses(results) == ["written", "error"]
-    assert "missing" in results[1]["errors"][0]
+    assert "missing" in errors_of(results[1])[0]
     assert stored_uris(storage) == ["service://a"]
 
 
@@ -344,7 +364,7 @@ async def test_observers_hear_of_the_record_types_they_filter_for(
         plugin="catalog",
         record_type="service_profile",
         uris=["service://a"],
-        doc_ids=[result["doc_id"]],
+        doc_ids=[written_id(result)],
     )
     assert matching.calls == [[written]]
     assert other.calls == []
@@ -374,7 +394,7 @@ async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
 
     # Then only the second is an error, and it says why
     assert statuses(results) == ["written", "error", "written"]
-    assert "database is locked" in results[1]["errors"][0]
+    assert "database is locked" in errors_of(results[1])[0]
     assert stored_uris(storage) == ["service://a", "service://c"]
 
     # And the observer hears of the two that were written

@@ -67,7 +67,9 @@ class Journal(ToolProvider):
             )
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> list[TextContent]:
         del name, arguments
         rows = self._storage.get_adapter("default").retrieve_by_weight(
             limit=100, record_types=["journal_entry"]
@@ -134,9 +136,9 @@ class FileNames(IngestProcessor):
             )
         ]
 
-    async def process_bundle(self, bundle: IngestionBundle) -> list[Any]:
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         [spec] = self.record_types
-        events = []
+        events: list[IngestionEvent] = []
         for uri in bundle.uris:
             doc_id = write_record(
                 bundle.storage,
@@ -164,6 +166,6 @@ class AlwaysFails(IngestProcessor):
     def name(self) -> str:
         return "always_fails"
 
-    async def process_bundle(self, bundle: IngestionBundle) -> list[Any]:
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         del bundle
         raise RuntimeError("this plugin is broken")

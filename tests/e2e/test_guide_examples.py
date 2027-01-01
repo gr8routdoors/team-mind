@@ -10,10 +10,13 @@ Roadmap item: plugin developer guide.
 import os
 import re
 import textwrap
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any, TypeAlias
 
 import pytest
+from installation import Client, TeamMind
 
 GUIDE = Path(__file__).parents[2] / (
     "agent-os/context/architecture/plugin-developer-guide.md"
@@ -109,19 +112,28 @@ def all_examples(text: str | None = None) -> list[str]:
 
 
 @pytest.fixture
-def log(tmp_path) -> Path:
+def log(tmp_path: Path) -> Path:
     path = tmp_path / "audits.txt"
     path.touch()
     return path
 
 
+def audits(log: Path) -> str:
+    """What the finished audit example wrote down."""
+    return log.read_text()
+
+
+# Takes an example and the name of its plugin, and returns an installation with it.
+AddExample: TypeAlias = Callable[[str, str], TeamMind]
+
+
 @pytest.fixture
-def add_example(team_mind, tmp_path, log):
+def add_example(team_mind: TeamMind, tmp_path: Path, log: Path) -> AddExample:
     """Put an example in the module ``guide_example``, which the server can import."""
     folder = tmp_path / "guide"
     folder.mkdir()
 
-    def add(code: str, plugin: str):
+    def add(code: str, plugin: str) -> TeamMind:
         readers_part = READERS_PART.format(plugin=plugin, log=str(log))
         (folder / "guide_example.py").write_text(code + readers_part)
         python_path = os.pathsep.join([str(folder), team_mind.env["PYTHONPATH"]])
@@ -130,7 +142,7 @@ def add_example(team_mind, tmp_path, log):
     return add
 
 
-async def register(client, **options) -> None:
+async def register(client: Client, **options: Any) -> None:
     """Add the finished example to the running server."""
     reply = await client.call(
         "register_plugin", module_path="guide_example.Finished", **options
@@ -138,7 +150,7 @@ async def register(client, **options) -> None:
     assert not reply.is_error, reply.text
 
 
-def test_every_python_example_is_valid_python():
+def test_every_python_example_is_valid_python() -> None:
     # Given every Python example in the guide
     code = all_examples()
     assert len(code) > 20
@@ -150,7 +162,7 @@ def test_every_python_example_is_valid_python():
         compile(method + "\n    pass", "guide", "exec")
 
 
-async def test_the_tool_example_answers_calls(add_example):
+async def test_the_tool_example_answers_calls(add_example: AddExample) -> None:
     # Given the example of a plugin with a tool
     [code, _judged_by_item] = examples("ToolProvider")
     team_mind = add_example(code, "MyPlugin")
@@ -166,7 +178,9 @@ async def test_the_tool_example_answers_calls(add_example):
         assert "my_data_type" in listed.text
 
 
-async def test_the_storage_example_reads_what_is_stored(add_example, notes):
+async def test_the_storage_example_reads_what_is_stored(
+    add_example: AddExample, notes: Path
+) -> None:
     # Given the example of a tool that keeps the storage, finished with a reply
     [code] = [each for each in all_examples() if "class MyToolPlugin" in each]
     code = f"{TOOL_IMPORTS}{code}".replace("        ...\n", TOOL_REPLY)
@@ -184,7 +198,9 @@ async def test_the_storage_example_reads_what_is_stored(add_example, notes):
         assert reply.text == "Rotate the keys"
 
 
-async def test_the_processor_example_stores_files(add_example, notes):
+async def test_the_processor_example_stores_files(
+    add_example: AddExample, notes: Path
+) -> None:
     # Given the example of a processor, and a file for it
     [code] = examples("IngestProcessor")
     team_mind = add_example(code, "MyIngestionPlugin")
@@ -217,7 +233,9 @@ async def test_the_processor_example_stores_files(add_example, notes):
         }
 
 
-async def test_the_reliability_example_seeds_the_score(add_example, notes):
+async def test_the_reliability_example_seeds_the_score(
+    add_example: AddExample, notes: Path
+) -> None:
     # Given the example of a processor that declares a reliability
     [code] = examples("How to implement it in your plugin")
     team_mind = add_example(code, "MyPlugin")
@@ -241,8 +259,13 @@ async def test_the_reliability_example_seeds_the_score(add_example, notes):
     ("semantic_type", "is_heard"), [("architecture_docs", True), ("recipes", False)]
 )
 async def test_the_filter_example_hears_only_its_events(
-    add_example, notes, log, semantic_type, is_heard
-):
+    add_example: AddExample,
+    notes: Path,
+    log: Path,
+    semantic_type: str,
+    *,
+    is_heard: bool,
+) -> None:
     # Given the example of an observer with an event filter
     [code] = examples("Event subscriptions for observers")
     team_mind = add_example(code, "AuditPlugin")
@@ -255,10 +278,12 @@ async def test_the_filter_example_hears_only_its_events(
         await client.ingest(notes / "keys.md", semantic_types=[semantic_type])
 
     # Then the observer acts only on the type that it asks for
-    assert ("keys.md" in log.read_text()) == is_heard
+    assert ("keys.md" in audits(log)) == is_heard
 
 
-async def test_the_segment_examples_keep_feedback_through_an_edit(add_example, notes):
+async def test_the_segment_examples_keep_feedback_through_an_edit(
+    add_example: AddExample, notes: Path
+) -> None:
     # Given a plugin put together from the guide's examples for segments
     [write_source] = examples("Creating parents and segments")
     [keep_feedback] = examples("Keeping feedback when segments are replaced")

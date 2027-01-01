@@ -9,8 +9,8 @@ SPEC-011 / STORY-004: Parent ID in Search Results
 SPEC-012 / STORY-002: Save a Record without a Vector
 """
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Sequence
+from typing import Any, TypeAlias
 
 import pytest
 from stored import (
@@ -22,23 +22,23 @@ from stored import (
     vector,
 )
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import SearchHit, SimilarityHit, StorageAdapter, WeightHit
 
-Search = Callable[..., list[dict[str, Any]]]
+Search: TypeAlias = Callable[..., Sequence[SearchHit]]
 
 
-def by_closeness(storage: StorageAdapter, **options: Any) -> list[dict[str, Any]]:
+def by_closeness(storage: StorageAdapter, **options: Any) -> list[SimilarityHit]:
     return storage.retrieve_by_vector_similarity(ANY_VECTOR, **options)
 
 
-def by_score(storage: StorageAdapter, **options: Any) -> list[dict[str, Any]]:
+def by_score(storage: StorageAdapter, **options: Any) -> list[WeightHit]:
     return storage.retrieve_by_weight(**options)
 
 
 both_ways = pytest.mark.parametrize("search", [by_closeness, by_score])
 
 
-def uris(found: list[dict[str, Any]]) -> list[str]:
+def uris(found: Sequence[SearchHit]) -> list[str]:
     return [record["uri"] for record in found]
 
 
