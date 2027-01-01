@@ -26,8 +26,7 @@ def add_document(
     [doc_id] = connection.execute(
         "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
         "plugin_version, semantic_type, media_type, parent_id) "
-        "VALUES (?, ?, ?, ?, ?, COALESCE(?, '0.0.0'), COALESCE(?, ''), "
-        "COALESCE(?, ''), ?) RETURNING id",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (
             uri,
             plugin,
@@ -105,17 +104,17 @@ def change_half_life(
 
 def delete_documents(connection: sqlite3.Connection, doc_ids: Iterable[int]) -> int:
     """Delete documents with their segments, and return how many records that were."""
-    with_segments = {
-        row
+    id_rows = {
+        id_row
         for doc_id in doc_ids
-        for row in connection.execute(
+        for id_row in connection.execute(
             "SELECT id FROM documents WHERE id = ?1 OR parent_id = ?1", (doc_id,)
         )
     }
-    connection.executemany("DELETE FROM doc_weights WHERE doc_id = ?", with_segments)
-    connection.executemany("DELETE FROM vec_documents WHERE id = ?", with_segments)
-    connection.executemany("DELETE FROM documents WHERE id = ?", with_segments)
-    return len(with_segments)
+    connection.executemany("DELETE FROM doc_weights WHERE doc_id = ?", id_rows)
+    connection.executemany("DELETE FROM vec_documents WHERE id = ?", id_rows)
+    connection.executemany("DELETE FROM documents WHERE id = ?", id_rows)
+    return len(id_rows)
 
 
 def _require(connection: sqlite3.Connection, doc_id: int) -> None:

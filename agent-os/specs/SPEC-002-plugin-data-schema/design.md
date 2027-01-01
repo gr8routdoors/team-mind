@@ -91,7 +91,7 @@ CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 def save_payload(
     self, uri: str, metadata: dict, vector: list[float],
     plugin: str, record_type: str,
-    # Optional fields of the row follow: see src/team_mind_mcp/storage/records.py
+    # Optional fields of the row follow: see src/team_mind_mcp/storage/sqlite/adapter.py
 ) -> int:
 
 def retrieve_by_vector_similarity(

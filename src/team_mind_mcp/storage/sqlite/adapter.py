@@ -186,17 +186,16 @@ class StorageAdapter:
             parent_id=parent_id,
         )
         with self.transaction():
-            doc_id = self._add_record(
+            return self._add_record(
                 uri,
                 metadata,
                 plugin,
                 record_type,
                 envelope,
+                vector=vector,
                 starting_score=initial_score,
                 half_life_days=decay_half_life_days,
             )
-            vectors.put(self._connection, doc_id, vector)
-            return doc_id
 
     def save_metadata_record(
         self,
@@ -242,6 +241,7 @@ class StorageAdapter:
         record_type: str,
         envelope: Envelope,
         *,
+        vector: Sequence[float] | None = None,
         starting_score: float,
         half_life_days: float | None,
     ) -> int:
@@ -249,6 +249,8 @@ class StorageAdapter:
         doc_id = writes.add_document(
             self._connection, uri, plugin, record_type, metadata, envelope
         )
+        if vector is not None:
+            vectors.put(self._connection, doc_id, vector)
         writes.add_weight(self._connection, doc_id, starting_score, half_life_days)
         if envelope.parent_id is None:
             note_stored(self, uri, plugin)
@@ -366,7 +368,10 @@ class StorageAdapter:
             return self._delete([doc_id])
 
     def _delete(self, doc_ids: list[int]) -> int:
-        """Delete documents under one URI of one plugin, inside the caller's step."""
+        """Delete documents, inside the caller's transaction.
+
+        They are all of one plugin, under one URI.
+        """
         holders = [sent_texts.read_holder(self._connection, each) for each in doc_ids]
         count = writes.delete_documents(self._connection, doc_ids)
         text = next((each.text for each in holders if each.text is not None), None)

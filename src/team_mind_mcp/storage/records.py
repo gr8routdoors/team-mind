@@ -35,8 +35,7 @@ class SearchFilters:
 class Envelope:
     """What is stored about a record next to its metadata.
 
-    None is for what the caller doesn't say. A new record then gets the default, and
-    one that is updated keeps what it has.
+    None is for what the caller doesn't say. A record that is updated keeps that.
     """
 
     content_hash: str | None = None

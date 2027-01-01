@@ -390,7 +390,7 @@ These are corrected as part of STORY-009 alongside the new segment documentation
 ### Task 6: Aggregate Parent Scoring
 - Compute the combined score of a parent from its segments.
 - AVG of non-tombstoned children's usage_score.
-- Returns count, min, max alongside aggregate.
+- Returns the count alongside it.
 - *Stories:* STORY-006
 
 ### Task 7: Delete Operations

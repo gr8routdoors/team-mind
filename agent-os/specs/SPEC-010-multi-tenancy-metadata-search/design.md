@@ -330,7 +330,7 @@ ORDER BY weight_rank DESC
 LIMIT ?
 ```
 
-**Filters come before KNN:** The filters pick the candidates, and KNN runs on those alone (`v.id IN (SELECT ...)`), so a filtered search reaches every record that matches. `KNN_OVERFETCH_MULTIPLIER = 4` only sets how many of the nearest records are ranked for each one returned, so that a score can lift a record over nearer ones. One search finds at most 4096 records, and a larger `limit` is refused.
+**Filters come before KNN:** The filters pick the candidates, and KNN runs on those alone (`v.id IN (SELECT ...)`), so a filtered search reaches every record that matches. `_RANKED_FOR_EACH_RESULT = 4` only sets how many of the nearest records are ranked for each one returned, so that a score can lift a record over nearer ones. One search finds at most 4096 records, and a larger `limit` is refused.
 
 ### Query composition matrix
 

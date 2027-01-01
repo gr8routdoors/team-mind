@@ -15,13 +15,17 @@ _AT_SENT_TEXT = f"$.{SENT_TEXT}"
 
 @dataclass(frozen=True)
 class Holder:
-    """A document that can hold a text."""
+    """A document that can hold a text.
+
+    ``has_local_payload`` says that its plugin keeps the text itself. That is never so
+    for a segment, whose ``local_payload`` is only a part.
+    """
 
     uri: str
     plugin: str
     is_segment: bool
     text: str | None
-    has_local_payload: bool  # Its plugin keeps the text itself. Never for a segment.
+    has_local_payload: bool
 
 
 def read_holder(connection: sqlite3.Connection, doc_id: int) -> Holder:
