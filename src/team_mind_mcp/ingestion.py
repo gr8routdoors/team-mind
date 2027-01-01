@@ -525,9 +525,6 @@ class IngestionPipeline:
         if not records:
             raise ValueError("submit_structured requires at least one record.")
 
-        # The adapter is already tenant-scoped; write_record's tenant_id is the
-        # same value, passed through for signature completeness (storage
-        # tenancy is carried by the adapter, not re-resolved in write_record).
         results: list[dict[str, Any]] = []
         events: list[IngestionEvent] = []
 
