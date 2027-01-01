@@ -20,7 +20,7 @@ class InvalidTenantIdError(ValueError):
     """The tenant id can't name a folder of its own."""
 
 
-def check_new_tenant_id(tenant_id: str) -> None:
+def check_new_tenant_id(tenant_id: object) -> None:
     """Check that the id can name a folder on any system.
 
     Raises:
