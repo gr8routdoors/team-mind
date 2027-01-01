@@ -93,6 +93,13 @@ async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
     found = await ask_for_text(retrieval, "get_full_document", uri="mem://note/1")
     assert found == text
 
+    # And also once its plugin is gone, when the record comes with it
+    retrieval = DocumentRetrievalPlugin(tenants, PluginRegistry())
+    first, _record = await retrieval.call_tool(
+        "get_full_document", {"uri": "mem://note/1"}
+    )
+    assert first.text == text
+
 
 async def test_every_problem_is_named_when_nothing_can_be_stored(
     storage: StorageAdapter, ingestion: IngestionPlugin, tmp_path: Path

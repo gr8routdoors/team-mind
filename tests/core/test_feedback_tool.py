@@ -208,6 +208,14 @@ async def test_feedback_outlives_its_record(
     assert (kept["doc_id"], kept["reason"]) == (record, "wrong")
 
 
+async def test_an_address_that_nothing_is_stored_at_has_no_feedback(
+    feedback: FeedbackPlugin,
+) -> None:
+    # Given no records
+    # When the feedback on an address inside a folder is listed, then there is none
+    assert await list_feedback(feedback, "file:///notes/missing.md#part") == []
+
+
 async def test_feedback_is_found_under_the_uri_as_it_is_stored(
     storage: StorageAdapter, feedback: FeedbackPlugin
 ) -> None:
