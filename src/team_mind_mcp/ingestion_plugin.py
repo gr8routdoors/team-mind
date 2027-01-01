@@ -1,19 +1,22 @@
 import json
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.file_uris import canonical_uri, source_uri
 from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
+from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.server import PluginRegistry, ToolProvider
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import validate_record
 
-_DOCUMENT_SCHEMA = {
+_DOCUMENT_SCHEMA: JsonSchema = {
     "type": "object",
     "properties": {
         "uri": {
@@ -45,9 +48,9 @@ class _RequestedItems:
     """The items of one ``ingest_documents`` call, sorted out for the pipeline."""
 
     uris: list[str]
-    contents: dict[str, str] = field(default_factory=dict)
-    declared_media_types: dict[str, str] = field(default_factory=dict)
-    rejected: dict[str, str] = field(default_factory=dict)
+    contents: dict[str, str] = field(default_factory=dict[str, str])
+    declared_media_types: dict[str, str] = field(default_factory=dict[str, str])
+    rejected: dict[str, str] = field(default_factory=dict[str, str])
 
     def reject(self, uri: str, reason: str) -> None:
         """Leave a URI out of the ingestion, whatever was asked of it so far."""
@@ -65,7 +68,12 @@ class IngestionPlugin(ToolProvider):
         "submit_structured": {"records"},
     }
 
-    def __init__(self, registry: PluginRegistry, storage=None, tenant_manager=None):
+    def __init__(
+        self,
+        registry: PluginRegistry,
+        storage: StorageAdapter | None = None,
+        tenant_manager: TenantStorageManager | None = None,
+    ):
         self.registry = registry
         self.pipeline = IngestionPipeline(
             self.registry, storage=storage, tenant_manager=tenant_manager
@@ -160,7 +168,7 @@ class IngestionPlugin(ToolProvider):
             ),
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+    async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name == "ingest_documents":
             return await self._call_ingest_documents(arguments)
         if name == "submit_structured":
@@ -168,7 +176,7 @@ class IngestionPlugin(ToolProvider):
         raise ValueError(f"Unsupported tool: {name}")
 
     @staticmethod
-    def _normalize_documents(uris: list[str], documents: list[dict]) -> _RequestedItems:
+    def _normalize_documents(uris: list[Any], documents: list[Any]) -> _RequestedItems:
         """Fold ``uris`` (by-reference) and ``documents`` (by-value) into one form.
 
         An item that cannot be used is rejected by itself. That is one that isn't
@@ -193,7 +201,7 @@ class IngestionPlugin(ToolProvider):
             if errors:
                 items.rejected[f"item {number} of documents"] = "; ".join(errors)
                 continue
-            content = item.get("content")
+            content: str | None = item.get("content")
             if content is None:
                 uri = source_uri(item["uri"])
             else:
@@ -216,17 +224,17 @@ class IngestionPlugin(ToolProvider):
 
         return items
 
-    async def _call_ingest_documents(self, arguments: dict) -> list[TextContent]:
-        uris = arguments.get("uris") or []
-        documents = arguments.get("documents") or []
+    async def _call_ingest_documents(self, arguments: JsonObject) -> list[TextContent]:
+        uris: list[Any] = arguments.get("uris") or []
+        documents: list[Any] = arguments.get("documents") or []
         if not uris and not documents:
             raise ValueError(
                 "At least one URI or document is required for ingest_documents"
             )
 
-        semantic_types = arguments.get("semantic_types")
-        reliability_hint = arguments.get("reliability_hint")
-        tenant_id = arguments.get("tenant_id", "default")
+        semantic_types: list[str] | None = arguments.get("semantic_types")
+        reliability_hint: float | None = arguments.get("reliability_hint")
+        tenant_id: str = arguments.get("tenant_id", "default")
 
         items = self._normalize_documents(uris, documents)
         try:
@@ -249,9 +257,9 @@ class IngestionPlugin(ToolProvider):
             TextContent(type="text", text=describe_ingestion(bundle, items.rejected))
         ]
 
-    async def _call_submit_structured(self, arguments: dict) -> list[TextContent]:
-        records = arguments.get("records", [])
-        tenant_id = arguments.get("tenant_id", "default")
+    async def _call_submit_structured(self, arguments: JsonObject) -> list[TextContent]:
+        records: list[Any] = arguments.get("records", [])
+        tenant_id: str = arguments.get("tenant_id", "default")
 
         try:
             # Empty batch is rejected inside the pipeline (at least one record

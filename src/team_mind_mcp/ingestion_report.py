@@ -33,7 +33,7 @@ def describe_ingestion(
         }
     )
 
-    parts = []
+    parts: list[str] = []
     if bundle.stored_uris:
         parts.append(f"Stored {_count(bundle.stored_uris)}.")
     elif not bundle.plugin_errors:
