@@ -2,8 +2,8 @@
 STORY-000: Executable Packaging & Delivery
 """
 
-import subprocess
 import os
+import subprocess
 
 
 def test_packaging_valid_package_build():

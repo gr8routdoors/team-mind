@@ -3,9 +3,11 @@ SPEC-003 / STORY-004: Two-Phase Ingestion Pipeline
 """
 
 import asyncio
+
 import pytest
-from team_mind_mcp.server import IngestProcessor, IngestObserver, PluginRegistry
-from team_mind_mcp.ingestion import IngestionPipeline, IngestionBundle, IngestionEvent
+
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
+from team_mind_mcp.server import IngestObserver, IngestProcessor, PluginRegistry
 
 
 class _ProcessorA(IngestProcessor):

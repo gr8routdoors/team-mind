@@ -10,11 +10,12 @@ Tests for:
 
 import json
 import sqlite3
-import pytest
-from team_mind_mcp.tenant_manager import TenantStorageManager
-from team_mind_mcp.server import PluginRegistry, IngestProcessor
-from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 
+import pytest
+
+from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # ---------------------------------------------------------------------------
 # Minimal IngestProcessor fixture (no module-path loading needed)
@@ -63,6 +64,7 @@ def test_ac001_semantic_types_persisted_as_json(tmp_path):
     """AC-001: semantic_types stored as JSON in registered_plugins row."""
     # Given a plugin registering with semantic_types=["architecture_docs", "meeting_notes"]
     import os
+
     base = str(tmp_path / "mind")
     mgr = TenantStorageManager(base)
     mgr.initialize()
@@ -71,7 +73,7 @@ def test_ac001_semantic_types_persisted_as_json(tmp_path):
     mgr.save_plugin_record(
         plugin_name="arch_plugin",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
         semantic_types=["architecture_docs", "meeting_notes"],
     )
 
@@ -96,6 +98,7 @@ def test_ac002_supported_media_types_persisted_as_json(tmp_path):
     """AC-002: supported_media_types stored as JSON in registered_plugins row."""
     # Given a plugin registering with supported_media_types=["text/markdown", "text/plain"]
     import os
+
     base = str(tmp_path / "mind")
     mgr = TenantStorageManager(base)
     mgr.initialize()
@@ -104,7 +107,7 @@ def test_ac002_supported_media_types_persisted_as_json(tmp_path):
     mgr.save_plugin_record(
         plugin_name="md_plugin",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
         supported_media_types=["text/markdown", "text/plain"],
     )
 
@@ -135,7 +138,7 @@ def test_ac003_semantic_types_deserialized_on_retrieval(tmp_path):
     mgr.save_plugin_record(
         plugin_name="arch_plugin",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
         semantic_types=["architecture_docs"],
         supported_media_types=["text/markdown"],
     )
@@ -159,7 +162,7 @@ def test_ac003_null_semantic_types_returns_none(tmp_path):
     mgr.save_plugin_record(
         plugin_name="plain_plugin",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
     )
 
     records = mgr.get_enabled_plugin_records()
@@ -194,7 +197,7 @@ def test_ac003_semantic_types_passed_on_startup_recovery(tmp_path):
     storage.save_plugin_record(
         plugin_name="sample_ingest_processor",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
         semantic_types=["architecture_docs"],
     )
 
@@ -225,7 +228,7 @@ def test_ac004_update_semantic_types_in_place(tmp_path):
     mgr.save_plugin_record(
         plugin_name="arch_plugin",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
         semantic_types=["architecture_docs"],
     )
 
@@ -233,7 +236,7 @@ def test_ac004_update_semantic_types_in_place(tmp_path):
     mgr.save_plugin_record(
         plugin_name="arch_plugin",
         plugin_type="ingest_processor",
-        module_path="team_mind_mcp.test_plugins.SampleIngestProcessor",
+        module_path="loadable_plugins.SampleIngestProcessor",
         semantic_types=["architecture_docs", "design_docs"],
     )
 
@@ -307,7 +310,7 @@ async def test_register_plugin_tool_includes_semantic_types_in_result(tmp_path):
     response = await lifecycle.call_tool(
         "register_plugin",
         {
-            "module_path": "team_mind_mcp.test_plugins.SampleIngestProcessor",
+            "module_path": "loadable_plugins.SampleIngestProcessor",
             "semantic_types": ["architecture_docs", "meeting_notes"],
         },
     )
@@ -338,7 +341,7 @@ async def test_register_plugin_tool_persists_supported_media_types(tmp_path):
     await lifecycle.call_tool(
         "register_plugin",
         {
-            "module_path": "team_mind_mcp.test_plugins.SampleIngestProcessor",
+            "module_path": "loadable_plugins.SampleIngestProcessor",
             "supported_media_types": ["text/markdown", "text/plain"],
         },
     )

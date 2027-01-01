@@ -3,9 +3,10 @@ SPEC-003 / STORY-002: Rename IngestListener to IngestProcessor
 """
 
 import pytest
-from team_mind_mcp.server import IngestProcessor, PluginRegistry
+
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.markdown import MarkdownPlugin
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
 
 

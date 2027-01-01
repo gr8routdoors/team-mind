@@ -1,10 +1,10 @@
 """Tests for reliability_hint propagation through pipeline and MCP tool (SPEC-007 STORY-004)."""
 
 import pytest
-from team_mind_mcp.ingestion import IngestionPipeline, IngestionBundle, IngestionEvent
+
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.server import IngestProcessor, PluginRegistry
-
 
 # ---------------------------------------------------------------------------
 # Test helpers

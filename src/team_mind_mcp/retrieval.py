@@ -3,14 +3,14 @@ import json
 import urllib.parse
 from typing import Any
 
-from mcp.types import Tool, TextContent
+from mcp.types import TextContent, Tool
+
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, enclosing_uris
 from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
-
 
 _LIVE_SCHEMES = ("file", "http", "https")
 
@@ -229,9 +229,7 @@ class DocumentRetrievalPlugin(ToolProvider):
         texts = await self._read(address, documents)
         return [TextContent(type="text", text=text) for text in texts]
 
-    def _find_stored(
-        self, uri: str | None, tenant_id: str
-    ) -> tuple[str, list[dict]]:
+    def _find_stored(self, uri: str | None, tenant_id: str) -> tuple[str, list[dict]]:
         """Return the documents that a tenant has stored under a URI, oldest first.
 
         A segment's URI finds the document that the segment belongs to. A file URI

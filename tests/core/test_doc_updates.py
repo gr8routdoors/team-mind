@@ -3,9 +3,10 @@ Tests for score averaging, document updates, and document deletion.
 """
 
 import json
-import pytest
-from team_mind_mcp.storage import StorageAdapter
 
+import pytest
+
+from team_mind_mcp.storage import StorageAdapter
 
 # --- Score averaging (cumulative moving average) ---
 

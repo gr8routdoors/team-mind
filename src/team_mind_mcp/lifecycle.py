@@ -6,13 +6,14 @@ import logging
 from typing import Any
 
 from jsonschema import Draft202012Validator
-from mcp.types import Tool, TextContent
+from mcp.types import TextContent, Tool
+
 from team_mind_mcp.server import (
-    ToolProvider,
-    IngestProcessor,
-    IngestObserver,
-    PluginRegistry,
     EventFilter,
+    IngestObserver,
+    IngestProcessor,
+    PluginRegistry,
+    ToolProvider,
 )
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -196,9 +197,9 @@ class LifecyclePlugin(ToolProvider):
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
         if name == "register_plugin":
             return await self._register(arguments)
-        elif name == "unregister_plugin":
+        if name == "unregister_plugin":
             return await self._unregister(arguments)
-        elif name == "list_plugins":
+        if name == "list_plugins":
             return await self._list()
         raise ValueError(f"Unsupported tool: {name}")
 

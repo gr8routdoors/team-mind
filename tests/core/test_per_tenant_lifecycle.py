@@ -13,15 +13,16 @@ Verifies:
 
 import os
 import sqlite3
+
 import pytest
 
-from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.storage import StorageAdapter
-
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _tenant_db_path(base: str, tenant_id: str) -> str:
     return os.path.join(base, "tenants", tenant_id, "data.sqlite")
@@ -30,9 +31,7 @@ def _tenant_db_path(base: str, tenant_id: str) -> str:
 def _get_tables(db_path: str) -> set[str]:
     """Return all regular table names in a SQLite database."""
     with sqlite3.connect(db_path) as conn:
-        cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )
+        cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         return {row[0] for row in cursor.fetchall()}
 
 
@@ -55,6 +54,7 @@ def _has_vec_documents_table(db_path: str) -> bool:
 # ---------------------------------------------------------------------------
 # AC-1: Lazy creation — directory and data.sqlite created on first get_adapter
 # ---------------------------------------------------------------------------
+
 
 def test_tenant_dir_not_created_before_get_adapter(tmp_path):
     """Tenant directory is not created by create_tenant — only on get_adapter."""
@@ -121,6 +121,7 @@ def test_data_sqlite_not_created_for_default_before_access(tmp_path):
 # AC-2: Per-tenant schema — required tables present
 # ---------------------------------------------------------------------------
 
+
 def test_per_tenant_db_has_documents_table(tmp_path):
     """data.sqlite contains the documents table."""
     base = str(tmp_path / "mind")
@@ -166,6 +167,7 @@ def test_per_tenant_db_has_doc_weights_table(tmp_path):
 # AC-3: Per-tenant schema — registered_plugins absent
 # ---------------------------------------------------------------------------
 
+
 def test_per_tenant_db_has_no_registered_plugins_table(tmp_path):
     """data.sqlite must NOT contain the registered_plugins table."""
     base = str(tmp_path / "mind")
@@ -199,6 +201,7 @@ def test_per_tenant_db_no_registered_plugins_for_non_default_tenant(tmp_path):
 # AC-4: documents table has NO tenant_id column
 # ---------------------------------------------------------------------------
 
+
 def test_documents_table_has_no_tenant_id_column(tmp_path):
     """documents table must not have a tenant_id column — tenant is the database."""
     base = str(tmp_path / "mind")
@@ -224,8 +227,17 @@ def test_documents_table_has_expected_columns(tmp_path):
     db_path = _tenant_db_path(base, "default")
 
     columns = _get_columns(db_path, "documents")
-    expected = {"id", "uri", "plugin", "record_type", "metadata",
-                "content_hash", "plugin_version", "semantic_type", "media_type"}
+    expected = {
+        "id",
+        "uri",
+        "plugin",
+        "record_type",
+        "metadata",
+        "content_hash",
+        "plugin_version",
+        "semantic_type",
+        "media_type",
+    }
     assert expected.issubset(columns)
     mgr.close()
 
@@ -233,6 +245,7 @@ def test_documents_table_has_expected_columns(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-5: get_adapter raises ValueError for unregistered tenants
 # ---------------------------------------------------------------------------
+
 
 def test_get_adapter_raises_for_unregistered_tenant(tmp_path):
     """get_adapter raises ValueError when called with an unregistered tenant_id."""
@@ -271,6 +284,7 @@ def test_get_adapter_succeeds_after_create_tenant(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-6: Multiple tenants get isolated database files
 # ---------------------------------------------------------------------------
+
 
 def test_multiple_tenants_get_separate_db_files(tmp_path):
     """Each tenant gets its own data.sqlite at tenants/<tenant_id>/data.sqlite."""
@@ -326,7 +340,9 @@ def test_tenant_databases_are_isolated(tmp_path):
     assert bob_docs == []
 
     # Alice's shard should have the document
-    alice_docs = alice_adapter.lookup_existing_docs("file://doc.md", "test_plugin", "note")
+    alice_docs = alice_adapter.lookup_existing_docs(
+        "file://doc.md", "test_plugin", "note"
+    )
     assert len(alice_docs) == 1
     mgr.close()
 
@@ -334,6 +350,7 @@ def test_tenant_databases_are_isolated(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-7: StorageAdapter.initialize() does not create registered_plugins
 # ---------------------------------------------------------------------------
+
 
 def test_storage_adapter_initialize_no_registered_plugins_table(tmp_path):
     """StorageAdapter.initialize() must not create the registered_plugins table."""
@@ -358,9 +375,7 @@ def test_storage_adapter_initialize_creates_correct_tables(tmp_path):
     adapter.initialize()
 
     with sqlite3.connect(db_path) as conn:
-        cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )
+        cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         tables = {row[0] for row in cursor.fetchall()}
 
     assert "documents" in tables

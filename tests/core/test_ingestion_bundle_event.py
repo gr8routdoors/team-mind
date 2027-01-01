@@ -2,7 +2,6 @@
 
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 
-
 # ---------------------------------------------------------------------------
 # AC-001: IngestionBundle Has semantic_types Field
 # ---------------------------------------------------------------------------

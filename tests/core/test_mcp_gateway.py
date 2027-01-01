@@ -10,6 +10,7 @@ from mcp.types import (
     TextContent,
     Tool,
 )
+
 from team_mind_mcp.server import MCPGateway, PluginRegistry, ToolProvider
 
 

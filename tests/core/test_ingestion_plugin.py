@@ -3,8 +3,9 @@ STORY-008: Live MCP Ingestion Tool
 """
 
 import pytest
-from team_mind_mcp.server import MCPGateway
+
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.server import MCPGateway
 
 
 @pytest.mark.asyncio

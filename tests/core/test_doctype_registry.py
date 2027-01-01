@@ -3,10 +3,10 @@ SPEC-002 / STORY-004: Doctype Registry & Catalog
 """
 
 from team_mind_mcp.server import (
-    RecordTypeSpec,
-    ToolProvider,
     IngestProcessor,
     PluginRegistry,
+    RecordTypeSpec,
+    ToolProvider,
 )
 
 

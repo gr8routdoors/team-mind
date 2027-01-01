@@ -11,9 +11,10 @@ Tests for the retrieve_documents MCP tool on DocumentRetrievalPlugin:
 """
 
 import json
+from unittest.mock import patch
+
 import pytest
-from unittest.mock import MagicMock, patch
-from mcp.types import TextContent
+
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import PluginRegistry
 
@@ -59,7 +60,9 @@ async def test_default_mode_uses_vector_search(plugin, storage):
     """retrieve_documents with no query_mode defaults to 'vector' and calls
     retrieve_by_vector_similarity."""
     with patch.object(
-        storage, "retrieve_by_vector_similarity", wraps=storage.retrieve_by_vector_similarity
+        storage,
+        "retrieve_by_vector_similarity",
+        wraps=storage.retrieve_by_vector_similarity,
     ) as mock_vec:
         response = await plugin.call_tool(
             "retrieve_documents",
@@ -75,7 +78,9 @@ async def test_default_mode_uses_vector_search(plugin, storage):
 async def test_explicit_vector_mode_uses_vector_search(plugin, storage):
     """retrieve_documents with query_mode='vector' calls retrieve_by_vector_similarity."""
     with patch.object(
-        storage, "retrieve_by_vector_similarity", wraps=storage.retrieve_by_vector_similarity
+        storage,
+        "retrieve_by_vector_similarity",
+        wraps=storage.retrieve_by_vector_similarity,
     ) as mock_vec:
         response = await plugin.call_tool(
             "retrieve_documents",
@@ -95,11 +100,12 @@ async def test_explicit_vector_mode_uses_vector_search(plugin, storage):
 @pytest.mark.asyncio
 async def test_weight_mode_calls_retrieve_by_weight(plugin, storage):
     """retrieve_documents with query_mode='weight' calls retrieve_by_weight."""
-    with patch.object(
-        storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
-    ) as mock_weight, patch.object(
-        storage, "retrieve_by_vector_similarity"
-    ) as mock_vec:
+    with (
+        patch.object(
+            storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
+        ) as mock_weight,
+        patch.object(storage, "retrieve_by_vector_similarity") as mock_vec,
+    ):
         response = await plugin.call_tool(
             "retrieve_documents",
             {"query_mode": "weight"},
@@ -127,11 +133,12 @@ async def test_weight_mode_does_not_require_query_text(plugin, storage):
 @pytest.mark.asyncio
 async def test_weight_mode_ignores_query_text_if_provided(plugin, storage):
     """retrieve_documents with query_mode='weight' ignores query_text even if given."""
-    with patch.object(
-        storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
-    ) as mock_weight, patch.object(
-        storage, "retrieve_by_vector_similarity"
-    ) as mock_vec:
+    with (
+        patch.object(
+            storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
+        ) as mock_weight,
+        patch.object(storage, "retrieve_by_vector_similarity") as mock_vec,
+    ):
         response = await plugin.call_tool(
             "retrieve_documents",
             {"query_mode": "weight", "query_text": "this should be ignored"},
@@ -149,7 +156,9 @@ async def test_weight_mode_ignores_query_text_if_provided(plugin, storage):
 async def test_metadata_filters_passed_to_vector_path(plugin, storage):
     """metadata_filters are forwarded to retrieve_by_vector_similarity."""
     with patch.object(
-        storage, "retrieve_by_vector_similarity", wraps=storage.retrieve_by_vector_similarity
+        storage,
+        "retrieve_by_vector_similarity",
+        wraps=storage.retrieve_by_vector_similarity,
     ) as mock_vec:
         response = await plugin.call_tool(
             "retrieve_documents",
@@ -161,7 +170,7 @@ async def test_metadata_filters_passed_to_vector_path(plugin, storage):
         )
     call_kwargs = mock_vec.call_args
     assert call_kwargs is not None
-    kwargs = call_kwargs.kwargs if call_kwargs.kwargs else {}
+    kwargs = call_kwargs.kwargs or {}
     assert "metadata_filters" in kwargs
     assert kwargs["metadata_filters"] == {"category": "sports"}
     results = json.loads(response[0].text)
@@ -205,7 +214,7 @@ async def test_metadata_filters_passed_to_weight_path(plugin, storage):
         )
     call_kwargs = mock_weight.call_args
     assert call_kwargs is not None
-    kwargs = call_kwargs.kwargs if call_kwargs.kwargs else {}
+    kwargs = call_kwargs.kwargs or {}
     assert "metadata_filters" in kwargs
     assert kwargs["metadata_filters"] == {"category": "news"}
 

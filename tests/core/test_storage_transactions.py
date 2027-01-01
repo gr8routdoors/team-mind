@@ -45,11 +45,10 @@ def test_writes_in_a_block_are_stored_together(storage, tmp_path):
 def test_a_block_that_fails_leaves_nothing(storage, tmp_path):
     # Given a block that replaces a record and then fails
     _save(storage, "note://old")
-    with pytest.raises(RuntimeError):
-        with storage.transaction():
-            storage.delete_by_uri("note://old", "p", "note")
-            _save(storage, "note://new")
-            raise RuntimeError("stopped")
+    with pytest.raises(RuntimeError), storage.transaction():
+        storage.delete_by_uri("note://old", "p", "note")
+        _save(storage, "note://new")
+        raise RuntimeError("stopped")
 
     # Then the old record is still there, also for later writes
     _save(storage, "note://later")
@@ -60,10 +59,9 @@ def test_an_inner_block_that_fails_undoes_only_itself(storage, tmp_path):
     # Given a block that carries on after an inner one failed
     with storage.transaction():
         _save(storage, "note://1")
-        with pytest.raises(RuntimeError):
-            with storage.transaction():
-                _save(storage, "note://2")
-                raise RuntimeError("stopped")
+        with pytest.raises(RuntimeError), storage.transaction():
+            _save(storage, "note://2")
+            raise RuntimeError("stopped")
         _save(storage, "note://3")
 
     # Then only the inner block's write is missing

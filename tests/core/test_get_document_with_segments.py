@@ -3,6 +3,7 @@ SPEC-011 / STORY-005: Get Document with Segments
 """
 
 import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 DUMMY_VECTOR = [0.0] * 768

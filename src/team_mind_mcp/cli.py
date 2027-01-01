@@ -3,22 +3,22 @@ import os
 import shlex
 import sqlite3
 import sys
-
-import anyio
 from pathlib import Path, PurePath
 
-from team_mind_mcp.file_uris import files_in, path_from_uri
-from team_mind_mcp.tenant_manager import TenantStorageManager
-from team_mind_mcp.tenant_ids import InvalidTenantIdError
-from team_mind_mcp.server import MCPGateway, PluginRegistry
-from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.media_types import MEDIA_TYPE_MAP
-from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.ingestion_plugin import IngestionPlugin
+import anyio
+
 from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.feedback import FeedbackPlugin
+from team_mind_mcp.file_uris import files_in, path_from_uri
+from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
+from team_mind_mcp.markdown import MarkdownPlugin
+from team_mind_mcp.media_types import MEDIA_TYPE_MAP
 from team_mind_mcp.reliability import require_reliability
+from team_mind_mcp.retrieval import DocumentRetrievalPlugin
+from team_mind_mcp.server import MCPGateway, PluginRegistry
+from team_mind_mcp.tenant_ids import InvalidTenantIdError
+from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
@@ -390,9 +390,9 @@ def main() -> int:
 
     if args.command == "start":
         return anyio.run(run_server, db_path)
-    elif args.command == "ingest":
+    if args.command == "ingest":
         return anyio.run(run_ingest, db_path, args)
-    elif args.command == "reindex":
+    if args.command == "reindex":
         return run_reindex(db_path)
 
     return 1

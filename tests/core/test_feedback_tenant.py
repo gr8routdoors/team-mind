@@ -3,9 +3,11 @@ SPEC-010 / STORY-007: FeedbackPlugin with TenantStorageManager
 """
 
 import json
+
 import pytest
-from team_mind_mcp.tenant_manager import TenantStorageManager
+
 from team_mind_mcp.feedback import FeedbackPlugin
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 @pytest.fixture

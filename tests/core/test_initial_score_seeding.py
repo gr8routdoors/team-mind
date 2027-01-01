@@ -6,6 +6,7 @@ usage_score in doc_weights to that value, while leaving signal_count at 0.
 """
 
 import pytest
+
 from team_mind_mcp.storage import StorageAdapter
 
 

@@ -8,8 +8,8 @@ include a parent_id key in result dicts, with correct semantics:
 """
 
 import pytest
-from team_mind_mcp.storage import StorageAdapter
 
+from team_mind_mcp.storage import StorageAdapter
 
 DUMMY_VECTOR = [0.1] * 768
 DIFFERENT_VECTOR = [0.2] * 768

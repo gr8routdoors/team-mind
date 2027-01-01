@@ -7,7 +7,9 @@ per SPEC-010 / STORY-001. AC-005 and AC-006 updated accordingly.
 
 import os
 import sqlite3
+
 import sqlite_vec
+
 from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -234,7 +236,8 @@ def test_ac006_registered_plugins_idempotent_in_system_sqlite(tmp_path):
         rows = cursor.fetchall()
 
     assert len(rows) == 1
-    plugin_name, plugin_type, module_path, semantic_types, supported_media_types = rows[0]
+    [row] = rows
+    plugin_name, plugin_type, module_path, semantic_types, supported_media_types = row
     assert plugin_name == "my_plugin"
     assert plugin_type == "tool_provider"
     assert module_path == "my.module.Plugin"

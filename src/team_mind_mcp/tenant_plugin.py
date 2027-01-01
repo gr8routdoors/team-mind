@@ -1,5 +1,7 @@
 import json
-from mcp.types import Tool, TextContent
+
+from mcp.types import TextContent, Tool
+
 from team_mind_mcp.server import ToolProvider
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -53,9 +55,8 @@ class TenantPlugin(ToolProvider):
             result = {"status": "registered", "tenant_id": tenant_id}
             return [TextContent(type="text", text=json.dumps(result))]
 
-        elif name == "list_tenants":
+        if name == "list_tenants":
             tenants = self.tenant_manager.list_tenants()
             return [TextContent(type="text", text=json.dumps(tenants))]
 
-        else:
-            raise ValueError(f"Unsupported tool: {name}")
+        raise ValueError(f"Unsupported tool: {name}")

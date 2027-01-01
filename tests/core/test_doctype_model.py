@@ -3,7 +3,8 @@ SPEC-002 / STORY-001: Doctype Specification Model
 """
 
 import json
-from team_mind_mcp.server import RecordTypeSpec, ToolProvider, IngestProcessor
+
+from team_mind_mcp.server import IngestProcessor, RecordTypeSpec, ToolProvider
 
 
 class _PluginWithDoctypes(ToolProvider):

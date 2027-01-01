@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 
 import pytest
-
 from small_model import make_small_model
 
 REAL_HOME = Path.home()

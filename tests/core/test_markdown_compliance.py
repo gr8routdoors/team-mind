@@ -17,11 +17,11 @@ from contextlib import nullcontext
 import pytest
 
 from team_mind_mcp import markdown
-from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.server import PluginRegistry
-from team_mind_mcp.toolkit import write_record, RecordValidationError
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.toolkit import RecordValidationError, write_record
 
 
 @pytest.fixture

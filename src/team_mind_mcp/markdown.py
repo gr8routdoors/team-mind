@@ -8,11 +8,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from weakref import WeakValueDictionary
 
-from mcp.types import Tool, TextContent
-from team_mind_mcp.server import ToolProvider, IngestProcessor, RecordTypeSpec
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
+from mcp.types import TextContent, Tool
+
 from team_mind_mcp.embedding import content_hash, embed_in_background
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent
 from team_mind_mcp.media_types import get_media_type
 from team_mind_mcp.retrieval import (
     METADATA_FILTERS_OPTION,
@@ -20,7 +19,9 @@ from team_mind_mcp.retrieval import (
     search_tenants,
 )
 from team_mind_mcp.revisions import match_pieces
+from team_mind_mcp.server import IngestProcessor, RecordTypeSpec, ToolProvider
 from team_mind_mcp.sources import read_source
+from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     RecordValidationError,
@@ -254,9 +255,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                     self._keep_feedback(bundle.storage, old_segments, chunks, chunk_ids)
                     if uri not in bundle.contents:
                         # The pipeline does this too, but only after the last source.
-                        bundle.storage.keep_sent_text(
-                            uri, self.name, None, outdated={}
-                        )
+                        bundle.storage.keep_sent_text(uri, self.name, None, outdated={})
             except Exception as error:
                 logger.exception("'%s' could not be stored", uri)
                 bundle.failures[uri] = f"it could not be stored: {error}"

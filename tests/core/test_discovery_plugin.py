@@ -3,14 +3,16 @@ SPEC-002 / STORY-005: Doctype Discovery MCP Tool
 """
 
 import json
+
 import pytest
+
+from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 from team_mind_mcp.server import (
-    RecordTypeSpec,
-    ToolProvider,
     IngestProcessor,
     PluginRegistry,
+    RecordTypeSpec,
+    ToolProvider,
 )
-from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
 
 
 class _Alpha(ToolProvider):

@@ -3,10 +3,10 @@ STORY-008: MarkdownPlugin Media Type and Semantic Type Awareness
 """
 
 import pytest
+
+from team_mind_mcp.ingestion import IngestionBundle
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.ingestion import IngestionBundle
-
 
 # ---------------------------------------------------------------------------
 # AC-001: Declares Supported Media Types
@@ -202,6 +202,7 @@ async def test_plugin_accepts_txt_uris(tmp_path, tenants):
 def test_no_md_extension_check_in_source():
     """Verify no hardcoded .endswith('.md') in MarkdownPlugin.process_bundle."""
     import inspect
+
     from team_mind_mcp.markdown import MarkdownPlugin
 
     # Given the MarkdownPlugin processor code

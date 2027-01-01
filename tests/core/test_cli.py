@@ -3,8 +3,8 @@ BDD tests for STORY-006 and STORY-007
 CLI Configuration & Environment Variables, and Bulk Ingestion Subcommand
 """
 
-import subprocess
 import os
+import subprocess
 
 
 # Provide tests for AC-001, AC-002, AC-003 (STORY-006)

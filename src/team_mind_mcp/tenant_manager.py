@@ -143,11 +143,13 @@ class TenantStorageManager:
         )
         results = []
         for row in cursor.fetchall():
-            results.append({
-                "tenant_id": row[0],
-                "created_at": row[1],
-                "metadata": json.loads(row[2]) if row[2] else None,
-            })
+            results.append(
+                {
+                    "tenant_id": row[0],
+                    "created_at": row[1],
+                    "metadata": json.loads(row[2]) if row[2] else None,
+                }
+            )
         return results
 
     def get_adapter(self, tenant_id: str) -> StorageAdapter:

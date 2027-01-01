@@ -11,21 +11,18 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from unittest.mock import MagicMock, patch
 
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.server import RecordTypeSpec
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.server import IngestProcessor, PluginRegistry
+from team_mind_mcp.server import IngestProcessor, PluginRegistry, RecordTypeSpec
 from team_mind_mcp.tenant_manager import TenantStorageManager
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.embedding import embed_text
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def make_manager(tmp_path):
     mgr = TenantStorageManager(str(tmp_path / "mind"))
@@ -36,6 +33,7 @@ def make_manager(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-1: Single tenant — results have tenant_id injected
 # ---------------------------------------------------------------------------
+
 
 def test_single_tenant_results_have_tenant_id_injected(tmp_path):
     """query_across_tenants injects tenant_id into each result dict."""
@@ -65,6 +63,7 @@ def test_single_tenant_results_have_tenant_id_injected(tmp_path):
 # AC-2: Multiple tenants — merged and sorted by final_rank ascending
 # ---------------------------------------------------------------------------
 
+
 def test_multiple_tenants_merged_sorted_ascending_by_final_rank(tmp_path):
     """Results from multiple tenants are merged and sorted by final_rank ascending."""
     mgr = make_manager(tmp_path)
@@ -75,8 +74,7 @@ def test_multiple_tenants_merged_sorted_ascending_by_final_rank(tmp_path):
         # Use adapter identity to return different results per tenant
         if "t1" in adapter.db_path:
             return [{"id": 10, "uri": "a", "final_rank": 0.9}]
-        else:
-            return [{"id": 20, "uri": "b", "final_rank": 0.3}]
+        return [{"id": 20, "uri": "b", "final_rank": 0.3}]
 
     results = mgr.query_across_tenants(
         query_fn=query_fn,
@@ -96,6 +94,7 @@ def test_multiple_tenants_merged_sorted_ascending_by_final_rank(tmp_path):
 # AC-3: Multiple tenants — merged and sorted by weight_rank descending
 # ---------------------------------------------------------------------------
 
+
 def test_multiple_tenants_sorted_descending_by_weight_rank(tmp_path):
     """Results are sorted by weight_rank descending when sort_descending=True."""
     mgr = make_manager(tmp_path)
@@ -105,11 +104,10 @@ def test_multiple_tenants_sorted_descending_by_weight_rank(tmp_path):
     def query_fn(adapter):
         if "t1" in adapter.db_path:
             return [{"id": 1, "uri": "doc-a", "weight_rank": 2.5}]
-        else:
-            return [
-                {"id": 2, "uri": "doc-b", "weight_rank": 4.0},
-                {"id": 3, "uri": "doc-c", "weight_rank": 1.0},
-            ]
+        return [
+            {"id": 2, "uri": "doc-b", "weight_rank": 4.0},
+            {"id": 3, "uri": "doc-c", "weight_rank": 1.0},
+        ]
 
     results = mgr.query_across_tenants(
         query_fn=query_fn,
@@ -129,6 +127,7 @@ def test_multiple_tenants_sorted_descending_by_weight_rank(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-4: tenant_ids parameter limits queried tenants
 # ---------------------------------------------------------------------------
+
 
 def test_tenant_ids_limits_which_tenants_are_queried(tmp_path):
     """When tenant_ids is specified, only those tenants are queried."""
@@ -159,6 +158,7 @@ def test_tenant_ids_limits_which_tenants_are_queried(tmp_path):
 # AC-5: tenant_ids=None queries all registered tenants
 # ---------------------------------------------------------------------------
 
+
 def test_tenant_ids_none_queries_all_tenants(tmp_path):
     """When tenant_ids is None, all registered tenants are queried."""
     mgr = make_manager(tmp_path)
@@ -187,6 +187,7 @@ def test_tenant_ids_none_queries_all_tenants(tmp_path):
 # AC-6: Tenant with no matching docs contributes no results
 # ---------------------------------------------------------------------------
 
+
 def test_tenant_with_empty_results_contributes_nothing(tmp_path):
     """A tenant that returns an empty list contributes no results to the merge."""
     mgr = make_manager(tmp_path)
@@ -196,8 +197,7 @@ def test_tenant_with_empty_results_contributes_nothing(tmp_path):
     def query_fn(adapter):
         if "empty-tenant" in adapter.db_path:
             return []
-        else:
-            return [{"id": 1, "uri": "doc", "final_rank": 0.4}]
+        return [{"id": 1, "uri": "doc", "final_rank": 0.4}]
 
     results = mgr.query_across_tenants(
         query_fn=query_fn,
@@ -214,6 +214,7 @@ def test_tenant_with_empty_results_contributes_nothing(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-7: sort_descending=False puts lower values first
 # ---------------------------------------------------------------------------
+
 
 def test_sort_descending_false_puts_lower_values_first(tmp_path):
     """sort_descending=False (ascending) means lower sort_key values appear first."""
@@ -243,6 +244,7 @@ def test_sort_descending_false_puts_lower_values_first(tmp_path):
 # AC-8: sort_descending=True puts higher values first
 # ---------------------------------------------------------------------------
 
+
 def test_sort_descending_true_puts_higher_values_first(tmp_path):
     """sort_descending=True (descending) means higher sort_key values appear first."""
     mgr = make_manager(tmp_path)
@@ -270,6 +272,7 @@ def test_sort_descending_true_puts_higher_values_first(tmp_path):
 # ---------------------------------------------------------------------------
 # AC-9: Results missing sort_key go to the end
 # ---------------------------------------------------------------------------
+
 
 def test_results_missing_sort_key_go_to_end_ascending(tmp_path):
     """Results without the sort_key are placed at the end (ascending sort)."""
@@ -320,6 +323,7 @@ def test_results_missing_sort_key_go_to_end_descending(tmp_path):
 # AC-10: Tenant that fails get_adapter is skipped silently
 # ---------------------------------------------------------------------------
 
+
 def test_failed_get_adapter_tenant_is_skipped_silently(tmp_path, caplog):
     """A tenant that fails get_adapter is skipped and a warning is logged."""
     mgr = make_manager(tmp_path)
@@ -350,6 +354,7 @@ def test_failed_get_adapter_tenant_is_skipped_silently(tmp_path, caplog):
 # AC-11: tenant_id is injected into every result dict from every tenant
 # ---------------------------------------------------------------------------
 
+
 def test_tenant_id_injected_correctly_for_each_tenant(tmp_path):
     """Each result dict has the correct tenant_id for the tenant it came from."""
     mgr = make_manager(tmp_path)
@@ -359,7 +364,7 @@ def test_tenant_id_injected_correctly_for_each_tenant(tmp_path):
     def query_fn(adapter):
         if "tenant-a" in adapter.db_path:
             return [{"id": 1, "final_rank": 0.2}]
-        elif "tenant-b" in adapter.db_path:
+        if "tenant-b" in adapter.db_path:
             return [{"id": 2, "final_rank": 0.6}]
         return []
 

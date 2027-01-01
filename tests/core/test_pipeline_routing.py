@@ -6,9 +6,9 @@ and filters URIs by each processor's supported media types.
 """
 
 import pytest
-from team_mind_mcp.server import IngestProcessor, PluginRegistry
-from team_mind_mcp.ingestion import IngestionPipeline, IngestionBundle, IngestionEvent
 
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
+from team_mind_mcp.server import IngestProcessor, PluginRegistry
 
 # ---------------------------------------------------------------------------
 # Test helpers

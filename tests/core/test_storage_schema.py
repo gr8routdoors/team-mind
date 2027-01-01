@@ -7,6 +7,7 @@ from contextlib import closing
 
 import pytest
 import sqlite_vec
+
 from team_mind_mcp.storage import StorageAdapter
 
 

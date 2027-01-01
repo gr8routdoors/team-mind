@@ -3,13 +3,13 @@ SPEC-008 / STORY-002: IngestProcessor.supported_media_types + media_types module
 """
 
 import pytest
-from team_mind_mcp.server import IngestProcessor
+
 from team_mind_mcp.media_types import (
     MEDIA_TYPE_MAP,
-    get_media_type,
     filter_uris_by_media_type,
+    get_media_type,
 )
-
+from team_mind_mcp.server import IngestProcessor
 
 # ---------------------------------------------------------------------------
 # Minimal concrete subclasses used across tests

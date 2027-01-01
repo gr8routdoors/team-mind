@@ -3,10 +3,12 @@ SPEC-004 / STORY-003: Provide Feedback MCP Tool
 """
 
 import json
+
 import pytest
-from team_mind_mcp.tenant_manager import TenantStorageManager
+
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 @pytest.fixture

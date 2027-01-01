@@ -28,10 +28,65 @@ packages = ["src/team_mind_mcp"]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
-    "ruff>=0.3.0",
-    "pyright>=1.1.350",
+    "ruff>=0.16.9",
+    "pyright>=1.1.414",
     "onnx>=1.17",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests"]
+
+[tool.ruff]
+include = ["src/**/*.py", "tests/**/*.py"]
+target-version = "py311"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "SIM",      # simplify
+    "C4",       # comprehensions
+    "RUF",      # ruff-specific
+    "PIE",      # misc lints
+    "PGH",      # no blanket ignores
+    "ISC",      # implicit string concatenation
+    "T10",      # debugger left in
+    "RET",      # return statements
+    "PERF",     # performance anti-patterns
+    "PLE",      # pylint errors
+    "PLW",      # pylint warnings
+    "PT",       # pytest style
+    "ASYNC",    # blocking calls in async code
+    "N",        # pep8 naming
+    "A",        # shadowed builtins
+    "ARG",      # unused arguments
+    "FBT",      # boolean flags must be passed by keyword
+    "SLF",      # no reaching into another object's private parts
+    "FURB",     # modern idioms
+    "ERA",      # no commented-out code
+    "C90",      # cyclomatic complexity
+    "PLR0911",  # too many returns
+    "PLR0912",  # too many branches
+    "PLR0915",  # too many statements
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pylint]
+max-branches = 15
+max-returns = 15
+max-statements = 50
+
+[tool.ruff.lint.flake8-implicit-str-concat]
+allow-multiline = true
+
+[tool.pyright]
+include = ["src", "tests"]
+extraPaths = ["src", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"

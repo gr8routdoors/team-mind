@@ -4,6 +4,7 @@ SPEC-003 / STORY-001: IngestionEvent Data Model
 
 import json
 from dataclasses import asdict
+
 from team_mind_mcp.ingestion import IngestionEvent
 
 

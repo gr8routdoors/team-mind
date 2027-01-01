@@ -1,13 +1,14 @@
 import json
 from dataclasses import dataclass, field
 
-from mcp.types import Tool, TextContent
+from mcp.types import TextContent, Tool
+
 from team_mind_mcp.file_uris import canonical_uri, source_uri
-from team_mind_mcp.server import ToolProvider, PluginRegistry
 from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
 from team_mind_mcp.ingestion_report import describe_ingestion
 from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.reliability import reliability_schema
+from team_mind_mcp.server import PluginRegistry, ToolProvider
 from team_mind_mcp.toolkit import validate_record
 
 _DOCUMENT_SCHEMA = {
@@ -234,7 +235,7 @@ class IngestionPlugin(ToolProvider):
             return [
                 TextContent(
                     type="text",
-                    text=f"submit_structured failed: {str(e)}",
+                    text=f"submit_structured failed: {e!s}",
                 )
             ]
 
