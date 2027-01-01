@@ -12,7 +12,7 @@ This MVP establishes the "Core Engine" backend in Python. It centers around a pl
 | PluginRegistry | Core Manager | Registers plugins, finds the plugin for each tool call, and names the processors enabled for the semantic types of an ingestion (since SPEC-008). |
 | StorageAdapter | Abstraction | Manages one connection to a SQLite database and its schema (`sqlite-vec` + JSON1). Each tenant has its own (since SPEC-010). |
 | IngestionPipeline | Event Loop | Runs when `ingest()` is called. Packages the URIs as Bundles and hands them to the enabled processors. |
-| ResourceResolver | Utility | Expands folders into file URIs, and checks the scheme and path of each URI. Plugins read the content with `read_source`. |
+| find_sources | Function | Expands folders into file URIs, and checks the scheme and path of each URI. Plugins read the content with `read_source`. |
 | MarkdownPlugin | Plugin | Parses Markdown and plain text, generates embeddings with a local model (all-mpnet-base-v2), stores the Source Pointer, and registers `semantic_search`. |
 | DocumentRetrievalPlugin | Plugin | Dedicated to fetching full source context from either the DB or the live URI pointer. Registers `get_full_document`, `get_document_segments` and `retrieve_documents`. |
 
@@ -20,7 +20,7 @@ This MVP establishes the "Core Engine" backend in Python. It centers around a pl
 
 ### Ingestion Flow
 1. User or script submits a list of one or more URIs (file paths, web URLs, etc.).
-2. `IngestionPipeline` uses the `ResourceResolver` to expand folders and check the URIs. One that can't be used is listed in `failures`, and the others go on.
+2. `IngestionPipeline` uses `find_sources` to expand folders and check the URIs. One that can't be used is listed in `failures`, and the others go on.
 3. `IngestionPipeline` asks the `PluginRegistry` which processors (e.g., `MarkdownPlugin`) are enabled for the semantic types.
 4. `IngestionPipeline` creates an `IngestionBundle` for each of them, with only the URIs whose media type it takes, and calls its `.process_bundle(bundle)`.
 5. `MarkdownPlugin` uses `read_source` to fetch the text of each URI, and splits it into paragraphs at the blank lines.

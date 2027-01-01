@@ -13,7 +13,8 @@ from team_mind_mcp.file_uris import (
     path_from_uri,
     source_uri,
 )
-from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
+from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.sources import sources_at
 from team_mind_mcp.storage import StorageAdapter
 
 
@@ -88,7 +89,7 @@ def test_a_file_uri_must_name_a_whole_path_on_this_computer(
 
     # When a URI doesn't give the whole path to it, then it is refused
     with pytest.raises(error, match=f"{reason}: {re.escape(uri)}"):
-        ResourceResolver.resolve([uri])
+        sources_at(uri)
 
 
 def test_every_path_to_a_file_gives_one_uri(tmp_path: Path) -> None:
@@ -102,7 +103,7 @@ def test_every_path_to_a_file_gives_one_uri(tmp_path: Path) -> None:
     for path in ("link/a.md", "folder/../folder/a.md", "link/../folder/a.md"):
         assert canonical_uri(f"{tmp_path.as_uri()}/{path}") == uri
     for named in ("folder", "link"):
-        assert ResourceResolver.resolve([(tmp_path / named).as_uri()]) == [uri]
+        assert sources_at((tmp_path / named).as_uri()) == ([uri], {})
 
     # And a link to the file keeps its own name
     link = tmp_path / "b.txt"

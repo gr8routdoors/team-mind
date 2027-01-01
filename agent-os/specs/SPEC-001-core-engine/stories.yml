@@ -48,7 +48,7 @@ stories:
 
   STORY-005:
     name: Document Retrieval Plugin
-    description: Implement a dedicated plugin and ResourceResolver that fetches full document payloads given a URI, seamlessly handling whether it is stored locally in the embedded DB or pulled live from a remote pointer.
+    description: Implement a dedicated plugin that fetches full document payloads given a URI, seamlessly handling whether it is stored locally in the embedded DB or pulled live from a remote pointer.
     status: passing
     verified_by:
       - tests/e2e/test_ingestion.py

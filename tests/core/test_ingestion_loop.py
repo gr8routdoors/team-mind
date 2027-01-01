@@ -10,10 +10,11 @@ from files import write_file
 from stand_ins import StandInProcessor
 from tool_calls import ask_for_text
 
-from team_mind_mcp.ingestion import IngestionPipeline, ResourceResolver
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 from team_mind_mcp.registry import PluginRegistry
+from team_mind_mcp.sources import sources_at
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -77,9 +78,9 @@ async def test_an_address_that_cannot_be_used_costs_only_itself(
     reason: str,
 ) -> None:
     """AC-002: Unsupported URIs"""
-    # Given an address that the resolver refuses
+    # Given an address that can't be used
     with pytest.raises(ValueError, match=reason):
-        ResourceResolver.resolve([uri])
+        sources_at(uri)
 
     # When it is ingested together with a file
     bundle = await pipeline.ingest([uri, page.as_uri()])

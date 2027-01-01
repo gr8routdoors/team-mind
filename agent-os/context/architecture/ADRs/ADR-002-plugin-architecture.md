@@ -94,7 +94,7 @@ The `PluginRegistry` manages all plugin lifecycle:
 When documents are ingested:
 
 1. `IngestionPipeline` receives a list of URIs and `semantic_types` (e.g., `["architecture_docs"]`).
-2. The pipeline gives each file URI one spelling, so `my notes.md` and `my%20notes.md` are one document, and so are two paths to it through `..` or a linked folder, whether it is read from disk or sent in. An address with a `#fragment` stands for the whole file or page, unless a text comes with it. `ResourceResolver` then expands directories and validates schemes (`file://`, `http://`, `https://`).
+2. The pipeline gives each file URI one spelling, so `my notes.md` and `my%20notes.md` are one document, and so are two paths to it through `..` or a linked folder, whether it is read from disk or sent in. An address with a `#fragment` stands for the whole file or page, unless a text comes with it. `find_sources` then expands directories and validates schemes (`file://`, `http://`, `https://`).
 3. An `IngestionBundle` (list of resolved URIs + semantic types) is created.
 4. **Phase 1:** The pipeline queries the registry for processors registered for those semantic types. The bundle is routed only to matching processors via `asyncio.gather`. Within the routed set, each processor further filters by its declared `supported_media_types`. Each processor returns `IngestionEvent` objects (now including `semantic_types`) describing what it wrote, and puts the reason for each URI it could not read in the bundle's `failures`. A processor that raises is logged and named to the caller, and the others go on. From this the pipeline tells the caller whether each item was stored, had nothing new, was left out and why, or may be lost because its processor raised.
 5. **Phase 2:** The collected events are broadcast to all registered `IngestObserver` plugins via `asyncio.gather`. Observers filter by their `EventFilter` (which now supports `semantic_types` filtering).
@@ -234,10 +234,11 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `src/team_mind_mcp/registry.py` | `PluginRegistry` |
 | `src/team_mind_mcp/tool_arguments.py` | Which arguments a tool takes, and whether a call fits: `closed`, `check_arguments` |
 | `src/team_mind_mcp/server.py` | `MCPGateway` |
-| `src/team_mind_mcp/ingestion.py` | `IngestionPipeline`, `ResourceResolver` |
+| `src/team_mind_mcp/ingestion.py` | `IngestionPipeline` |
+| `src/team_mind_mcp/sources.py` | `find_sources` (folders into files, and which addresses can be used), `read_source` |
 | `src/team_mind_mcp/storage.py` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
 | `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite` with the `registered_plugins` table, LRU adapter cache, scatter-gather |
-| `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `PluginLoader`, `load_persisted_plugins`; operates on the `registered_plugins` table in `system.sqlite` via `TenantStorageManager` |
+| `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `load_plugin`, `load_persisted_plugins`; operates on the `registered_plugins` table in `system.sqlite` via `TenantStorageManager` |
 | `src/team_mind_mcp/markdown.py` | `MarkdownPlugin` (ToolProvider + IngestProcessor); uses `bundle.storage` in `process_bundle` |
 | `src/team_mind_mcp/retrieval.py` | `DocumentRetrievalPlugin` (ToolProvider only) |
 | `src/team_mind_mcp/ingestion_plugin.py` | `IngestionPlugin` (ToolProvider only); passes `tenant_id` to pipeline |

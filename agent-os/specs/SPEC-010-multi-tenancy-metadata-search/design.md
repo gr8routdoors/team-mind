@@ -462,7 +462,7 @@ The pipeline uses `tenant_id` to get the correct `StorageAdapter` from `TenantSt
 3. Pipeline gets adapter: tenant_manager.get_adapter("user-123")
 4. IngestionBundle created with tenant_id="user-123", storage=adapter
 5. Pipeline routes to processors by semantic type (unchanged)
-6. For each processor and URI, _build_contexts() uses the adapter:
+6. For each processor and URI, the pipeline looks up the context through the adapter:
    storage.lookup_existing_docs(uri, plugin, record_type)
 7. Processor uses bundle.storage for writes:
    write_record(bundle.storage, record_type, payload, uri, spec=...)

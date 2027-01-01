@@ -58,7 +58,7 @@ class IngestProcessor(ABC):
 
 ```
 1. Pipeline receives URIs
-2. ResourceResolver expands and validates URIs
+2. `find_sources` expands and validates URIs
 3. For each enabled processor and each URI it takes, pipeline queries StorageAdapter:
    - "Do docs exist for this URI + plugin + any record type the processor declares?"
    - If yes: fetch id, content_hash and plugin_version from existing rows

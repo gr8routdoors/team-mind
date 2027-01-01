@@ -28,14 +28,13 @@ caller → submit_structured(records=[{record_type, payload, uri, reliability_hi
     → IngestionPipeline.ingest_structured
        for each record (independently — best-effort across the batch):
          1. spec = registry.get_submittable_spec(record_type)       # or per-record error
-         2. ctx = build IngestionContext(uri, record_type)          # SPEC-005 idempotency (insert vs update)
-         3. doc_id = toolkit.write_record(                          # VALIDATES then writes (single choke point)
+         2. doc_id = toolkit.write_record(                          # VALIDATES then writes (single choke point)
                storage, record_type, payload, uri, spec=spec,
-               reliability_hint=reliability_hint, context=ctx)
+               reliability_hint=reliability_hint)
                #  -> validate_record(payload, spec.schema)  # ALWAYS; per-record REJECT on failure, nothing written
                #  -> embed (from embed_source) + content_hash + reliability ladder + idempotent save_payload
-         4. collect IngestionEvent(record_type=..., doc_ids=[doc_id], semantic_types=[])   # pushed records carry no input semantic_type
-       5. existing observer Phase 2 fires subscribers (EventFilter.record_types)  # a raising observer is logged
+         3. collect IngestionEvent(record_type=..., doc_ids=[doc_id], semantic_types=[])   # pushed records carry no input semantic_type
+       4. existing observer Phase 2 fires subscribers (EventFilter.record_types)  # a raising observer is logged
        → return per-record results (written doc_id | errors)
 ```
 
@@ -243,7 +242,7 @@ The original plan, kept as a record. See `stories.yml` for what was built.
 - `validate_record(payload, schema)` via `jsonschema`.
 
 ### Task 3: `submit_structured` tool + pipeline entry
-- `IngestionPipeline.ingest_structured(...)` (validate → context → write → emit event).
+- `IngestionPipeline.ingest_structured(...)` (validate → write → emit event).
 - `submit_structured` on `IngestionPlugin`; strict error surfacing.
 - Confirm existing observer Phase 2 fires by `record_type`.
 

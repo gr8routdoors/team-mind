@@ -19,6 +19,49 @@ from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.tool_arguments import closed
 
 
+def _require_object_schema(spec: RecordTypeSpec, label: str) -> None:
+    """Refuse a record type whose schema doesn't check its records.
+
+    JSON Schema ignores keywords that it doesn't know. So a bare property map, such
+    as ``{"name": {"type": "string"}}``, would accept any payload.
+
+    Raises:
+        ValueError: The schema is missing, invalid or doesn't describe an object.
+    """
+    if not spec.schema:
+        raise ValueError(
+            f"{label} declares no schema: a non-empty JSON Schema is required for "
+            "every record type (enforcement is mandatory — every write is validated)."
+        )
+    try:
+        Draft202012Validator.check_schema(spec.schema)
+    except SchemaError as error:
+        raise ValueError(
+            f"{label} declares an invalid JSON Schema: {error.message}"
+        ) from error
+    if not is_json_object(spec.schema) or spec.schema.get("type") != "object":
+        raise ValueError(
+            f'{label} must declare a schema with "type": "object" at its root and its '
+            'fields under "properties"; a bare property map validates nothing.'
+        )
+
+
+def _refuse_envelope_fields(spec: RecordTypeSpec, label: str) -> None:
+    """Refuse a payload schema that names a field of the record around the payload.
+
+    Raises:
+        ValueError: The schema names such a field.
+    """
+    properties: JsonObject = spec.schema.get("properties") or {}
+    conflicts = sorted(properties.keys() & ENVELOPE_FIELDS)
+    if conflicts:
+        raise ValueError(
+            f"{label} schema declares envelope field(s) {conflicts}: envelope fields "
+            f"{sorted(ENVELOPE_FIELDS)} belong on the record, not in the payload "
+            "schema."
+        )
+
+
 class PluginRegistry:
     """Manages the lifecycle and routing for all active plugins."""
 
@@ -27,100 +70,49 @@ class PluginRegistry:
         self._tool_routes: dict[str, ToolProvider] = {}
         self._ingest_processors: list[IngestProcessor] = []
         self._ingest_observers: list[IngestObserver] = []
-        self._record_type_catalog: list[RecordTypeSpec] = []
-        self._record_types_by_plugin: dict[str, list[RecordTypeSpec]] = {}
+        self._record_types: list[RecordTypeSpec] = []
         self._processor_semantic_types: dict[str, list[str] | None] = {}
         self._processor_media_types: dict[str, list[str]] = {}
         self._observer_event_filters: dict[str, EventFilter] = {}
-        self._submittable_specs: dict[str, RecordTypeSpec] = {}
 
     def _guard_record_types(
         self, record_types: list[RecordTypeSpec], plugin_name: str
     ) -> None:
-        """Validate a plugin's record types before any registration mutation.
+        """Reject record types that can't be registered (SPEC-012).
 
-        Runs before the registry mutates any state so a rejected plugin is not
-        partially registered (SPEC-012 STORY-001).
-
-        For **every** record type this enforces:
-          - a non-empty JSON Schema (missing/empty schema is rejected);
-          - that the schema is valid and describes an object. JSON Schema
-            ignores keywords it does not know, so without this a bare property
-            map (``{"name": {"type": "string"}}``) would register and then
-            accept any payload;
-          - that a declared ``default_reliability`` is from 0.0 to 1.0; and
-          - that the spec is not an object that another plugin registered, because
-            a spec holds the name of the one plugin that it belongs to.
-
-        Additionally, for each ``submittable`` record type this enforces:
-          - no envelope field declared as a schema property; and
-          - a single submittable declarer per ``record_type`` name.
-
-        The mandatory-schema guard applies to ALL record types (SPEC-012
-        STORY-005: enforcement is mandatory — every record type declares a
-        schema, validated on every write). The envelope-field and
-        single-declarer guards stay scoped to ``submittable`` types because they
-        are inherently about the external push contract.
+        Every record type needs a schema that describes an object, and a reliability
+        from 0.0 to 1.0 if it declares one. Callers can write a submittable one
+        directly. So its schema may not name envelope fields, and only one plugin can
+        declare it.
 
         Raises:
-            ValueError: if any record type violates a guard.
+            ValueError: A record type can't be registered.
         """
         submittable_names: set[str] = set()
         for spec in record_types:
             label = f"Record type '{spec.name}' of plugin '{plugin_name}'"
-
-            # Mandatory schema — ALL record types (submittable or not).
-            if not spec.schema:
-                raise ValueError(
-                    f"{label} declares no schema: a non-empty "
-                    "JSON Schema is required for every record type (enforcement "
-                    "is mandatory — every write is validated)."
-                )
-            try:
-                Draft202012Validator.check_schema(spec.schema)
-            except SchemaError as exc:
-                raise ValueError(
-                    f"{label} declares an invalid JSON Schema: {exc.message}"
-                ) from exc
-            if not is_json_object(spec.schema) or spec.schema.get("type") != "object":
-                raise ValueError(
-                    f'{label} must declare a schema with "type": "object" at '
-                    'its root and its fields under "properties"; a bare property '
-                    "map validates nothing."
-                )
-
+            _require_object_schema(spec, label)
             if spec.default_reliability is not None:
                 require_reliability(
                     spec.default_reliability, f"{label}: default_reliability"
                 )
-
-            for known in self._record_type_catalog:
-                if known is spec and known.plugin != plugin_name:
-                    raise ValueError(
-                        f"{label} is the same RecordTypeSpec object that plugin "
-                        f"'{known.plugin}' registered: each plugin needs its own."
-                    )
-
-            # The remaining guards are inherent to the external push contract.
+            # A spec holds the name of the one plugin that it belongs to.
+            if spec.plugin != plugin_name and any(
+                spec is registered for registered in self._record_types
+            ):
+                raise ValueError(
+                    f"{label} is the same RecordTypeSpec object that plugin "
+                    f"'{spec.plugin}' registered: each plugin needs its own."
+                )
             if not spec.submittable:
                 continue
 
-            properties: JsonObject = spec.schema.get("properties") or {}
-            envelope_conflicts = sorted(properties.keys() & ENVELOPE_FIELDS)
-            if envelope_conflicts:
+            _refuse_envelope_fields(spec, label)
+            if other := self.get_submittable_spec(spec.name):
                 raise ValueError(
-                    f"{label} schema declares envelope "
-                    f"field(s) {envelope_conflicts}: envelope fields "
-                    f"{sorted(ENVELOPE_FIELDS)} belong on the record, not in "
-                    "the payload schema."
-                )
-
-            existing = self._submittable_specs.get(spec.name)
-            if existing is not None:
-                raise ValueError(
-                    f"Submittable record type collision: '{spec.name}' is "
-                    f"already declared as submittable by plugin "
-                    f"'{existing.plugin}' (rejected for plugin '{plugin_name}')."
+                    f"Submittable record type collision: '{spec.name}' is already "
+                    f"declared as submittable by plugin '{other.plugin}' (rejected "
+                    f"for plugin '{plugin_name}')."
                 )
             if spec.name in submittable_names:
                 raise ValueError(
@@ -165,12 +157,12 @@ class PluginRegistry:
         """
         # Everything is checked first, so a rejected plugin leaves no partial state
         # behind (SPEC-012 STORY-001).
-        declared_record_types = (
-            plugin.record_types
+        record_types = (
+            list(plugin.record_types)
             if isinstance(plugin, (ToolProvider, IngestProcessor))
             else []
         )
-        self._guard_record_types(declared_record_types, plugin.name)
+        self._guard_record_types(record_types, plugin.name)
         tool_names = (
             [tool.name for tool in plugin.get_tools()]
             if isinstance(plugin, ToolProvider)
@@ -191,19 +183,9 @@ class PluginRegistry:
             if event_filter is not None:
                 self._observer_event_filters[plugin.name] = event_filter
 
-        # Collect record types from any interface that declares them
-        if isinstance(plugin, (ToolProvider, IngestProcessor)):
-            plugin_record_types = plugin.record_types
-            if plugin_record_types:
-                stamped: list[RecordTypeSpec] = []
-                for dt in plugin_record_types:
-                    dt.plugin = plugin.name
-                    stamped.append(dt)
-                    if dt.submittable:
-                        # Uniqueness already checked in _guard_record_types.
-                        self._submittable_specs[dt.name] = dt
-                self._record_type_catalog.extend(stamped)
-                self._record_types_by_plugin[plugin.name] = stamped
+        for spec in record_types:
+            spec.plugin = plugin.name
+        self._record_types += record_types
 
     def set_processor_types(
         self,
@@ -237,23 +219,21 @@ class PluginRegistry:
                 removed_tools.append(tool.name)
 
         self._ingest_processors = [
-            p for p in self._ingest_processors if p.name != plugin_name
+            processor
+            for processor in self._ingest_processors
+            if processor.name != plugin_name
         ]
         self._ingest_observers = [
-            o for o in self._ingest_observers if o.name != plugin_name
+            observer
+            for observer in self._ingest_observers
+            if observer.name != plugin_name
         ]
-        self._record_type_catalog = [
-            dt for dt in self._record_type_catalog if dt.plugin != plugin_name
+        self._record_types = [
+            spec for spec in self._record_types if spec.plugin != plugin_name
         ]
-        self._record_types_by_plugin.pop(plugin_name, None)
         self._processor_semantic_types.pop(plugin_name, None)
         self._processor_media_types.pop(plugin_name, None)
         self._observer_event_filters.pop(plugin_name, None)
-        self._submittable_specs = {
-            name: spec
-            for name, spec in self._submittable_specs.items()
-            if spec.plugin != plugin_name
-        }
 
         return removed_tools
 
@@ -269,16 +249,20 @@ class PluginRegistry:
         """Find the provider responsible for a specific tool."""
         return self._tool_routes.get(tool_name)
 
+    def get_plugins(self) -> list[Plugin]:
+        """Return each plugin once: first what has tools, then processors, observers."""
+        by_name: dict[str, Plugin] = {}
+        for plugin in (
+            *self._tool_providers.values(),
+            *self._ingest_processors,
+            *self._ingest_observers,
+        ):
+            by_name.setdefault(plugin.name, plugin)
+        return list(by_name.values())
+
     def is_registered(self, plugin_name: str) -> bool:
         """Whether a plugin of this name is registered, whatever it does."""
-        return plugin_name in self._tool_providers or any(
-            plugin.name == plugin_name
-            for plugin in (*self._ingest_processors, *self._ingest_observers)
-        )
-
-    def get_tool_providers(self) -> list[ToolProvider]:
-        """Return the plugins that offer tools."""
-        return list(self._tool_providers.values())
+        return any(plugin.name == plugin_name for plugin in self.get_plugins())
 
     def get_ingest_processors(self) -> list[IngestProcessor]:
         """Return the ordered list of ingestion processors."""
@@ -293,16 +277,12 @@ class PluginRegistry:
         kind that receives content without a semantic type. One that is registered
         without semantic types is not enabled yet, so it receives nothing.
         """
-        result: list[IngestProcessor] = []
-        for proc in self._ingest_processors:
-            registered = self._processor_semantic_types.get(proc.name)
-            if registered is None:
-                continue  # available but not enabled
-            if "*" in registered or (
-                semantic_types and any(st in registered for st in semantic_types)
-            ):
-                result.append(proc)
-        return result
+        wanted = {"*", *semantic_types}
+        return [
+            processor
+            for processor in self._ingest_processors
+            if not wanted.isdisjoint(self.get_semantic_types(processor))
+        ]
 
     def get_semantic_types(self, processor: IngestProcessor) -> list[str]:
         """The semantic types a processor receives. With none it isn't enabled."""
@@ -324,26 +304,22 @@ class PluginRegistry:
 
     def get_record_type_catalog(self) -> list[RecordTypeSpec]:
         """All record types across all registered plugins."""
-        return list(self._record_type_catalog)
+        return list(self._record_types)
 
     def get_record_types_for_plugin(self, plugin_name: str) -> list[RecordTypeSpec]:
         """What record types does a specific plugin declare?"""
-        return list(self._record_types_by_plugin.get(plugin_name, []))
+        return [spec for spec in self._record_types if spec.plugin == plugin_name]
 
-    def get_plugins_for_record_type(self, record_type_name: str) -> list[str]:
+    def get_plugins_for_record_type(self, record_type: str) -> list[str]:
         """Which plugins produce a given record type?"""
-        return [
-            dt.plugin for dt in self._record_type_catalog if dt.name == record_type_name
-        ]
+        return [spec.plugin for spec in self._record_types if spec.name == record_type]
 
     def get_submittable_spec(self, record_type: str) -> RecordTypeSpec | None:
-        """Return the sole submittable declarer's spec for a record type.
+        """Return the record type of this name that callers can write to directly.
 
-        Args:
-            record_type: The record type name to look up.
-
-        Returns:
-            The single submittable ``RecordTypeSpec`` for that name, or ``None``
-            if no submittable declarer is registered.
+        At most one plugin declares it. Without one, the answer is None.
         """
-        return self._submittable_specs.get(record_type)
+        for spec in self._record_types:
+            if spec.submittable and spec.name == record_type:
+                return spec
+        return None

@@ -353,7 +353,7 @@ for i, chunk in enumerate(chunks):
 
 ### Pipeline context building
 
-`_build_contexts` in `IngestionPipeline` is unchanged. The idempotency key is still `(uri, plugin, record_type)` — tenant scoping is structural (per-tenant database file, per ADR-010). There is one context per ingested URI and processor, over all the record types that the processor declares. It describes the document stored under the ingested URI, which is the parent; the segments' own URIs (`{uri}#chunk-N`) get no context.
+How `IngestionPipeline` looks up the contexts is unchanged. The idempotency key is still `(uri, plugin, record_type)` — tenant scoping is structural (per-tenant database file, per ADR-010). There is one context per ingested URI and processor, over all the record types that the processor declares. It describes the document stored under the ingested URI, which is the parent; the segments' own URIs (`{uri}#chunk-N`) get no context.
 
 ### IngestionEvent
 
