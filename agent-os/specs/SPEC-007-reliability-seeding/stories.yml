@@ -12,7 +12,6 @@ stories:
     verified_by:
       - tests/e2e/test_ranking.py
       - tests/core/test_pipeline_propagation.py
-      - tests/core/test_reliability_hint_bundle.py
 
   STORY-002:
     name: Default Reliability on RecordTypeSpec
@@ -23,7 +22,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_ranking.py
-      - tests/core/test_record_type_spec_reliability.py
+      - tests/core/test_markdown_plugin.py
 
   STORY-003:
     name: Initial Score on save_payload
@@ -60,7 +59,7 @@ stories:
     verified_by:
       - tests/e2e/test_ranking.py
       - tests/e2e/test_command_line.py
-      - tests/core/test_markdown_reliability.py
+      - tests/core/test_markdown_plugin.py
 
   STORY-006:
     name: Update Documentation

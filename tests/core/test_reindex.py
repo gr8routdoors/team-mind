@@ -1,160 +1,152 @@
 """Rebuilding the search index from the stored records."""
 
 import sqlite3
-import struct
+from pathlib import Path
 
 import pytest
+from stand_ins import StandInToolProvider
+from stored import read_vector, run_sql, save_record, vector
 
-from team_mind_mcp import reindex as module
 from team_mind_mcp.cli import run_reindex
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.reindex import reindex
-from team_mind_mcp.server import PluginRegistry, RecordTypeSpec, ToolProvider
+from team_mind_mcp.server import PluginRegistry, RecordTypeSpec
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import write_record
 
 FACT = RecordTypeSpec(
     name="fact",
-    description="A fact.",
+    description="It is found by its text.",
     schema={"type": "object", "properties": {"text": {"type": "string"}}},
     embed_source=["text"],
     plugin="facts",
 )
-OLD_VECTOR = [0.5] * 768
-
-
-class Facts(ToolProvider):
-    """A plugin whose facts are found by their text."""
-
-    name = "facts"
-    version = "1.0.0"
-    record_types = [FACT]
-
-    def get_tools(self):
-        return []
-
-    async def call_tool(self, name, arguments):
-        raise NotImplementedError
+OLD_VECTOR = vector(0.5, 0.5)
 
 
 @pytest.fixture
-def registry():
-    registry = PluginRegistry()
-    registry.register(Facts())
-    return registry
+def facts(registry: PluginRegistry) -> None:
+    """Register the plugin that facts belong to."""
+    registry.register(StandInToolProvider("facts", record_types=[FACT]))
 
 
-def add_old_fact(storage, number):
-    """Store a fact the way it was before the model."""
-    uri = f"fact://{number}"
-    return write_record(
+def save_old_fact(storage: StorageAdapter, number: int) -> int:
+    """Save a fact the way it was before the model."""
+    fact = {"text": f"Fact {number}"}
+    return save_record(
         storage,
-        "fact",
-        {"text": f"Fact {number}"},
-        uri,
-        spec=FACT,
-        vector=OLD_VECTOR,
+        f"fact://{number}",
+        fact,
+        near=OLD_VECTOR,
+        plugin="facts",
+        record_type="fact",
     )
 
 
-def vector_of(storage, doc_id):
-    [stored] = storage._conn.execute(
-        "SELECT embedding FROM vec_documents WHERE id = ?", (doc_id,)
-    ).fetchone()
-    return stored
+def mark_outdated(storage: StorageAdapter) -> None:
+    """Make the database look like one from before the model."""
+    run_sql(storage, "PRAGMA user_version = 0")
+    assert storage.has_outdated_vectors()
 
 
-def packed(vector):
-    return struct.pack("768f", *vector)
-
-
-def make_outdated(storage):
-    storage._conn.execute("PRAGMA user_version = 0")
-
-
-def test_every_record_of_every_tenant_gets_a_new_vector(tenants, registry, monkeypatch):
+@pytest.mark.usefixtures("facts")
+def test_every_record_of_every_tenant_gets_a_new_vector(
+    tenants: TenantStorageManager,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Given two tenants with more old records than are read at a time
-    monkeypatch.setattr(module, "_RECORDS_AT_A_TIME", 2)
-    stored = []
+    monkeypatch.setattr("team_mind_mcp.reindex._RECORDS_AT_A_TIME", 2)
     tenants.create_tenant("second")
-    for tenant_id in ("default", "second"):
-        storage = tenants.get_adapter(tenant_id)
-        stored += [(storage, n, add_old_fact(storage, n)) for n in range(5)]
-        make_outdated(storage)
+    storages = [tenants.get_adapter(tenant) for tenant in ("default", "second")]
+    saved = [
+        (storage, number, save_old_fact(storage, number))
+        for storage in storages
+        for number in range(5)
+    ]
+    for storage in storages:
+        mark_outdated(storage)
 
     # When the index is rebuilt
     rebuilt, skipped = reindex(tenants, registry)
 
     # Then each record has the vector of its text, and nothing is left to do
     assert (rebuilt, skipped) == (10, {})
-    for storage, number, doc_id in stored:
+    for storage, number, fact in saved:
         expected = embed_text(f"Fact {number}")
-        found = struct.unpack("768f", vector_of(storage, doc_id))
-        assert found == pytest.approx(expected, abs=1e-5)
+        assert read_vector(storage, fact) == pytest.approx(expected, abs=1e-5)
         assert not storage.has_outdated_vectors()
 
 
+@pytest.mark.usefixtures("facts")
 def test_a_record_that_changes_meanwhile_keeps_its_newer_vector(
-    tenants, registry, monkeypatch
-):
+    tenants: TenantStorageManager,
+    storage: StorageAdapter,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Given an old record that gets a new text while its old one is embedded
-    storage = tenants.get_adapter("default")
-    doc_id = add_old_fact(storage, 1)
+    fact = save_old_fact(storage, 1)
 
-    def embed_slowly(texts):
+    def embed_slowly(texts: list[str]) -> list[list[float]]:
         write_record(storage, "fact", {"text": "Newer."}, "fact://1", spec=FACT)
         return [OLD_VECTOR for _ in texts]
 
-    monkeypatch.setattr(module, "embed_texts", embed_slowly)
+    monkeypatch.setattr("team_mind_mcp.reindex.embed_texts", embed_slowly)
 
-    # When the index is rebuilt
+    # When the index is rebuilt, then the vector still fits the new text
     reindex(tenants, registry)
+    newer = embed_text("Newer.")
+    assert read_vector(storage, fact) == pytest.approx(newer, abs=1e-5)
 
-    # Then the vector still fits the new text
-    assert vector_of(storage, doc_id) == packed(embed_text("Newer."))
 
-
+@pytest.mark.usefixtures("facts")
 def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
-    tenants, registry, monkeypatch
-):
+    tenants: TenantStorageManager,
+    storage: StorageAdapter,
+    registry: PluginRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Given an old record, and a model that fails
-    storage = tenants.get_adapter("default")
-    add_old_fact(storage, 1)
-    make_outdated(storage)
+    save_old_fact(storage, 1)
+    mark_outdated(storage)
 
-    def fail(texts):
+    def fail(_texts: list[str]) -> list[list[float]]:
         raise RuntimeError("no model")
 
-    monkeypatch.setattr(module, "embed_texts", fail)
+    monkeypatch.setattr("team_mind_mcp.reindex.embed_texts", fail)
 
     # When the index is rebuilt
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="no model"):
         reindex(tenants, registry)
 
     # Then searches still ask for it
     assert storage.has_outdated_vectors()
 
 
-def test_records_without_a_known_text_are_counted_by_type(tenants):
+def test_records_without_a_known_text_are_counted_by_type(
+    tenants: TenantStorageManager, storage: StorageAdapter, registry: PluginRegistry
+) -> None:
     # Given two old records of a plugin that is gone
-    storage = tenants.get_adapter("default")
-    ids = [add_old_fact(storage, number) for number in (1, 2)]
+    facts = [save_old_fact(storage, number) for number in (1, 2)]
 
     # When the index is rebuilt
-    rebuilt, skipped = reindex(tenants, PluginRegistry())
+    rebuilt, skipped = reindex(tenants, registry)
 
     # Then they are reported, and left as they were
     assert (rebuilt, skipped) == (0, {"facts:fact": 2})
-    assert [vector_of(storage, doc_id) for doc_id in ids] == [packed(OLD_VECTOR)] * 2
+    assert [read_vector(storage, fact) for fact in facts] == [OLD_VECTOR, OLD_VECTOR]
 
 
 def test_a_database_in_use_is_reported_without_a_traceback(
-    tmp_path, monkeypatch, capsys
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     # Given a database that another program keeps busy
-    def fail(*_):
+    def fail(*_: object) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(module, "reindex", fail)
+    monkeypatch.setattr("team_mind_mcp.reindex.reindex", fail)
 
     # When the command to rebuild it runs
     status = run_reindex(tmp_path / "database.sqlite")

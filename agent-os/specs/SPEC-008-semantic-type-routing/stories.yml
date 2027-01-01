@@ -45,7 +45,7 @@ stories:
     verified_by:
       - tests/e2e/test_guide_examples.py
       - tests/core/test_pipeline_routing.py
-      - tests/core/test_markdown_semantic.py
+      - tests/core/test_markdown_plugin.py
 
   STORY-005:
     name: Pipeline Semantic Type Routing
@@ -88,7 +88,7 @@ stories:
       Remove hardcoded .md extension check in favor of media type filtering.
     status: passing
     verified_by:
-      - tests/core/test_markdown_semantic.py
+      - tests/core/test_markdown_plugin.py
 
   STORY-009:
     name: Update Documentation

@@ -45,15 +45,15 @@ All in `tests/core/`.
 | STORY-004 | AC-001 | `test_discovery_plugin.py::test_an_entry_tells_what_a_caller_can_submit` |
 | STORY-004 | AC-002 | `test_discovery_plugin.py::test_an_entry_tells_what_a_caller_can_submit` |
 | STORY-004 | AC-003 | `test_discovery_plugin.py::test_the_filters_choose_what_is_listed` |
-| STORY-005 | AC-001 | `test_markdown_compliance.py::test_ac001_ingestion_yields_parent_and_segments` |
-| STORY-005 | AC-002 | `test_markdown_compliance.py::test_ac002_chunk_metadata_is_payload_only` |
-| STORY-005 | AC-003 | `test_markdown_compliance.py::test_ac003_chunk_writes_go_through_validation`, `test_markdown_compliance.py::test_ac003_plugin_has_no_unvalidated_write_path` |
+| STORY-005 | AC-001 | `test_markdown_plugin.py::test_a_page_is_stored_with_a_segment_for_each_paragraph` |
+| STORY-005 | AC-002 | `test_markdown_plugin.py::test_a_page_is_stored_with_a_segment_for_each_paragraph` |
+| STORY-005 | AC-003 | `test_markdown_plugin.py::test_a_chunk_has_to_be_a_text`, `test_markdown_plugin.py::test_the_plugin_stores_nothing_that_its_schemas_refuse` |
 | STORY-005 | AC-004 | `test_submittable_registration.py::test_the_markdown_plugin_passes_the_guards`, `test_submittable_registration.py::test_a_schema_that_cannot_check_a_payload_is_refused` |
-| STORY-006 | AC-001 | `test_raw_content_by_value.py::test_ac001_inline_content_processed_without_fetch` |
-| STORY-006 | AC-002 | `test_raw_content_by_value.py::test_ac002_content_without_media_type_rejected` |
-| STORY-006 | AC-003 | `test_raw_content_by_value.py::test_ac003_mixed_batch_uri_and_inline` |
-| STORY-006 | AC-004 | `test_raw_content_by_value.py::test_ac004_uri_is_identity_key_for_inline` |
-| STORY-006 | AC-005 | `test_raw_content_by_value.py::test_ac005_media_type_filtering_applies_to_inline` |
+| STORY-006 | AC-001 | `test_raw_content_by_value.py::test_an_inline_text_is_stored_and_read_back_without_a_fetch` |
+| STORY-006 | AC-002 | `test_raw_content_by_value.py::test_every_problem_is_named_when_nothing_can_be_stored` |
+| STORY-006 | AC-003 | `test_raw_content_by_value.py::test_a_file_and_an_inline_text_can_be_ingested_together` |
+| STORY-006 | AC-004 | `test_raw_content_by_value.py::test_a_text_takes_the_place_of_the_earlier_one_with_its_uri` |
+| STORY-006 | AC-005 | `test_raw_content_by_value.py::test_only_processors_for_its_media_type_receive_an_inline_text` |
 
 ## Summary
 

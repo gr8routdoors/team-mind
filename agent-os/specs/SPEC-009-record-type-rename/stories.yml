@@ -56,7 +56,6 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_markdown_record_types.py
-      - tests/core/test_markdown_semantic.py
       - tests/core/test_markdown_plugin.py
 
   STORY-005:

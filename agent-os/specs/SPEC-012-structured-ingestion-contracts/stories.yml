@@ -63,7 +63,7 @@ stories:
       checks stay submittable-only).
     status: passing
     verified_by:
-      - tests/core/test_markdown_compliance.py
+      - tests/core/test_markdown_plugin.py
       - tests/core/test_submittable_registration.py
       - tests/e2e/test_plugins.py
 

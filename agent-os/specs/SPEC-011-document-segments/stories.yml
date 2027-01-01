@@ -25,7 +25,7 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_saving_records.py
-      - tests/core/test_markdown_compliance.py
+      - tests/core/test_markdown_plugin.py
       - tests/e2e/test_ranking.py
 
   STORY-003:

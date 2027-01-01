@@ -55,7 +55,7 @@ stories:
     verified_by:
       - tests/e2e/test_ingestion.py
       - tests/core/test_idempotent_ingestion.py
-      - tests/core/test_markdown_compliance.py
+      - tests/core/test_markdown_updates.py
 
   STORY-006:
     name: Update Documentation
