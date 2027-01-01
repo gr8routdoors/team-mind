@@ -43,14 +43,44 @@ Tenant routing is a pipeline/manager concern, not a processor concern: in `proce
 **Tools are different.** A tool call carries no bundle, so a `ToolProvider` that reads or writes data keeps its own storage. A plugin loaded with `register_plugin` is constructed with the `TenantStorageManager`, not with a `StorageAdapter`. Ask it for the adapter you need before you call a storage method:
 
 ```python
-class MyToolPlugin(ToolProvider):
-    def __init__(self, storage):
-        self._tenants = storage        # a TenantStorageManager
+from typing import Any
 
-    async def call_tool(self, name, arguments):
+from mcp.types import TextContent, Tool
+
+from team_mind_mcp.plugins import ToolProvider
+from team_mind_mcp.tenant_manager import TenantStorageManager
+
+
+class MyToolPlugin(ToolProvider):
+    def __init__(self, storage: TenantStorageManager) -> None:
+        self._tenants = storage
+
+    @property
+    def name(self) -> str:
+        return "my_tool_plugin"
+
+    def get_tools(self) -> list[Tool]:
+        return [
+            Tool(
+                name="list_top_uris",
+                description="List the addresses of the best rated records.",
+                inputSchema={
+                    "type": "object",
+                    "properties": {"tenant_id": {"type": "string"}},
+                },
+            )
+        ]
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> list[TextContent]:
+        if name != "list_top_uris":
+            raise ValueError(f"Unknown tool: {name}")
+
         storage = self._tenants.get_adapter(arguments.get("tenant_id", "default"))
         results = storage.retrieve_by_weight(limit=10)
-        ...
+        uris = [result["uri"] for result in results]
+        return [TextContent(type="text", text="\n".join(uris))]
 ```
 
 Get the adapter again after every `await`: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
@@ -80,8 +110,12 @@ Common combinations:
 ### ToolProvider — Expose tools to AI clients
 
 ```python
-from team_mind_mcp.plugins import ToolProvider, RecordTypeSpec
-from mcp.types import Tool, TextContent
+from typing import Any
+
+from mcp.types import TextContent, Tool
+
+from team_mind_mcp.plugins import RecordTypeSpec, ToolProvider
+
 
 class MyPlugin(ToolProvider):
     @property
@@ -115,19 +149,20 @@ class MyPlugin(ToolProvider):
                 description="What this tool does.",
                 inputSchema={
                     "type": "object",
-                    "properties": {
-                        "query": {"type": "string"}
-                    },
-                    "required": ["query"]
-                }
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                },
             )
         ]
 
-    async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
-        if name == "my_tool":
-            # Your logic here
-            return [TextContent(type="text", text="result")]
-        raise ValueError(f"Unknown tool: {name}")
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> list[TextContent]:
+        if name != "my_tool":
+            raise ValueError(f"Unknown tool: {name}")
+
+        # Your logic here
+        return [TextContent(type="text", text=f"You asked: {arguments['query']}")]
 ```
 
 The gateway checks each call against your tool's `inputSchema`, and refuses one that doesn't fit before `call_tool` runs. An option that the schema doesn't name is refused too, so that a caller hears about a typo. If your tool takes options that it can't name, set `"additionalProperties": True` in the schema. The gateway can only tell for a schema that lists all its options under `properties`: one without `properties`, or with a keyword like `oneOf`, `allOf` or `$ref` beside it, is used as you wrote it.
@@ -144,6 +179,7 @@ class MyPlugin(ToolProvider):
 Processors receive raw URIs, do the heavy lifting (parsing, chunking, embedding), write to storage, and return `IngestionEvent` objects describing what they wrote.
 
 ```python
+from team_mind_mcp.file_uris import path_from_uri
 from team_mind_mcp.plugins import (
     IngestionBundle,
     IngestionEvent,
@@ -151,6 +187,7 @@ from team_mind_mcp.plugins import (
     RecordTypeSpec,
 )
 from team_mind_mcp.toolkit import write_record
+
 
 class MyIngestionPlugin(IngestProcessor):
     # No storage injected in constructor — the pipeline injects it via bundle.storage
@@ -169,17 +206,17 @@ class MyIngestionPlugin(IngestProcessor):
                     "type": "object",
                     "properties": {
                         "summary": {"type": "string"},
-                        "local_payload": {"type": "string"},   # embedded mode only
+                        "local_payload": {"type": "string"},  # embedded mode only
                     },
                     "required": ["summary"],
                 },
-                embed_source=["summary"],   # write_record vectorizes this field
+                embed_source=["summary"],  # write_record vectorizes this field
             )
         ]
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        doc_ids = []
-        processed_uris = []
+        doc_ids: list[int] = []
+        processed_uris: list[str] = []
 
         # Resolve the record type spec once; write_record needs it. Stamp the
         # plugin so the envelope records the right owner even when this plugin is
@@ -188,7 +225,7 @@ class MyIngestionPlugin(IngestProcessor):
         spec.plugin = self.name
 
         for uri in bundle.uris:
-            if not self._is_relevant(uri):
+            if not uri.endswith(".md"):
                 continue
 
             # The caller may supply the content inline (see "Raw Content by
@@ -197,15 +234,15 @@ class MyIngestionPlugin(IngestProcessor):
                 content = bundle.contents[uri]
             else:
                 try:
-                    content = self._fetch(uri)
+                    content = _read_file(uri)
                 except (OSError, ValueError) as error:
                     bundle.failures[uri] = str(error)  # The caller is told why.
                     continue
             processed_uris.append(uri)
 
             # Pointer mode: store what search needs; the full content stays at
-            # the source. For embedded mode, also carry the content itself:
-            #   payload["local_payload"] = content
+            # the source. For embedded mode, also put the content itself in the
+            # payload, as "local_payload".
             # Inline content has no source to go back to, so the pipeline adds
             # that for you.
             payload = {"summary": content[:200]}
@@ -216,27 +253,34 @@ class MyIngestionPlugin(IngestProcessor):
             # the record already stored for this uri. No manual embedding or
             # save_payload — those bypass schema validation.
             doc_id = write_record(
-                bundle.storage, "processed_item",
+                bundle.storage,
+                "processed_item",
                 payload,
                 uri,
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
                 context=bundle.contexts.get(uri),
-                plugin_version=self.version,   # stored only if you pass it
+                plugin_version=self.version,  # stored only if you pass it
             )
             doc_ids.append(doc_id)
 
         # Return events describing what you wrote
-        if processed_uris:
-            return [IngestionEvent(
+        if not processed_uris:
+            return []
+        return [
+            IngestionEvent(
                 plugin=self.name,
                 record_type="processed_item",
                 uris=processed_uris,
                 doc_ids=doc_ids,
                 semantic_types=bundle.semantic_types,
                 tenant_id=bundle.tenant_id,
-            )]
-        return []
+            )
+        ]
+
+
+def _read_file(uri: str) -> str:
+    return path_from_uri(uri).read_text(encoding="utf-8")
 ```
 
 ### IngestObserver — React to completed ingestion
@@ -244,7 +288,8 @@ class MyIngestionPlugin(IngestProcessor):
 Observers don't process raw URIs. They receive structured `IngestionEvent` objects **after** all processors have finished, describing what was written. Use this for auditing, notifications, cross-plugin triggers, or any reaction to "something was just ingested."
 
 ```python
-from team_mind_mcp.plugins import IngestObserver, IngestionEvent
+from team_mind_mcp.plugins import IngestionEvent, IngestObserver
+
 
 class AuditPlugin(IngestObserver):
     @property
@@ -255,7 +300,9 @@ class AuditPlugin(IngestObserver):
         for event in events:
             if event.plugin == "java_plugin" and event.record_type == "code_signature":
                 # Java code was updated — trigger compliance audit
-                await self._run_audit(event.uris, event.doc_ids)
+                await self._run_audit(event.uris)
+
+    async def _run_audit(self, uris: list[str]) -> None: ...  # Your audit here
 ```
 
 **What's in an IngestionEvent:**
@@ -610,12 +657,12 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 - The caller may hold the only other copy, so the pipeline keeps inline text for you. When your processor stores a record under the item's URI, a copy of the text is added to it in the same transaction, or to the oldest if there are several, under the reserved metadata key `_sent_text` (so `submit_structured` refuses a record whose payload has that key). That way the text always belongs to the record, also when the URI is ingested twice at once. Every write to a record under the URI counts, also one that only changes its metadata. If you delete the record that holds the text while you process it, or make it a segment, the text moves to the oldest one that you leave there. For all this, store from `process_bundle` or a task that it starts, not from a task that serves several calls. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, and so are the copies that other plugins had when yours started. So leave out of your events any URI that you skipped or couldn't read. Updating the record in place leaves it there. If you give the record a `local_payload`, that is kept instead.
 
 ```python
-async def process_bundle(self, bundle):
+async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
     for uri in bundle.uris:
         if uri in bundle.contents:
             content = bundle.contents[uri]        # supplied inline — no fetch
         else:
-            content = self._fetch(uri)            # by reference
+            content = _read_file(uri)             # by reference
         media_type = bundle.declared_media_types.get(uri) or get_media_type(uri)
         ...
 ```
@@ -719,7 +766,8 @@ Core plugins can be unregistered too. Those that only have tools are back after 
 By default, observers receive **all** ingestion events (fire hose). To subscribe to specific events only, override the `event_filter` property, or give an `event_filter` when you register the plugin. SPEC-008 adds `semantic_types` filtering so observers can react to domain-level events:
 
 ```python
-from team_mind_mcp.plugins import IngestObserver, EventFilter
+from team_mind_mcp.plugins import EventFilter, IngestionEvent, IngestObserver
+
 
 class AuditPlugin(IngestObserver):
     @property
@@ -729,14 +777,14 @@ class AuditPlugin(IngestObserver):
     @property
     def event_filter(self) -> EventFilter | None:
         # Only care about architecture docs, regardless of which plugin processed them
-        return EventFilter(
-            semantic_types=["architecture_docs"]
-        )
+        return EventFilter(semantic_types=["architecture_docs"])
 
-    async def on_ingest_complete(self, events):
+    async def on_ingest_complete(self, events: list[IngestionEvent]) -> None:
         # Receives events where any semantic_type matches "architecture_docs"
         for event in events:
             await self._run_audit(event.uris)
+
+    async def _run_audit(self, uris: list[str]) -> None: ...  # Your audit here
 ```
 
 | Pattern | event_filter returns | What the observer receives |
@@ -768,6 +816,7 @@ You do not resolve these layers yourself — **the canonical `write_record` reso
 ### How to implement it in your plugin
 
 ```python
+from team_mind_mcp.file_uris import path_from_uri
 from team_mind_mcp.plugins import (
     IngestionBundle,
     IngestionEvent,
@@ -775,6 +824,7 @@ from team_mind_mcp.plugins import (
     RecordTypeSpec,
 )
 from team_mind_mcp.toolkit import write_record
+
 
 class MyPlugin(IngestProcessor):
     @property
@@ -800,16 +850,24 @@ class MyPlugin(IngestProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         spec = next(rt for rt in self.record_types if rt.name == "my_record_type")
         spec.plugin = self.name
-        doc_ids = []
+        doc_ids: list[int] = []
+        stored_uris: list[str] = []
 
         for uri in bundle.uris:
-            content = bundle.contents[uri] if uri in bundle.contents else self._fetch(uri)
+            try:
+                content = (
+                    bundle.contents[uri] if uri in bundle.contents else _read_file(uri)
+                )
+            except (OSError, ValueError) as error:
+                bundle.failures[uri] = str(error)  # The caller is told why.
+                continue
 
             # write_record applies the ladder: bundle.reliability_hint (Layer 1)
             # -> spec.default_reliability (Layer 2) -> 0.0 (Layer 3), seeding
             # usage_score. No manual resolution, no initial_score plumbing.
             doc_id = write_record(
-                bundle.storage, "my_record_type",
+                bundle.storage,
+                "my_record_type",
                 {"content": content},
                 uri,
                 spec=spec,
@@ -818,15 +876,24 @@ class MyPlugin(IngestProcessor):
                 plugin_version=self.version,
             )
             doc_ids.append(doc_id)
+            stored_uris.append(uri)
 
-        return [IngestionEvent(
-            plugin=self.name,
-            record_type="my_record_type",
-            uris=bundle.uris,
-            doc_ids=doc_ids,
-            semantic_types=bundle.semantic_types,
-            tenant_id=bundle.tenant_id,
-        )]
+        if not stored_uris:
+            return []
+        return [
+            IngestionEvent(
+                plugin=self.name,
+                record_type="my_record_type",
+                uris=stored_uris,
+                doc_ids=doc_ids,
+                semantic_types=bundle.semantic_types,
+                tenant_id=bundle.tenant_id,
+            )
+        ]
+
+
+def _read_file(uri: str) -> str:
+    return path_from_uri(uri).read_text(encoding="utf-8")
 ```
 
 > Under the hood `write_record` passes the resolved value as `initial_score` to `save_payload` — the mechanism below is unchanged, you just no longer wire it by hand.
@@ -967,7 +1034,7 @@ What to do depends on how many records a source yields.
 
 ```python
 for uri in bundle.uris:
-    content = bundle.contents[uri] if uri in bundle.contents else self._fetch(uri)
+    content = bundle.contents[uri] if uri in bundle.contents else _read_file(uri)
     write_record(
         bundle.storage, "my_type",
         {"content": content},
@@ -985,7 +1052,7 @@ for uri in bundle.uris:
 from team_mind_mcp.embedding import content_hash
 
 for uri in bundle.uris:
-    content = bundle.contents[uri] if uri in bundle.contents else self._fetch(uri)
+    content = bundle.contents[uri] if uri in bundle.contents else _read_file(uri)
     source_hash = content_hash(content)
 
     ctx = bundle.contexts.get(uri)
