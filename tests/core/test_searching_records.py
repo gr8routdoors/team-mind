@@ -1,0 +1,244 @@
+"""
+What a store finds, by closeness to a vector and by score.
+
+SPEC-001 / STORY-002: Embedded Storage Engine
+SPEC-007 / STORY-003: Starting Score
+SPEC-010 / STORY-004: Metadata Search Filters
+SPEC-010 / STORY-005: Weight-Ranked Retrieval
+SPEC-011 / STORY-004: Parent ID in Search Results
+SPEC-012 / STORY-002: Save a Record without a Vector
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from stored import (
+    ANY_VECTOR,
+    find_uris,
+    make_older,
+    save_parent,
+    save_record,
+    vector,
+)
+
+from team_mind_mcp.storage import StorageAdapter
+
+Search = Callable[..., list[dict[str, Any]]]
+
+
+def by_closeness(storage: StorageAdapter, **options: Any) -> list[dict[str, Any]]:
+    return storage.retrieve_by_vector_similarity(ANY_VECTOR, **options)
+
+
+def by_score(storage: StorageAdapter, **options: Any) -> list[dict[str, Any]]:
+    return storage.retrieve_by_weight(**options)
+
+
+both_ways = pytest.mark.parametrize("search", [by_closeness, by_score])
+
+
+def uris(found: list[dict[str, Any]]) -> list[str]:
+    return [record["uri"] for record in found]
+
+
+# --- What is found, and in which order ---
+
+
+def test_the_nearest_records_are_found_in_order(storage: StorageAdapter) -> None:
+    """SPEC-001 / STORY-002 / AC-004: Retrieve by Vector Similarity"""
+    # Given three records, with the nearest neither first nor last
+    save_record(storage, "farthest", near=vector(-1.0))
+    save_record(storage, "nearest", near=vector(1.0))
+    save_record(storage, "near", near=vector(0.0, 1.0))
+
+    # When two are asked for, then they are the nearest two, best first
+    assert find_uris(storage, near=vector(1.0), limit=2) == ["nearest", "near"]
+
+
+@both_ways
+def test_a_higher_starting_score_comes_first(
+    storage: StorageAdapter, search: Search
+) -> None:
+    """
+    SPEC-007 / STORY-003 / AC-004: Higher Initial Score Ranks Higher
+    SPEC-010 / STORY-005: Results are ranked by their score, up to the limit
+    """
+    # Given equally near records, with the best neither first nor last
+    save_record(storage, "low", starting_score=0.1)
+    save_record(storage, "high", starting_score=0.9)
+    save_record(storage, "middle", starting_score=0.5)
+
+    # When two are asked for, then they are the best two, best first
+    assert uris(search(storage, limit=2)) == ["high", "middle"]
+
+
+def test_a_ranking_by_score_counts_what_is_left_of_it(storage: StorageAdapter) -> None:
+    """SPEC-010 / STORY-005: The score is counted with its decay"""
+    # Given a score of 4 of which half is left, between two that don't fade
+    faded = save_record(storage, "faded", starting_score=4.0, half_life_days=30)
+    make_older(storage, faded, days=30)
+    save_record(storage, "above", starting_score=2.1)
+    save_record(storage, "below", starting_score=1.9)
+
+    # When all are ranked by their score
+    found = by_score(storage)
+
+    # Then it comes between the two, and still says what its score was
+    assert uris(found) == ["above", "faded", "below"]
+    assert found[1]["usage_score"] == 4.0
+    assert found[1]["weight_rank"] == pytest.approx(2.0, abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("search", "ranks"),
+    [
+        # A tenth of the score is taken off the distance, which is 3.
+        pytest.param(by_closeness, {"score": 3.0, "final_rank": 2.8}, id="closeness"),
+        pytest.param(by_score, {"weight_rank": 2.0}, id="score"),
+    ],
+)
+def test_a_result_has_the_whole_record_and_its_parent(
+    storage: StorageAdapter, search: Search, ranks: dict[str, float]
+) -> None:
+    """
+    SPEC-011 / STORY-004 / AC-001: A search by closeness gives each parent's id
+    SPEC-011 / STORY-004 / AC-002: So does a ranking by score
+    SPEC-011 / STORY-004 / AC-003: The other fields are as they were
+    SPEC-011 / STORY-004 / AC-004: A parent itself is never found
+    """
+    # Given a document with a segment, and a record on its own
+    parent = save_parent(storage, "file:///page.md")
+    segment = save_record(
+        storage,
+        "file:///page.md#1",
+        {"title": "Part"},
+        near=vector(3.0),
+        parent_id=parent,
+        starting_score=2.0,
+    )
+    alone = save_record(
+        storage, "note://1", near=vector(4.0), plugin="other", record_type="task"
+    )
+
+    # When everything is searched
+    first, second = search(storage)
+
+    # Then the segment is found with its parent's id
+    assert first == {
+        "id": segment,
+        "uri": "file:///page.md#1",
+        "plugin": "notes",
+        "record_type": "note",
+        "metadata": {"title": "Part"},
+        "usage_score": 2.0,
+        "parent_id": parent,
+        **{field: pytest.approx(rank) for field, rank in ranks.items()},
+    }
+
+    # And the other record has none
+    assert (second["id"], second["parent_id"]) == (alone, None)
+
+
+def test_a_record_without_a_vector_is_found_by_its_metadata(
+    storage: StorageAdapter,
+) -> None:
+    """SPEC-012 / STORY-002 / AC-003: Found by Its Metadata, Not by Closeness"""
+    # Given two records without a vector
+    for name in ("Acme", "Globex"):
+        storage.save_metadata_record(f"company://{name}", {"name": name}, "crm", "firm")
+
+    # When one is searched by its metadata, then only a search by score finds it
+    wanted = {"name": "Acme"}
+    assert uris(by_score(storage, metadata_filters=wanted)) == ["company://Acme"]
+    assert by_closeness(storage, metadata_filters=wanted) == []
+
+
+# --- Filters ---
+
+
+@pytest.fixture
+def notes(storage: StorageAdapter) -> int:
+    """Four notes, and a hidden one that is like the first. Returns its id."""
+    save_record(storage, "rain", {"topic": "weather", "mood": "sad"})
+    save_record(storage, "sun", {"topic": "weather", "mood": "happy"})
+    save_record(storage, "election", {"topic": "news"})
+    save_record(storage, "empty")
+    hidden = save_record(storage, "fog", {"topic": "weather", "mood": "sad"})
+    storage.update_weight(hidden, signal=0, tombstone=True)
+    return hidden
+
+
+@pytest.mark.usefixtures("notes")
+@pytest.mark.parametrize(
+    ("filters", "found"),
+    [
+        pytest.param(None, ["election", "empty", "rain", "sun"], id="no filters"),
+        pytest.param({}, ["election", "empty", "rain", "sun"], id="empty filters"),
+        pytest.param({"topic": "weather"}, ["rain", "sun"], id="one field"),
+        pytest.param({"topic": "weather", "mood": "sad"}, ["rain"], id="two fields"),
+        pytest.param({"topic": "news", "mood": "sad"}, [], id="not both"),
+        pytest.param({"topic": "sports"}, [], id="another value"),
+        pytest.param({"record_type_v2": "sad"}, [], id="a field nobody has"),
+    ],
+)
+@both_ways
+def test_a_result_has_every_field_that_is_asked_for(
+    storage: StorageAdapter,
+    search: Search,
+    filters: dict[str, str] | None,
+    found: list[str],
+) -> None:
+    """SPEC-010 / STORY-004: Metadata filters"""
+    # Given notes with different metadata, one of them without any
+    # When they are filtered, then a note needs all the fields with these values
+    results = search(storage, metadata_filters=filters)
+    assert sorted(uris(results)) == found
+
+
+@both_ways
+def test_a_hidden_record_is_not_found_by_its_metadata(
+    storage: StorageAdapter, search: Search, notes: int
+) -> None:
+    """SPEC-010 / STORY-004: A hidden record stays hidden"""
+    # Given a note, and a hidden one with the same metadata
+    sad = {"mood": "sad"}
+    assert uris(search(storage, metadata_filters=sad)) == ["rain"]
+
+    # When the hidden one is shown again, then both are found
+    storage.update_weight(notes, signal=0, tombstone=False)
+    assert sorted(uris(search(storage, metadata_filters=sad))) == ["fog", "rain"]
+
+
+@pytest.mark.parametrize(
+    ("filters", "found"),
+    [
+        ({"plugins": ["notes"]}, ["note", "task"]),
+        ({"record_types": ["note"]}, ["note", "other note"]),
+        ({"plugins": ["notes"], "record_types": ["note"]}, ["note"]),
+        ({"plugins": ["notes", "other"]}, ["note", "other note", "task"]),
+        ({"plugins": []}, []),
+        ({"record_types": []}, []),
+    ],
+)
+def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
+    storage: StorageAdapter, filters: dict[str, list[str]], found: list[str]
+) -> None:
+    """SPEC-010 / STORY-005: The other filters still apply"""
+    # Given records of two plugins and two types
+    save_record(storage, "note")
+    save_record(storage, "task", record_type="task")
+    save_record(storage, "other note", plugin="other")
+
+    # When only some are asked for, then only those are ranked
+    assert sorted(uris(by_score(storage, **filters))) == found
+
+
+@pytest.mark.parametrize("field", ["bad-key!", "'; DROP TABLE documents; --", ""])
+@both_ways
+def test_a_filter_takes_only_plain_field_names(
+    storage: StorageAdapter, search: Search, field: str
+) -> None:
+    """SPEC-010 / STORY-004: A field name can't be part of a query"""
+    with pytest.raises(ValueError, match="Invalid metadata filter key"):
+        search(storage, metadata_filters={field: "value"})

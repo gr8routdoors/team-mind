@@ -1,130 +1,125 @@
 """
-BDD tests for STORY-006 and STORY-007
-CLI Configuration & Environment Variables, and Bulk Ingestion Subcommand
+SPEC-001 / STORY-006: CLI Configuration & Environment Variables
+SPEC-001 / STORY-007: Bulk CLI Ingestion Subcommand
 """
 
-import os
-import subprocess
+from pathlib import Path
+
+import pytest
+from command_line import run_command
+from files import write_file
+from stored import read_records
+
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
-# Provide tests for AC-001, AC-002, AC-003 (STORY-006)
-# Testing AC-001
-def test_cli_global_db_path_argument(tmp_path):
+@pytest.mark.parametrize(
+    ("option", "variable", "folder"),
+    [
+        pytest.param("chosen", None, "chosen", id="AC-001 the option"),
+        pytest.param(
+            "chosen/database.sqlite", None, "chosen", id="AC-001 a name for its folder"
+        ),
+        pytest.param(None, "set", "set", id="AC-002 the variable"),
+        pytest.param("chosen", "set", "chosen", id="AC-002 both"),
+    ],
+)
+def test_the_database_is_where_it_was_asked_for(
+    tmp_path: Path,
+    page: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    option: str | None,
+    variable: str | None,
+    folder: str,
+) -> None:
     """
-    AC-001: Global Database Path Configuration
+    STORY-006 / AC-001: Global Database Path Configuration
+    STORY-006 / AC-002: Environment Variable Fallback
     """
-    # Assuming the CLI correctly outputs "Ingesting targets into <DB_PATH>..."
-    # when we specify a custom db path with a dry-run/fake target
+    # Given a path for the database as an option, as a variable, or as both
+    if variable:
+        monkeypatch.setenv("TEAM_MIND_DB_PATH", str(tmp_path / variable))
+    options = ["--db-path", str(tmp_path / option)] if option else []
 
-    custom_db_path = str(tmp_path / "custom.sqlite")
+    # When a page is ingested
+    status = run_command(*options, "ingest", str(page))
 
-    result = subprocess.run(
-        [
-            "uv",
-            "run",
-            "team-mind-mcp",
-            "--db-path",
-            custom_db_path,
-            "ingest",
-            "fake-target",
-        ],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PYTHONPATH": "src"},
+    # Then the one database is there, and the option goes before the variable
+    assert status == 0
+    assert list(tmp_path.glob("*/system.sqlite")) == [
+        tmp_path / folder / "system.sqlite"
+    ]
+
+    # And the command names its path
+    named = tmp_path / (option or variable or "")
+    assert f"Ingesting targets into {named} " in capsys.readouterr().err
+
+
+def test_the_database_is_in_the_home_folder_by_default(
+    isolated_home: Path, page: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """
+    STORY-006 / AC-003: Default Fallback Path
+    """
+    # Given a home folder without a database, and no path for one
+    folder = isolated_home / ".team-mind"
+    assert not folder.exists()
+
+    # When a page is ingested
+    status = run_command("ingest", str(page))
+
+    # Then the database is in a folder of its own there, and the command names it
+    assert status == 0
+    assert (folder / "system.sqlite").is_file()
+    assert f"Ingesting targets into {folder / 'database.sqlite'} " in (
+        capsys.readouterr().err
     )
 
-    # Check stderr as the print is directed to sys.stderr in our cli.py
-    assert custom_db_path in result.stderr
 
-
-def test_cli_environment_variable_fallback(tmp_path):
+def test_a_folder_is_ingested_with_its_subfolders(
+    tmp_path: Path,
+    tenants: TenantStorageManager,
+    storage: StorageAdapter,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """
-    AC-002: Environment Variable Fallback
+    STORY-007 / AC-002: Recursive Directory Resolution
     """
-    custom_db_path = str(tmp_path / "env.sqlite")
+    # Given a folder with a page, and a subfolder with another
+    (tmp_path / "subfolder").mkdir()
+    top = write_file(tmp_path / "top.md", "At the top.")
+    nested = write_file(tmp_path / "subfolder" / "nested.md", "Further down.")
 
-    env = os.environ.copy()
-    env["PYTHONPATH"] = "src"
-    env["TEAM_MIND_DB_PATH"] = custom_db_path
+    # When the folder is ingested
+    status = run_command("--db-path", tenants.base_path, "ingest", str(tmp_path))
 
-    # Run WITHOUT --db-path explicit
-    result = subprocess.run(
-        ["uv", "run", "team-mind-mcp", "ingest", "fake-target"],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
+    # Then both pages are stored under their own addresses
+    documents = read_records(storage, "markdown_source")
+    assert sorted(document.uri for document in documents) == sorted([top, nested])
 
-    assert custom_db_path in result.stderr
+    # And the command says so
+    reported = capsys.readouterr().err
+    assert "Resolved 2 URIs" in reported
+    assert "Stored 2 items." in reported
+    assert status == 0
 
 
-def test_cli_default_fallback_path(tmp_path):
+def test_a_web_address_that_does_not_answer_is_named(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """
-    AC-003: Default Fallback Path
+    STORY-007 / AC-003: Remote URI Pass-through
     """
-    env = os.environ.copy()
-    env["PYTHONPATH"] = "src"
-    if "TEAM_MIND_DB_PATH" in env:
-        del env["TEAM_MIND_DB_PATH"]
-    env["HOME"] = str(tmp_path)
+    # Given the address of a page that no site answers for
+    address = "http://127.0.0.1:9/api.md"
 
-    result = subprocess.run(
-        ["uv", "run", "team-mind-mcp", "ingest", "fake-target"],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
+    # When it is ingested
+    status = run_command("ingest", address)
 
-    default_path = str(tmp_path / ".team-mind" / "database.sqlite")
-    assert default_path in result.stderr
-    assert (tmp_path / ".team-mind").is_dir()
-
-
-# Tests for AC-001, AC-002, AC-003 (STORY-007)
-def test_cli_ingest_remote_uri():
-    """
-    STORY-007, AC-003: Remote URI Pass-through
-    """
-    remote_uri = "http://127.0.0.1:9/api.md"
-    env = os.environ.copy()
-    env["PYTHONPATH"] = "src"
-
-    result = subprocess.run(
-        ["uv", "run", "team-mind-mcp", "ingest", remote_uri],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    # The address is passed on, and nothing answers there, which has to be said
-    assert "Resolved 1 URIs" in result.stderr
-    assert f"Not stored: {remote_uri}" in result.stderr
-    assert result.returncode == 1
-
-
-def test_cli_ingest_recursive_directory(tmp_path):
-    """
-    STORY-007, AC-002: Recursive Directory Resolution
-    """
-    # Create temp nested structure
-    nested_dir = tmp_path / "subdir"
-    nested_dir.mkdir()
-
-    f1 = tmp_path / "top_level.md"
-    f2 = nested_dir / "nested.md"
-
-    f1.write_text("...")
-    f2.write_text("...")
-
-    env = os.environ.copy()
-    env["PYTHONPATH"] = "src"
-
-    result = subprocess.run(
-        ["uv", "run", "team-mind-mcp", "ingest", str(tmp_path)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert "Resolved 2 URIs" in result.stderr
-    assert "Stored 2 items." in result.stderr
+    # Then it was asked for as it is, and the command says that it isn't stored
+    reported = capsys.readouterr().err
+    assert "Resolved 1 URIs" in reported
+    assert f"Not stored: {address}" in reported
+    assert status == 1

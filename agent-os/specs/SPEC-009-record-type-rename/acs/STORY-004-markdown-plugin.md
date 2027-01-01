@@ -24,5 +24,4 @@
 
 ### AC-007: Tests pass
 - `test_markdown_plugin.py` updated to use `record_type` field names.
-- `test_markdown_semantic.py` updated to use `record_type` field names.
 - All MarkdownPlugin tests pass with no regressions.

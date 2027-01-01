@@ -24,7 +24,6 @@ OTHER_UNTYPED = _event("other_plugin")
 EVENTS = [MARKDOWN_DESIGN, MARKDOWN_MEETING, OTHER_DESIGN, OTHER_UNTYPED]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("event_filter", "calls"),
     [

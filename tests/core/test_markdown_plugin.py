@@ -1,56 +1,75 @@
 """
-STORY-004: Markdown Vector Plugin
+What the Markdown plugin stores of a page, and what it reports.
+
+SPEC-001 / STORY-004: Markdown Vector Plugin
+SPEC-007 / STORY-002 and STORY-005: Default Reliability, Reliability Integration
+SPEC-008 / STORY-008: Media Type and Semantic Type Awareness
+SPEC-012 / STORY-005: MarkdownPlugin compliance
 """
 
 import threading
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from files import write_file
+from ingesting import ingest
+from stored import (
+    NOTHING,
+    WHOLE_RECORD,
+    Parts,
+    count_parts,
+    read_records,
+    read_vector,
+    read_weight,
+)
 
 from team_mind_mcp import embedding
-from team_mind_mcp.ingestion import IngestionBundle, IngestionPipeline
+from team_mind_mcp.embedding import embed_text
+from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.server import MCPGateway, PluginRegistry
+from team_mind_mcp.server import PluginRegistry, RecordTypeSpec
 from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.toolkit import RecordValidationError, write_record
+
+# --- Records ---
 
 
-@pytest.mark.asyncio
-async def test_markdown_semantic_ingestion(tmp_path, tenants):
+@pytest.mark.usefixtures("markdown")
+async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
+    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
+) -> None:
     """
-    AC-001: Markdown Semantic Ingestion
+    SPEC-001 AC-001: Markdown Semantic Ingestion
+    SPEC-012 AC-001: Markdown ingestion still yields parent + segments
+    SPEC-012 AC-002: Chunk metadata is payload-only
     """
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
+    # Given a page with two paragraphs
+    uri = write_file(page, "Paragraph one.\n\nParagraph two.")
 
-    # Given the MarkdownPlugin is active
-    plugin = MarkdownPlugin(tenants)
+    # When it is ingested
+    await ingest(pipeline, uri)
 
-    # Create a dummy markdown file
-    md_file = tmp_path / "test.md"
-    md_file.write_text("Paragraph one.\n\nParagraph two.")
+    # Then there is a record for the page, which only holds its segments
+    source, *chunks = read_records(storage)
+    assert (source.uri, source.record_type) == (uri, "markdown_source")
+    assert source.parent_id is None
+    assert source.metadata == {"source_uri": uri, "chunk_count": 2}
+    assert count_parts(storage, source.id) == Parts(documents=1)
 
-    # When it receives a .process_bundle() event containing a .md resource
-    bundle = IngestionBundle(uris=[md_file.as_uri()], storage=storage)
-    await plugin.process_bundle(bundle)
+    # And a segment for each paragraph, with its text and nothing else
+    assert [(chunk.uri, chunk.metadata) for chunk in chunks] == [
+        (f"{uri}#chunk-0", {"chunk": "Paragraph one."}),
+        (f"{uri}#chunk-1", {"chunk": "Paragraph two."}),
+    ]
 
-    # Then it chunks the text and requests embeddings for each chunk
-    # And it stores the embeddings along with the Source Pointer (URI) in the StorageAdapter
-    # Verify in DB
-    with storage._conn:
-        cursor = storage._conn.execute("SELECT uri, metadata FROM documents")
-        rows = cursor.fetchall()
-
-    # Now includes: 1 parent (markdown_source) + 2 chunks (markdown_chunk)
-    assert len(rows) == 3
-    # Parent row uses the base URI
-    assert rows[0][0] == md_file.as_uri()
-    # Chunk rows use the segment URI convention
-    assert rows[1][0] == f"{md_file.as_uri()}#chunk-0"
-    assert "Paragraph one" in rows[1][1]
-    assert rows[2][0] == f"{md_file.as_uri()}#chunk-1"
-    assert "Paragraph two" in rows[2][1]
-
-    storage.close()
+    # And each segment can be rated, and found by its text
+    for chunk in chunks:
+        assert (chunk.record_type, chunk.parent_id) == ("markdown_chunk", source.id)
+        assert count_parts(storage, chunk.id) == WHOLE_RECORD
+        expected = embed_text(chunk.metadata["chunk"])
+        assert read_vector(storage, chunk.id) == pytest.approx(expected, abs=1e-5)
 
 
 @pytest.mark.parametrize(
@@ -58,156 +77,263 @@ async def test_markdown_semantic_ingestion(tmp_path, tenants):
     ["\r\n\r\n", "\n  \n", "\n\t\n", "\n\n\n"],
     ids=["Windows", "with spaces", "with a tab", "two in a row"],
 )
-@pytest.mark.asyncio
+@pytest.mark.usefixtures("markdown")
 async def test_every_kind_of_blank_line_separates_paragraphs(
-    tmp_path, tenants, blank_line
-):
-    # Given a file with such blank lines
-    file = tmp_path / "test.md"
-    file.write_bytes(f"One,\nstill one.{blank_line}Two.{blank_line}".encode())
-    storage = tenants.get_adapter("default")
+    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path, blank_line: str
+) -> None:
+    # Given a page with such blank lines
+    uri = write_file(page, f"One,\nstill one.{blank_line}Two.{blank_line}")
 
     # When it is ingested
-    bundle = IngestionBundle(uris=[file.as_uri()], storage=storage)
-    await MarkdownPlugin(tenants).process_bundle(bundle)
+    await ingest(pipeline, uri)
 
     # Then each paragraph is a chunk
-    found = storage.get_document_with_segments(1)["segments"]
-    chunks = [segment["metadata"]["chunk"] for segment in found]
-    assert chunks == ["One,\nstill one.", "Two."]
+    chunks = read_records(storage, "markdown_chunk")
+    texts = [chunk.metadata["chunk"] for chunk in chunks]
+    assert texts == ["One,\nstill one.", "Two."]
 
 
-@pytest.mark.asyncio
-async def test_markdown_tool_registration(tmp_path, tenants):
+@pytest.mark.usefixtures("markdown")
+async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone(
+    storage: StorageAdapter, pipeline: IngestionPipeline, tmp_path: Path
+) -> None:
     """
-    AC-002: Tool Registration
+    SPEC-001 AC-003: Skips Non-Markdown Resources
+    SPEC-008 AC-001: Declares Supported Media Types
+    SPEC-008 AC-003: Stores media_type on Document
+    SPEC-008 AC-004: Removes Hardcoded .md Extension Check
     """
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
+    # Given a Markdown file, a plain text, and two files of other types
+    page, text, table, image = [
+        write_file(tmp_path / name, "Some text.")
+        for name in ("page.md", "text.txt", "table.csv", "image.png")
+    ]
 
-    # Given the MCPGateway and PluginRegistry are online
-    gateway = MCPGateway()
+    # When they are ingested together
+    bundle = await ingest(pipeline, page, text, table, image)
 
-    # When the MarkdownPlugin initializes
-    plugin = MarkdownPlugin(tenants)
-    gateway.registry.register(plugin, semantic_types=["*"])
+    # Then the first two are stored with their media types
+    records = read_records(storage)
+    assert [(record.uri, record.media_type) for record in records] == [
+        (page, "text/markdown"),
+        (f"{page}#chunk-0", "text/markdown"),
+        (text, "text/plain"),
+        (f"{text}#chunk-0", "text/plain"),
+    ]
 
-    # Then it successfully registers the semantic_search tool
-    # And it is visible to MCP clients
-    tools = gateway.registry.get_all_tools()
-    assert any(tool.name == "semantic_search" for tool in tools)
-
-    storage.close()
+    # And the caller can tell which files were not
+    assert bundle.unaccepted == {table: "text/csv", image: "application/octet-stream"}
 
 
-@pytest.mark.asyncio
-async def test_markdown_processes_only_passed_uris(tmp_path, tenants):
+@pytest.mark.parametrize(
+    ("semantic_types", "stored"),
+    [
+        ([], ""),
+        (["architecture_docs"], "architecture_docs"),
+        (["architecture_docs", "design"], "architecture_docs,design"),
+    ],
+    ids=["none", "one", "two"],
+)
+async def test_records_and_events_have_the_semantic_types_of_the_page(
+    storage: StorageAdapter,
+    pipeline: IngestionPipeline,
+    markdown: MarkdownPlugin,
+    page: Path,
+    semantic_types: list[str],
+    stored: str,
+) -> None:
     """
-    AC-003 (updated): Media type filtering is done by the pipeline before the plugin.
-    The plugin processes all URIs it receives. This test verifies the pipeline-level
-    filtering works: only supported media type files reach the plugin.
+    SPEC-008 AC-002: Stores semantic_type on Document
     """
-    db_path = tmp_path / "test.db"
-    storage = StorageAdapter(str(db_path))
-    storage.initialize()
-    plugin = MarkdownPlugin(tenants)
+    # Given a page
+    uri = page.as_uri()
 
-    # Given a bundle containing only notes.md (pipeline already filtered out image.png)
-    notes_file = tmp_path / "notes.md"
-    notes_file.write_text("Hello markdown")
+    # When it is ingested with these semantic types
+    bundle = await pipeline.ingest([uri], semantic_types=semantic_types)
 
-    # When the MarkdownPlugin processes the bundle (pipeline pre-filtered URIs)
-    bundle = IngestionBundle(uris=[notes_file.as_uri()], storage=storage)
-    await plugin.process_bundle(bundle)
+    # Then both of its records have them
+    source, chunk = read_records(storage)
+    assert (source.semantic_type, chunk.semantic_type) == (stored, stored)
 
-    # Then it successfully parses notes.md
-    with storage._conn:
-        cursor = storage._conn.execute("SELECT uri FROM documents")
-        rows = cursor.fetchall()
-
-    # Now includes: 1 parent (markdown_source) + 1 chunk (markdown_chunk)
-    assert len(rows) == 2
-    assert rows[0][0] == notes_file.as_uri()
-    assert rows[1][0] == f"{notes_file.as_uri()}#chunk-0"
-
-    storage.close()
+    # And so does the event for each of the two
+    assert bundle is not None
+    assert bundle.events == [
+        IngestionEvent(
+            plugin=markdown.name,
+            record_type=record.record_type,
+            uris=[uri],
+            doc_ids=[record.id],
+            semantic_types=semantic_types,
+        )
+        for record in (source, chunk)
+    ]
 
 
-@pytest.mark.asyncio
-async def test_an_image_next_to_a_note_is_left_alone(tmp_path, tenants):
+# --- Validation ---
+
+
+def test_a_chunk_has_to_be_a_text(
+    storage: StorageAdapter, markdown: MarkdownPlugin
+) -> None:
     """
-    AC-003: a note and a file of another type, ingested together
+    SPEC-012 AC-003: Markdown writes go through validation
     """
-    # Given a folder with a note and an image
-    (tmp_path / "notes").mkdir()
-    note = tmp_path / "notes" / "notes.md"
-    note.write_text("Hello markdown")
-    image = tmp_path / "notes" / "image.png"
-    image.write_bytes(b"\x89PNG")
-    registry = PluginRegistry()
-    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+    # Given the record type of the chunks
+    _, chunk = markdown.record_types
 
-    # When both are ingested
-    pipeline = IngestionPipeline(registry, tenant_manager=tenants)
-    bundle = await pipeline.ingest([note.as_uri(), image.as_uri()])
-
-    # Then only the note is stored, and the caller can tell which file was not
-    storage = tenants.get_adapter("default")
-    uris = {row[0] for row in storage._conn.execute("SELECT uri FROM documents")}
-    assert uris == {note.as_uri(), f"{note.as_uri()}#chunk-0"}
-    assert image.as_uri() in bundle.unaccepted
+    # When one without a text is written, then it is refused
+    with pytest.raises(RecordValidationError, match="chunk: 123 is not of type"):
+        write_record(storage, chunk.name, {"chunk": 123}, "note://1", spec=chunk)
+    assert count_parts(storage) == NOTHING
 
 
-@pytest.mark.asyncio
-async def test_many_files_try_a_missing_model_once(tmp_path, tenants, monkeypatch):
-    # Given several notes, and a computer that can't download the search model
-    downloads = []
+@pytest.mark.parametrize("record_type", ["markdown_source", "markdown_chunk"])
+async def test_the_plugin_stores_nothing_that_its_schemas_refuse(
+    storage: StorageAdapter,
+    pipeline: IngestionPipeline,
+    markdown: MarkdownPlugin,
+    page: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    record_type: str,
+) -> None:
+    """
+    SPEC-012 AC-003: No unvalidated write path exists for the plugin
+    """
+    # Given a schema that asks for a field that the plugin never writes
+    specs = markdown.record_types
+    [strict] = [spec for spec in specs if spec.name == record_type]
+    strict.schema["required"] = ["missing"]
+    monkeypatch.setattr(MarkdownPlugin, "record_types", specs)
 
-    def fail(repository, file, **options):
+    # When a page is ingested
+    bundle = await ingest(pipeline, page.as_uri())
+
+    # Then it is refused, and nothing of it is stored
+    reason = bundle.failures[page.as_uri()]
+    assert f"'{record_type}' failed validation: 'missing' is a required" in reason
+    assert count_parts(storage) == NOTHING
+
+
+# --- Reliability ---
+
+
+class ReliableMarkdown(MarkdownPlugin):
+    """Declares a default reliability for its chunks."""
+
+    @property
+    def record_types(self) -> list[RecordTypeSpec]:
+        source, chunk = super().record_types
+        return [source, replace(chunk, default_reliability=0.5)]
+
+
+class CertainMarkdown(MarkdownPlugin):
+    """Is always as certain, whatever the caller says."""
+
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        return await super().process_bundle(replace(bundle, reliability_hint=0.95))
+
+
+@pytest.mark.parametrize(
+    ("plugin_type", "hint", "score"),
+    [
+        pytest.param(MarkdownPlugin, 0.8, 0.8, id="AC-001 hint"),
+        pytest.param(ReliableMarkdown, None, 0.5, id="AC-002 default"),
+        pytest.param(ReliableMarkdown, 0.8, 0.8, id="AC-001 hint before default"),
+        pytest.param(MarkdownPlugin, None, 0.0, id="AC-003 neither"),
+        pytest.param(CertainMarkdown, 0.3, 0.95, id="AC-004 plugin before hint"),
+    ],
+)
+async def test_a_chunk_starts_with_the_reliability_of_its_page(
+    storage: StorageAdapter,
+    registry: PluginRegistry,
+    pipeline: IngestionPipeline,
+    tenants: TenantStorageManager,
+    page: Path,
+    plugin_type: type[MarkdownPlugin],
+    hint: float | None,
+    score: float,
+) -> None:
+    """
+    SPEC-007 / STORY-005
+    AC-001: Uses Hint When Provided
+    AC-002: Falls Back to Default
+    AC-003: No Hint No Default Uses Zero
+    AC-004: Plugin Can Override Hint
+
+    SPEC-007 / STORY-002
+    AC-001 and AC-003: A record type needs no default reliability
+    AC-002: Plugin Declares Default
+    """
+    # Given a plugin, and a page with two paragraphs
+    registry.register(plugin_type(tenants), semantic_types=["*"])
+    uri = write_file(page, "One.\n\nTwo.")
+
+    # When the page is ingested with or without a reliability
+    await pipeline.ingest([uri], reliability_hint=hint)
+
+    # Then both chunks have the score
+    chunks = read_records(storage, "markdown_chunk")
+    scores = [read_weight(storage, chunk.id).usage_score for chunk in chunks]
+    assert scores == [score, score]
+
+
+# --- The search tool, and the model behind it ---
+
+
+@pytest.mark.usefixtures("markdown")
+def test_the_plugin_offers_semantic_search(registry: PluginRegistry) -> None:
+    """
+    SPEC-001 AC-002: Tool Registration
+    """
+    assert [tool.name for tool in registry.get_all_tools()] == ["semantic_search"]
+
+
+@pytest.mark.usefixtures("markdown")
+async def test_many_files_try_a_missing_model_once(
+    pipeline: IngestionPipeline, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Given several pages, and a computer that can't download the search model
+    downloads: list[str] = []
+
+    def fail(_repository: str, file: str, **_options: object) -> str:
         downloads.append(file)
         raise ConnectionError("no network")
 
     monkeypatch.setattr(embedding, "hf_hub_download", fail)
     monkeypatch.setattr(embedding, "model_loader", embedding.ModelLoader())
     monkeypatch.delenv(embedding.MODEL_FOLDER_VARIABLE)
-    notes = [tmp_path / f"{number}.md" for number in range(5)]
-    for note in notes:
-        note.write_text(f"Note {note.name}")
-    registry = PluginRegistry()
-    registry.register(MarkdownPlugin(tenants), semantic_types=["*"])
+    pages = [write_file(tmp_path / f"{number}.md", "Hi.") for number in range(5)]
 
     # When they are ingested together
-    pipeline = IngestionPipeline(registry, tenant_manager=tenants)
-    bundle = await pipeline.ingest([note.as_uri() for note in notes])
+    bundle = await ingest(pipeline, *pages)
 
     # Then each one is reported with the reason, after a single try
-    assert set(bundle.failures) == {note.as_uri() for note in notes}
+    assert list(bundle.failures) == pages
     assert all("no network" in reason for reason in bundle.failures.values())
     assert len(downloads) == 1
 
 
-@pytest.mark.asyncio
-async def test_a_long_document_is_embedded_in_the_background(tenants, monkeypatch):
+@pytest.mark.usefixtures("markdown")
+async def test_a_long_document_is_embedded_in_the_background(
+    pipeline: IngestionPipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Given a document with many paragraphs
     text = "\n\n".join(f"Paragraph {number}." for number in range(200))
-    embed_texts, calls = embedding.embed_texts, []
+    embed_texts = embedding.embed_texts
+    threads: list[threading.Thread] = []
+    sizes: list[int] = []
 
-    def embed(texts):
-        calls.append((threading.current_thread(), len(texts)))
+    def embed(texts: list[str]) -> list[list[float]]:
+        threads.append(threading.current_thread())
+        sizes.append(len(texts))
         return embed_texts(texts)
 
     monkeypatch.setattr(embedding, "embed_texts", embed)
 
     # When it is ingested
-    storage = tenants.get_adapter("default")
-    bundle = IngestionBundle(
-        uris=["notes://long"], contents={"notes://long": text}, storage=storage
-    )
-    await MarkdownPlugin(tenants).process_bundle(bundle)
+    await ingest(pipeline, sent={"note://long": text})
 
     # Then other work can go on meanwhile, and stop it before the end
-    threads, sizes = zip(*calls, strict=True)
     assert threading.current_thread() not in threads
     assert sum(sizes) == 200
     assert max(sizes) < 200

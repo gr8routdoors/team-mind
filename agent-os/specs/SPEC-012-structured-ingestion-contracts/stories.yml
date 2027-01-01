@@ -28,7 +28,8 @@ stories:
     verified_by:
       - tests/core/test_write_record.py
       - tests/e2e/test_structured.py
-      - tests/core/test_save_metadata_record.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_searching_records.py
 
   STORY-003:
     name: submit_structured endpoint and ingest_structured pipeline
@@ -62,7 +63,7 @@ stories:
       checks stay submittable-only).
     status: passing
     verified_by:
-      - tests/core/test_markdown_compliance.py
+      - tests/core/test_markdown_plugin.py
       - tests/core/test_submittable_registration.py
       - tests/e2e/test_plugins.py
 

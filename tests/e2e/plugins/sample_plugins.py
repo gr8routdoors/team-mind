@@ -68,6 +68,7 @@ class Journal(ToolProvider):
         ]
 
     async def call_tool(self, name: str, arguments: dict) -> list[TextContent]:
+        del name, arguments
         rows = self._storage.get_adapter("default").retrieve_by_weight(
             limit=100, record_types=["journal_entry"]
         )
@@ -96,6 +97,7 @@ class EventLog(IngestObserver):
     """Writes every event it is told about to a file, one JSON object a line."""
 
     def __init__(self, storage: TenantStorageManager, path: str) -> None:
+        del storage
         self._path = Path(path)
 
     @property
@@ -163,4 +165,5 @@ class AlwaysFails(IngestProcessor):
         return "always_fails"
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[Any]:
+        del bundle
         raise RuntimeError("this plugin is broken")

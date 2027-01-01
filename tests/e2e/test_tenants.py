@@ -3,10 +3,6 @@
 Roadmap item: multi-tenancy and metadata search.
 """
 
-import pytest
-
-pytestmark = pytest.mark.asyncio
-
 
 async def test_each_tenant_has_its_own_data_file(team_mind, notes):
     # Given a note

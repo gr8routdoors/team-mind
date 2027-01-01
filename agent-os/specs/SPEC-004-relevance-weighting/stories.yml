@@ -21,7 +21,8 @@ stories:
       are saved, copying decay_half_life_days from the doctype's DoctypeSpec.
     status: passing
     verified_by:
-      - tests/core/test_doc_weights.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_storage_schema.py
       - tests/core/test_write_record.py
       - tests/e2e/test_ranking.py
 
@@ -43,7 +44,8 @@ stories:
       how fast their data ages. The field is nullable (None = no decay).
     status: passing
     verified_by:
-      - tests/core/test_doc_weights.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_write_record.py
       - tests/e2e/test_ranking.py
 
   STORY-005:

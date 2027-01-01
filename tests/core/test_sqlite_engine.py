@@ -1,139 +1,242 @@
 """
-STORY-002: SQLite Embedded Storage Engine
+How the SQLite store uses its connection: the vector extension, and sharing the file
+with other programs.
+
+SPEC-001 / STORY-002: SQLite Embedded Storage Engine
 """
 
 import sqlite3
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from typing import Any
 
 import pytest
+from stored import NOTHING, count_parts, read_records, run_sql, save_record
 
 from team_mind_mcp.storage import StorageAdapter
 
 
-def test_sqlite_database_initialization(tmp_path):
-    """
-    AC-001: Database Initialization
-    """
-    db_path = tmp_path / "test.db"
+@pytest.fixture
+def connections(monkeypatch: pytest.MonkeyPatch) -> list[sqlite3.Connection]:
+    """Every connection to a database that is opened during the test."""
+    opened: list[sqlite3.Connection] = []
+    connect = sqlite3.connect
 
-    # Given a valid SQLite file path
-    adapter = StorageAdapter(str(db_path))
+    def connect_and_remember(*args: Any, **options: Any) -> sqlite3.Connection:
+        opened.append(connect(*args, **options))
+        return opened[-1]
 
-    # When the StorageAdapter is initialized
-    adapter.initialize()
-
-    # Then it creates the necessary tables for documents, metadata, and vectors if they do not exist
-    # And the connection pool is established
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.cursor()
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
-        tables = [row[0] for row in cursor.fetchall()]
-        assert "documents" in tables
-
-        cursor.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' OR type='view';"
-        )
-        all_tables = [row[0] for row in cursor.fetchall()]
-        assert "vec_documents" in all_tables
-
-    adapter.close()
+    monkeypatch.setattr(sqlite3, "connect", connect_and_remember)
+    return opened
 
 
-def test_sqlite_vector_extension_required(tmp_path, monkeypatch):
-    """
-    AC-002: Vector Extension Required
-    """
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-
-    # Given an environment where sqlite-vec cannot be compiled or loaded
-    # MOCK sqlite_vec.load to raise an ImportError
-    import sqlite_vec
-
-    def mock_load(conn):
-        raise ImportError("sqlite-vec extension missing")
-
-    monkeypatch.setattr(sqlite_vec, "load", mock_load)
-
-    # When the StorageAdapter attempts to initialize
-    with pytest.raises(RuntimeError) as exc_info:
-        adapter.initialize()
-
-    # Then it throws a clear initialization error stating the missing dependency
-    assert "Missing dependency or failed to load sqlite-vec" in str(exc_info.value)
-    # And gracefully exits before accepting connections
-    assert adapter._conn is None
+@pytest.fixture
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make a storage that is opened from now on fail where it would wait."""
+    monkeypatch.setattr("team_mind_mcp.storage._SECONDS_TO_WAIT_FOR_LOCK", 0)
 
 
-def test_sqlite_save_payload(tmp_path):
-    """
-    AC-003: Save Payload
-    """
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
+@pytest.fixture
+def other_program(storage: StorageAdapter) -> Iterator[sqlite3.Connection]:
+    """Another program's connection to the same database. It never waits."""
+    with closing(sqlite3.connect(storage.db_path, timeout=0)) as connection:
+        connection.isolation_level = None
+        yield connection
 
-    # Given an active StorageAdapter
-    # When a plugin attempts to insert a document with a 768-dimensional vector, an origin URI, and arbitrary JSON metadata
-    test_vector = [0.1] * 768
-    doc_id = adapter.save_payload(
-        uri="file:///tmp/test.md",
-        metadata={"author": "team-mind", "tags": ["test"]},
-        vector=test_vector,
-        plugin="test_plugin",
-        record_type="test_type",
+
+# --- The vector extension ---
+
+
+def test_without_the_vector_extension_nothing_is_opened(
+    monkeypatch: pytest.MonkeyPatch, connections: list[sqlite3.Connection]
+) -> None:
+    """AC-002: Vector Extension Required"""
+
+    # Given an installation in which sqlite-vec can't be loaded
+    def fail(_: sqlite3.Connection) -> None:
+        raise ImportError("no such module")
+
+    monkeypatch.setattr("sqlite_vec.load", fail)
+    storage = StorageAdapter(":memory:")
+
+    # When a storage is opened, then the error names what is missing
+    with pytest.raises(RuntimeError, match="failed to load sqlite-vec: no such module"):
+        storage.initialize()
+
+    # And it has no connection left
+    with pytest.raises(RuntimeError, match="not initialized"):
+        storage.count_vectors()
+    [connection] = connections
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
+
+
+# --- Waiting for other programs ---
+
+
+def test_a_storage_waits_ten_seconds_for_its_turn_to_write(
+    connections: list[sqlite3.Connection],
+) -> None:
+    # Given an open storage
+    with closing(StorageAdapter(":memory:")) as storage:
+        storage.initialize()
+        [connection] = connections
+
+        # When its connection is asked how long it waits for the write lock
+        [[milliseconds]] = connection.execute("PRAGMA busy_timeout")
+
+    # Then another program has the time to store a large document
+    assert milliseconds == 10_000
+
+
+def test_other_writers_wait_from_the_start_of_a_block(
+    storage: StorageAdapter, other_program: sqlite3.Connection
+) -> None:
+    # Given a block that has written nothing yet
+    # When another program wants to write, then it is not its turn
+    with (
+        storage.transaction(),
+        pytest.raises(sqlite3.OperationalError, match="locked"),
+    ):
+        other_program.execute("BEGIN IMMEDIATE")
+
+    # And after the block it is
+    other_program.execute("BEGIN IMMEDIATE")
+
+
+def test_others_can_read_during_a_large_block(
+    storage: StorageAdapter, other_program: sqlite3.Connection
+) -> None:
+    # Given a block that writes more than SQLite keeps in memory by itself
+    with storage.transaction():
+        save_record(storage, metadata={"text": "x" * 5_000_000})
+
+        # When another program reads, then it sees what was there before
+        [[count]] = other_program.execute("SELECT COUNT(*) FROM documents")
+        assert count == 0
+
+
+@pytest.mark.usefixtures("no_waiting")
+def test_a_source_with_no_sent_text_needs_no_turn_to_write(
+    storage: StorageAdapter, other_program: sqlite3.Connection
+) -> None:
+    # Given a stored source, and another program that is writing
+    save_record(storage, "note://1")
+    other_program.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        save_record(storage, "note://2")
+
+    # When the pipeline drops the text that might have been sent in for the source
+    # Then there is nothing to drop, so nothing to wait for
+    storage.keep_sent_text("note://1", "notes", None)
+
+
+@pytest.mark.usefixtures("no_waiting")
+def test_a_database_opens_while_another_program_writes(
+    storage: StorageAdapter, other_program: sqlite3.Connection
+) -> None:
+    # Given a database without records, and a program that is writing to it
+    other_program.execute("BEGIN IMMEDIATE")
+
+    # When it is opened once more, then it doesn't have to wait for that program
+    with closing(StorageAdapter(storage.db_path)) as opened:
+        opened.initialize()
+        assert opened.has_outdated_vectors() is False
+
+
+# --- Giving other programs a turn ---
+
+
+def write_slowly(storage: StorageAdapter, uri: str) -> None:
+    """Save a record in a block that takes long enough to owe others a pause."""
+    with storage.transaction():
+        save_record(storage, uri)
+        time.sleep(0.25)
+
+
+async def test_another_program_can_write_during_a_large_batch(
+    storage: StorageAdapter,
+) -> None:
+    save_record(storage, "note://old")
+    with ThreadPoolExecutor() as elsewhere:
+        # Given another program that wants to write while a batch goes on
+        with storage.transaction():
+            change = "UPDATE documents SET plugin = 'other' WHERE uri = 'note://old'"
+            writing = elsewhere.submit(run_sql, storage, change)
+            write_slowly(storage, "note://new")
+            assert not writing.done()
+
+        # When the batch goes on without an end
+        for number in range(4):
+            await storage.let_others_write()
+            write_slowly(storage, f"note://{number}")
+
+        # Then the other program got its turn before the batch was done
+        assert writing.done()
+    assert read_records(storage)[0].plugin == "other"
+
+
+async def test_a_batch_that_writes_little_is_not_slowed_down(
+    storage: StorageAdapter,
+) -> None:
+    # Given a batch of small sources, just after a pause
+    write_slowly(storage, "note://1")
+    await storage.let_others_write()
+    started = time.monotonic()
+
+    # When each gives others a turn
+    for _ in range(100):
+        await storage.let_others_write()
+
+    # Then that takes no time to speak of
+    assert time.monotonic() - started < 0.1
+
+
+# --- Errors after which SQLite itself undoes everything ---
+
+
+@pytest.fixture
+def full_disk(storage: StorageAdapter) -> None:
+    """Make SQLite undo the whole transaction that saves ``note://too-large``."""
+    run_sql(
+        storage,
+        "CREATE TRIGGER full_disk AFTER INSERT ON documents "
+        "WHEN NEW.uri = 'note://too-large' "
+        "BEGIN SELECT RAISE(ROLLBACK, 'disk is full'); END",
     )
 
-    # Then the record is successfully committed to the database
-    # And an internal document ID is returned
-    assert doc_id > 0
 
-    # Verify the document
-    with adapter._conn:
-        cursor = adapter._conn.execute(
-            "SELECT uri, metadata FROM documents WHERE id = ?", (doc_id,)
-        )
-        row = cursor.fetchone()
-        assert row[0] == "file:///tmp/test.md"
-        assert "team-mind" in row[1]
+@pytest.mark.usefixtures("full_disk")
+@pytest.mark.parametrize("goes_on", [True, False], ids=["writes more", "just ends"])
+def test_a_block_that_sqlite_undid_cannot_go_on(
+    storage: StorageAdapter, *, goes_on: bool
+) -> None:
+    # Given a block that overlooks an error after which SQLite undid all of it,
+    # and then writes more, or ends as if all was well
+    def overlook_an_error() -> None:
+        with storage.transaction():
+            save_record(storage, "note://1")
+            with pytest.raises(sqlite3.Error, match="disk is full"):
+                save_record(storage, "note://too-large")
+            if goes_on:
+                save_record(storage, "note://2")
 
-    adapter.close()
+    # When it runs, then it fails, and nothing of it is stored
+    with pytest.raises(sqlite3.OperationalError, match="undid this whole step"):
+        overlook_an_error()
+    assert count_parts(storage) == NOTHING
 
 
-def test_sqlite_retrieve_by_vector_similarity(tmp_path):
-    """
-    AC-004: Retrieve by Vector Similarity
-    """
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
+@pytest.mark.usefixtures("full_disk")
+def test_an_error_survives_when_sqlite_undoes_everything(
+    storage: StorageAdapter,
+) -> None:
+    # Given a block that fails with an error after which SQLite undid all of it
+    with pytest.raises(sqlite3.Error, match="disk is full"), storage.transaction():
+        save_record(storage, "note://too-large")
 
-    # Given a populated vector table with known embeddings
-    # Insert 3 test vectors
-    v1 = [1.0] + [0.0] * 767  # Document 1: 1 at index 0
-    v2 = [0.0, 1.0] + [0.0] * 766  # Document 2: 1 at index 1
-    v3 = [-1.0] + [0.0] * 767  # Document 3: -1 at index 0 (furthest from v1)
-
-    doc1 = adapter.save_payload(
-        "doc1", {"name": "doc1"}, v1, plugin="p", record_type="t"
-    )
-    doc2 = adapter.save_payload(
-        "doc2", {"name": "doc2"}, v2, plugin="p", record_type="t"
-    )
-    adapter.save_payload("doc3", {"name": "doc3"}, v3, plugin="p", record_type="t")
-
-    # When a KNN semantic query is executed with a target vector and a limit=2
-    # Search for v1
-    results = adapter.retrieve_by_vector_similarity(target_vector=v1, limit=2)
-
-    # Then exactly 2 (or fewer) results are returned
-    assert len(results) == 2
-
-    # And they are ordered descending by similarity score (ascending by distance)
-    # The first result should be doc1 (distance 0.0)
-    assert results[0]["id"] == doc1
-    assert results[0]["uri"] == "doc1"
-
-    # The second result should be doc2 (further than doc1, but closer than doc3)
-    assert results[1]["id"] == doc2
-
-    adapter.close()
+    # When another record is saved, then it is stored as usual
+    save_record(storage, "note://later")
+    assert [record.uri for record in read_records(storage)] == ["note://later"]

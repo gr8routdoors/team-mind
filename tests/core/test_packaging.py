@@ -1,45 +1,42 @@
 """
-STORY-000: Executable Packaging & Delivery
+SPEC-001 / STORY-000: Executable Packaging & Delivery
 """
 
-import os
 import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).parents[2]
 
 
-def test_packaging_valid_package_build():
+def run_uv(*arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run ``uv`` in the project's folder."""
+    return subprocess.run(
+        ["uv", *arguments], capture_output=True, text=True, cwd=ROOT, check=False
+    )
+
+
+def test_the_project_builds_into_a_package(tmp_path: Path) -> None:
     """
     AC-001: Valid Package Build
     """
-    # Given a properly structured pyproject.toml
-    assert os.path.exists("pyproject.toml")
+    # Given the project
+    # When it is built
+    built = run_uv("build", "--out-dir", str(tmp_path))
 
-    # When the user executes uv build
-    result = subprocess.run(["uv", "build"], capture_output=True, text=True)
-
-    # Then the project successfully compiles into a .whl and .tar.gz distribution
-    assert result.returncode == 0, f"uv build failed: {result.stderr}"
-    assert os.path.exists("dist"), "dist directory not found"
-
-    # Check that wheel and tar.gz were created
-    files = os.listdir("dist")
-    assert any(f.endswith(".whl") for f in files), "No wheel file found in dist/"
-    assert any(f.endswith(".tar.gz") for f in files), "No tar.gz file found in dist/"
+    # Then there is a wheel and a source distribution
+    assert built.returncode == 0, built.stderr
+    assert len(list(tmp_path.glob("team_mind_mcp-*.whl"))) == 1
+    assert len(list(tmp_path.glob("team_mind_mcp-*.tar.gz"))) == 1
 
 
-def test_packaging_cli_entry_point_execution():
+def test_the_package_adds_the_command() -> None:
     """
     AC-002: CLI Entry Point Execution
     """
-    # Given the package is correctly installed (we simulate execution via uv run)
-    env = os.environ.copy()
-    env["PYTHONPATH"] = "src"
+    # Given the installed package
+    # When its command is run
+    done = run_uv("run", "team-mind-mcp")
 
-    # When a user invokes the CLI entry point
-    result = subprocess.run(
-        ["uv", "run", "team-mind-mcp"], capture_output=True, text=True, env=env
-    )
-
-    # Then the application triggers the main MCP server startup routine
-    # And returns a successful exit code
-    assert result.returncode == 0, f"CLI failed: {result.stderr}"
-    assert "Team Mind MCP Server initializing..." in result.stdout
+    # Then it starts, and ends without an error
+    assert done.returncode == 0, done.stderr
+    assert "Team Mind MCP Server initializing..." in done.stdout

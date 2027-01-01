@@ -160,7 +160,6 @@ def test_a_large_limit_is_served_up_to_the_engines_own(storage: StorageAdapter) 
 # --- STORY-006: Tombstone Support ---
 
 
-@pytest.mark.asyncio
 async def test_a_record_can_be_hidden_and_shown_again(
     tenants: TenantStorageManager, storage: StorageAdapter
 ) -> None:

@@ -5,7 +5,6 @@ SPEC-003 / STORY-004: Two-Phase Ingestion Pipeline
 import asyncio
 from pathlib import Path
 
-import pytest
 from stand_ins import StandInObserver, StandInProcessor
 
 from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
@@ -24,7 +23,6 @@ class SlowProcessor(StandInProcessor):
         return await super().process_bundle(bundle)
 
 
-@pytest.mark.asyncio
 async def test_the_events_of_all_processors_are_returned_in_one_list(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
 ) -> None:
@@ -47,7 +45,6 @@ async def test_the_events_of_all_processors_are_returned_in_one_list(
     assert bundle.events == [*two, *three]
 
 
-@pytest.mark.asyncio
 async def test_observers_are_called_once_all_processors_have_finished(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
 ) -> None:
@@ -69,7 +66,6 @@ async def test_observers_are_called_once_all_processors_have_finished(
     assert observer.calls == [[*late, *early]]
 
 
-@pytest.mark.asyncio
 async def test_an_observer_without_a_filter_is_called_when_there_are_no_events(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
 ) -> None:

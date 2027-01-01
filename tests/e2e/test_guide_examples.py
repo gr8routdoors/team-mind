@@ -150,7 +150,6 @@ def test_every_python_example_is_valid_python():
         compile(method + "\n    pass", "guide", "exec")
 
 
-@pytest.mark.asyncio
 async def test_the_tool_example_answers_calls(add_example):
     # Given the example of a plugin with a tool
     [code, _judged_by_item] = examples("ToolProvider")
@@ -167,7 +166,6 @@ async def test_the_tool_example_answers_calls(add_example):
         assert "my_data_type" in listed.text
 
 
-@pytest.mark.asyncio
 async def test_the_storage_example_reads_what_is_stored(add_example, notes):
     # Given the example of a tool that keeps the storage, finished with a reply
     [code] = [each for each in all_examples() if "class MyToolPlugin" in each]
@@ -186,7 +184,6 @@ async def test_the_storage_example_reads_what_is_stored(add_example, notes):
         assert reply.text == "Rotate the keys"
 
 
-@pytest.mark.asyncio
 async def test_the_processor_example_stores_files(add_example, notes):
     # Given the example of a processor, and a file for it
     [code] = examples("IngestProcessor")
@@ -220,7 +217,6 @@ async def test_the_processor_example_stores_files(add_example, notes):
         }
 
 
-@pytest.mark.asyncio
 async def test_the_reliability_example_seeds_the_score(add_example, notes):
     # Given the example of a processor that declares a reliability
     [code] = examples("How to implement it in your plugin")
@@ -244,7 +240,6 @@ async def test_the_reliability_example_seeds_the_score(add_example, notes):
 @pytest.mark.parametrize(
     ("semantic_type", "is_heard"), [("architecture_docs", True), ("recipes", False)]
 )
-@pytest.mark.asyncio
 async def test_the_filter_example_hears_only_its_events(
     add_example, notes, log, semantic_type, is_heard
 ):
@@ -263,7 +258,6 @@ async def test_the_filter_example_hears_only_its_events(
     assert ("keys.md" in log.read_text()) == is_heard
 
 
-@pytest.mark.asyncio
 async def test_the_segment_examples_keep_feedback_through_an_edit(add_example, notes):
     # Given a plugin put together from the guide's examples for segments
     [write_source] = examples("Creating parents and segments")

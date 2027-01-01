@@ -1,174 +1,113 @@
-"""Tests for reliability_hint propagation through pipeline and MCP tool (SPEC-007 STORY-004)."""
+"""
+SPEC-007 / STORY-001: Reliability Hint on IngestionBundle
+SPEC-007 / STORY-004: Pipeline and MCP Tool Propagation
+
+A reliability can be stated in the code, in a tool call and on the command line.
+"""
+
+from pathlib import Path
+from typing import Any
 
 import pytest
+from stand_ins import StandInProcessor
+from stored import read_records, read_weight
+from tool_calls import ask_for_text
 
-from team_mind_mcp.ingestion import IngestionBundle, IngestionEvent, IngestionPipeline
+from team_mind_mcp import cli
+from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
-from team_mind_mcp.server import IngestProcessor, PluginRegistry
+from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
-# ---------------------------------------------------------------------------
-# Test helpers
-# ---------------------------------------------------------------------------
-
-
-class _TrackingProcessor(IngestProcessor):
-    """Processor that records every bundle it receives."""
-
-    def __init__(self, proc_name: str = "tracking_proc"):
-        self._name = proc_name
-        self.received_bundles: list[IngestionBundle] = []
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def supported_media_types(self) -> list[str] | None:
-        return None
-
-    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        self.received_bundles.append(bundle)
-        return [IngestionEvent(plugin=self.name, record_type="doc", uris=bundle.uris)]
+stated_or_not = pytest.mark.parametrize(
+    ("options", "hint"),
+    [
+        pytest.param({"reliability_hint": 0.8}, 0.8, id="stated"),
+        pytest.param({}, None, id="AC-004 not stated"),
+    ],
+)
 
 
-# ---------------------------------------------------------------------------
-# AC-001: Pipeline accepts reliability_hint and sets it on the bundle
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def processor(registry: PluginRegistry) -> StandInProcessor:
+    """A processor that receives everything."""
+    plugin = StandInProcessor()
+    registry.register(plugin, semantic_types=["*"])
+    return plugin
 
 
-@pytest.mark.asyncio
-async def test_pipeline_ingest_sets_reliability_hint(tmp_path):
+@stated_or_not
+async def test_the_pipeline_hands_on_the_reliability(
+    pipeline: IngestionPipeline,
+    processor: StandInProcessor,
+    page: Path,
+    options: dict[str, Any],
+    hint: float | None,
+) -> None:
     """
-    AC-001: pipeline.ingest(uris, reliability_hint=0.8)
-    -> bundle.reliability_hint == 0.8
+    AC-001: Pipeline Accepts Hint
+    AC-004: No Hint Means None
     """
-    proc = _TrackingProcessor()
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
+    # When a page is ingested
+    bundle = await pipeline.ingest([page.as_uri()], **options)
 
-    pipeline = IngestionPipeline(registry)
-
-    f = tmp_path / "doc.md"
-    f.write_text("content")
-
-    bundle = await pipeline.ingest([f.as_uri()], reliability_hint=0.8)
-
+    # Then the processor's bundle has the hint, and so has the returned one
+    assert [received.reliability_hint for received in processor.received] == [hint]
     assert bundle is not None
-    assert bundle.reliability_hint == 0.8
+    assert bundle.reliability_hint == hint
 
 
-# ---------------------------------------------------------------------------
-# AC-002: Processor bundle also receives reliability_hint
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_proc_bundle_receives_reliability_hint(tmp_path):
+@stated_or_not
+async def test_the_tool_hands_on_the_reliability(
+    registry: PluginRegistry,
+    tenants: TenantStorageManager,
+    processor: StandInProcessor,
+    page: Path,
+    options: dict[str, Any],
+    hint: float | None,
+) -> None:
     """
-    AC-002 (gap fix): per-processor bundle also carries reliability_hint
-    so processors can read it.
+    AC-002: MCP Tool Accepts Hint
+    AC-004: No Hint Means None
     """
-    proc = _TrackingProcessor()
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
+    # Given the ingestion tool, which offers the option
+    plugin = IngestionPlugin(registry, tenant_manager=tenants)
+    [schema] = [
+        tool.inputSchema
+        for tool in plugin.get_tools()
+        if tool.name == "ingest_documents"
+    ]
+    assert schema["properties"]["reliability_hint"]["type"] == "number"
 
-    pipeline = IngestionPipeline(registry)
-
-    f = tmp_path / "doc.md"
-    f.write_text("content")
-
-    await pipeline.ingest([f.as_uri()], reliability_hint=0.7)
-
-    assert len(proc.received_bundles) == 1
-    assert proc.received_bundles[0].reliability_hint == 0.7
-
-
-# ---------------------------------------------------------------------------
-# AC-004: No hint means None
-# ---------------------------------------------------------------------------
+    # When it is called, then the processor's bundle has the hint
+    await ask_for_text(plugin, "ingest_documents", uris=[page.as_uri()], **options)
+    assert [received.reliability_hint for received in processor.received] == [hint]
 
 
-@pytest.mark.asyncio
-async def test_pipeline_ingest_no_hint_is_none(tmp_path):
-    """
-    AC-004: pipeline.ingest(uris) with no reliability_hint
-    -> bundle.reliability_hint is None
-    """
-    proc = _TrackingProcessor()
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
+@pytest.mark.parametrize(
+    ("options", "score"),
+    [
+        pytest.param(["--reliability", "0.8"], 0.8, id="stated"),
+        pytest.param([], 0.0, id="not stated"),
+    ],
+)
+def test_the_command_line_hands_on_the_reliability(
+    monkeypatch: pytest.MonkeyPatch,
+    tenants: TenantStorageManager,
+    storage: StorageAdapter,
+    page: Path,
+    options: list[str],
+    score: float,
+) -> None:
+    """AC-003: CLI Accepts Flag"""
+    # Given a command to ingest a page
+    command = ["team-mind-mcp", "--db-path", tenants.base_path, "ingest", str(page)]
+    monkeypatch.setattr("sys.argv", [*command, *options])
 
-    pipeline = IngestionPipeline(registry)
+    # When it is run
+    assert cli.main() == 0
 
-    f = tmp_path / "doc.md"
-    f.write_text("content")
-
-    bundle = await pipeline.ingest([f.as_uri()])
-
-    assert bundle is not None
-    assert bundle.reliability_hint is None
-
-
-@pytest.mark.asyncio
-async def test_proc_bundle_no_hint_is_none(tmp_path):
-    """
-    AC-004 (proc bundle): per-processor bundle also has None when not specified.
-    """
-    proc = _TrackingProcessor()
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
-
-    pipeline = IngestionPipeline(registry)
-
-    f = tmp_path / "doc.md"
-    f.write_text("content")
-
-    await pipeline.ingest([f.as_uri()])
-
-    assert len(proc.received_bundles) == 1
-    assert proc.received_bundles[0].reliability_hint is None
-
-
-# ---------------------------------------------------------------------------
-# AC-002: MCP tool ingest_documents accepts reliability_hint
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_mcp_tool_schema_includes_reliability_hint():
-    """
-    AC-002: ingest_documents tool schema includes reliability_hint property.
-    """
-    registry = PluginRegistry()
-    plugin = IngestionPlugin(registry)
-
-    tools = plugin.get_tools()
-    ingest_tool = next(t for t in tools if t.name == "ingest_documents")
-
-    assert "reliability_hint" in ingest_tool.inputSchema["properties"]
-    hint_schema = ingest_tool.inputSchema["properties"]["reliability_hint"]
-    assert hint_schema["type"] == "number"
-
-
-@pytest.mark.asyncio
-async def test_mcp_tool_passes_reliability_hint_to_pipeline(tmp_path):
-    """
-    AC-002: ingest_documents(uris=[...], reliability_hint=0.7)
-    -> bundle has reliability_hint=0.7
-    """
-    proc = _TrackingProcessor()
-    registry = PluginRegistry()
-    registry.register(proc, semantic_types=["*"])
-
-    plugin = IngestionPlugin(registry)
-
-    f = tmp_path / "doc.md"
-    f.write_text("content")
-
-    await plugin.call_tool(
-        "ingest_documents",
-        {"uris": [f.as_uri()], "reliability_hint": 0.7},
-    )
-
-    assert len(proc.received_bundles) == 1
-    assert proc.received_bundles[0].reliability_hint == 0.7
+    # Then the reliability is the score that the page's text starts with
+    [chunk] = read_records(storage, "markdown_chunk")
+    assert read_weight(storage, chunk.id).usage_score == score

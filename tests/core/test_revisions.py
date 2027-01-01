@@ -1,12 +1,16 @@
 """How the pieces of an edited text are found again, with their feedback."""
 
 import pytest
+from stored import run_sql, save_parent, save_record
 
 from team_mind_mcp.revisions import match_pieces
 from team_mind_mcp.storage import StorageAdapter
 
 KEYS = "Rotate the signing keys every quarter."
 LUNCH = "The office lunch is on Friday."
+
+
+# --- Which piece is which ---
 
 
 @pytest.mark.parametrize(
@@ -58,135 +62,138 @@ LUNCH = "The office lunch is on Friday."
         pytest.param([KEYS], [], [], id="nothing left"),
     ],
 )
-def test_pieces_are_found_again(old, new, matches):
+def test_pieces_are_found_again(
+    old: list[str], new: list[str], matches: list[int | None]
+) -> None:
     # Given the pieces of a text and those of its new version
-    # When they are matched
-    # Then each new piece gets the old one that it was
+    # When they are matched, then each new piece gets the old one that it was
     assert match_pieces(old, new) == matches
 
 
-def test_an_edited_piece_of_a_long_text_is_found():
-    # Given a long text whose paragraphs share many of their words
-    old = [f"See the section about topic{n} for the details." for n in range(500)]
-    new = [text.replace("details", "background") for text in reversed(old)]
-
-    # When every paragraph is edited and moved
-    # Then each is found by the word that is its own
-    assert match_pieces(old, new) == list(reversed(range(500)))
-
-
-def test_words_that_are_everywhere_do_not_tell_which_piece_it_was():
-    # Given a long text whose paragraphs share many of their words
-    old = [f"See the section about topic{n} for the details." for n in range(500)]
-
-    # When all of them give way to one that has only those words in common with them
-    # Then that one is new
-    assert match_pieces(old, ["See the section about it for the details."]) == [None]
-
-
 @pytest.fixture
-def storage(tmp_path):
-    """A database with a document in two segments."""
-    adapter = StorageAdapter(str(tmp_path / "database.sqlite"))
-    adapter.initialize()
-    save_document(adapter)
-    yield adapter
-    adapter.close()
+def long_text() -> list[str]:
+    """Many paragraphs that share most of their words."""
+    return [f"See the section about topic{n} for the details." for n in range(500)]
 
 
-def save_document(storage: StorageAdapter, plugin: str = "p") -> list[int]:
+def test_an_edited_piece_of_a_long_text_is_found(long_text: list[str]) -> None:
+    # Given a long text of which every paragraph is edited and moved
+    new = [text.replace("details", "background") for text in reversed(long_text)]
+
+    # When they are matched, then each is found by the word that is its own
+    assert match_pieces(long_text, new) == list(reversed(range(500)))
+
+
+def test_words_that_are_everywhere_do_not_tell_which_piece_it_was(
+    long_text: list[str],
+) -> None:
+    # Given a long text that gives way to one paragraph with only its common words
+    new = ["See the section about it for the details."]
+
+    # When they are matched, then that one is new
+    assert match_pieces(long_text, new) == [None]
+
+
+# --- The feedback on a piece ---
+
+
+def save_document(
+    storage: StorageAdapter, uri: str = "file:///a", *, plugin: str = "notes"
+) -> tuple[int, int]:
     """Save a document with the segments "one" and "two", and return their ids."""
-    parent = storage.save_parent("file:///a", plugin, "source", {})
-    return [
-        storage.save_payload(
-            f"file:///a#{text}",
+    parent = save_parent(storage, uri, plugin=plugin)
+    one, two = (
+        save_record(
+            storage,
+            f"{uri}#{text}",
             {"text": text},
-            [0.1] * 768,
             plugin=plugin,
-            record_type="piece",
             parent_id=parent,
-            initial_score=0.5,
+            starting_score=0.5,
         )
         for text in ("one", "two")
-    ]
+    )
+    return one, two
 
 
-def test_feedback_can_be_read_and_given_to_the_new_segment(storage):
+def test_feedback_can_be_read_and_given_to_the_new_segment(
+    storage: StorageAdapter,
+) -> None:
     # Given a document of which the second segment is rated and hidden
-    [_, rated] = storage.get_document_with_segments(1)["segments"]
-    before = storage.update_weight(rated["id"], 4, tombstone=True)
+    _, rated = save_document(storage)
+    given = storage.update_weight(rated, 4, tombstone=True)
+    assert given["usage_score"] == 4.5
 
-    # When its feedback is read and it is stored again
-    segments = storage.read_segment_feedback("file:///a", "p", "source")
-    storage.delete_by_uri("file:///a", "p", "source")
-    [_, new_id] = save_document(storage)
-    storage.restore_feedback(new_id, segments[1]["feedback"])
+    # When its feedback is read
+    one, two = storage.read_segment_feedback("file:///a", "notes", "document")
+
+    # Then only that segment has any
+    assert one == {"metadata": {"text": "one"}, "feedback": None}
+    assert two == {"metadata": {"text": "two"}, "feedback": given}
+
+    # When the document is stored again and the new segment gets it
+    storage.delete_by_uri("file:///a", "notes", "document")
+    _, new = save_document(storage)
+    storage.restore_feedback(new, two["feedback"])
 
     # Then the new segment has the same feedback, and the next rating builds on it
-    assert [segment["metadata"]["text"] for segment in segments] == ["one", "two"]
-    assert segments[0]["feedback"] is None
-    [_, after] = storage.read_segment_feedback("file:///a", "p", "source")
-    assert after["feedback"] == {
-        "doc_id": new_id,
-        "usage_score": before["usage_score"],
-        "signal_count": before["signal_count"],
-        "tombstoned": before["tombstoned"],
-        "last_accessed": before["last_accessed"],
-    }
-    assert storage.update_weight(new_id, 0)["usage_score"] == 2.25
+    _, two = storage.read_segment_feedback("file:///a", "notes", "document")
+    assert two["feedback"] == {**given, "doc_id": new}
+    assert storage.update_weight(new, 0)["usage_score"] == 2.25
 
 
-def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(storage):
+def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
+    storage: StorageAdapter,
+) -> None:
     # Given a rated segment, and the document that replaces its document elsewhere
-    storage.update_weight(2, 4, reason="right")
-    [segment, _] = storage.read_segment_feedback("file:///a", "p", "source")
-    parent = storage.save_parent("file:///renamed", "p", "source")
-    new_id = storage.save_payload(
-        "file:///renamed#0", {}, [0.1] * 768, "p", "piece", parent_id=parent
-    )
+    rated, _ = save_document(storage)
+    storage.update_weight(rated, 4, reason="right")
+    one, _ = storage.read_segment_feedback("file:///a", "notes", "document")
+    new, _ = save_document(storage, "file:///renamed")
 
     # When the new segment gets the feedback
-    storage.restore_feedback(new_id, segment["feedback"])
+    storage.restore_feedback(new, one["feedback"])
 
     # Then the reason is listed for the new document, and no more for the old one
     [entry] = storage.read_feedback_log(["file:///renamed"], limit=5)
-    assert (entry["doc_id"], entry["reason"]) == (new_id, "right")
+    assert (entry["doc_id"], entry["reason"]) == (new, "right")
     assert storage.read_feedback_log(["file:///a"], limit=5) == []
 
 
-def test_feedback_from_before_ratings_were_counted_is_read(storage):
+def test_feedback_from_before_ratings_were_counted_is_read(
+    storage: StorageAdapter,
+) -> None:
     # Given a rating by an older version, which didn't store the number of ratings
-    storage.update_weight(2, 4)
-    storage._conn.execute("UPDATE doc_weights SET signal_count = 0")
+    rated, _ = save_document(storage)
+    storage.update_weight(rated, 4)
+    run_sql(storage, "UPDATE doc_weights SET signal_count = 0")
 
-    # When the feedback is read
-    [rated, _] = storage.read_segment_feedback("file:///a", "p", "source")
-
-    # Then the rating is there
-    assert rated["feedback"]["usage_score"] == 4.5
-
-
-def test_only_the_feedback_of_that_plugin_is_read(storage):
-    # Given a document of another plugin at the same URI
-    save_document(storage, plugin="other")
-
-    # When the feedback on one of the two is read
-    # Then it lists the segments of that one
-    assert len(storage.read_segment_feedback("file:///a", "p", "source")) == 2
-    assert storage.read_segment_feedback("file:///b", "p", "source") == []
+    # When the feedback is read, then the rating is there
+    one, _ = storage.read_segment_feedback("file:///a", "notes", "document")
+    assert one["feedback"]["usage_score"] == 4.5
 
 
-def test_feedback_for_a_missing_record_is_refused(storage):
-    # Given feedback on a record that is gone
-    feedback = {
-        "doc_id": 98,
-        "usage_score": 4,
-        "signal_count": 1,
-        "tombstoned": False,
-        "last_accessed": None,
-    }
+def test_only_the_feedback_on_that_document_is_read(storage: StorageAdapter) -> None:
+    # Given documents of two plugins at the same URI, of which one is rated
+    save_document(storage)
+    rated, _ = save_document(storage, plugin="other")
+    storage.update_weight(rated, 4)
 
-    # When it is given to that record
-    # Then it is refused
-    with pytest.raises(ValueError, match="No weight entry"):
+    # When the feedback on the other one is read, then it has its own segments only
+    assert storage.read_segment_feedback("file:///a", "notes", "document") == [
+        {"metadata": {"text": "one"}, "feedback": None},
+        {"metadata": {"text": "two"}, "feedback": None},
+    ]
+
+    # And a URI that isn't stored has none
+    assert storage.read_segment_feedback("file:///b", "notes", "document") == []
+
+
+def test_feedback_for_a_missing_record_is_refused(storage: StorageAdapter) -> None:
+    # Given feedback on a record
+    rated, _ = save_document(storage)
+    feedback = storage.update_weight(rated, 4)
+
+    # When it is given to a record that isn't there, then it is refused
+    with pytest.raises(ValueError, match="No weight entry for doc_id=99"):
         storage.restore_feedback(99, feedback)

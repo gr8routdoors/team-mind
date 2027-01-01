@@ -127,6 +127,7 @@ class TeamMind:
             text=True,
             env=self.env,
             timeout=60,
+            check=False,
         )
 
     @asynccontextmanager
@@ -166,7 +167,8 @@ class TeamMind:
     def undo_the_search_update(self) -> None:
         """Give the records what the version before meaning-based search stored."""
         with closing(sqlite3.connect(self._data_file)) as db, db:
-            db.enable_load_extension(True)
+            allow = True  # It can't be given by name, which Ruff asks for.
+            db.enable_load_extension(allow)
             sqlite_vec.load(db)
             old_vector = json.dumps([0.5] * 16 + [0.0] * 752)
             db.execute("UPDATE vec_documents SET embedding = ?", (old_vector,))
@@ -206,8 +208,8 @@ def website(tmp_path: Path) -> Iterator[tuple[Path, str]]:
     folder.mkdir()
 
     class QuietHandler(SimpleHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:
-            pass
+        def log_message(self, *_args: object, **_options: object) -> None:
+            """Leave the test's output alone."""
 
     handler = functools.partial(QuietHandler, directory=str(folder))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:

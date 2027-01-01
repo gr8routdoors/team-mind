@@ -1,304 +1,112 @@
 """
-SPEC-010 / STORY-005: Optional Vector Query (Weight-Ranked Retrieval)
-
-Tests for the retrieve_documents MCP tool on DocumentRetrievalPlugin:
-  - Default mode (vector) uses vector search
-  - Weight mode calls weight-ranked retrieval
-  - Weight mode does not require query_text
-  - metadata_filters passed through to vector path
-  - metadata_filters passed through to weight path
-  - Vector mode missing query_text raises an error
+SPEC-010 / STORY-005: Optional Vector Query, in the tool ``retrieve_documents``
 """
 
-import json
-from unittest.mock import patch
+from typing import Any
 
 import pytest
+from stored import save_record
+from tool_calls import ask
 
+from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import PluginRegistry
+from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 @pytest.fixture
-def storage(tenants):
-    adapter = tenants.get_adapter("default")
+def retrieval(
+    tenants: TenantStorageManager, registry: PluginRegistry
+) -> DocumentRetrievalPlugin:
+    return DocumentRetrievalPlugin(tenants, registry)
 
-    base_vec = [0.5] * 768
 
-    adapter.save_payload(
-        "uri1",
-        {"category": "sports"},
-        base_vec,
-        plugin="p",
-        record_type="t",
-        initial_score=2.0,
-    )
-    adapter.save_payload(
-        "uri2",
-        {"category": "news"},
-        base_vec,
-        plugin="p",
-        record_type="t",
-        initial_score=1.0,
-    )
-
-    return adapter
+BY_CLOSENESS = ["match", "other match", "favorite"]
+BY_SCORE = ["favorite", "other match", "match"]
 
 
 @pytest.fixture
-def plugin(storage, tenants):
-    return DocumentRetrievalPlugin(tenants, PluginRegistry())
-
-
-# ---------------------------------------------------------------------------
-# Default mode (vector) uses vector search
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_default_mode_uses_vector_search(plugin, storage):
-    """retrieve_documents with no query_mode defaults to 'vector' and calls
-    retrieve_by_vector_similarity."""
-    with patch.object(
-        storage,
-        "retrieve_by_vector_similarity",
-        wraps=storage.retrieve_by_vector_similarity,
-    ) as mock_vec:
-        response = await plugin.call_tool(
-            "retrieve_documents",
-            {"query_text": "sports news"},
+def records(storage: StorageAdapter) -> None:
+    """Records that come in another order by score than by their text."""
+    for uri, category, text, score in [
+        ("other match", "news", "The match was a draw!", 1.0),
+        ("favorite", "sports", "How to train", 2.0),
+        ("match", "sports", "The match was a draw.", 0.0),
+    ]:
+        save_record(
+            storage,
+            uri,
+            {"category": category},
+            near=embed_text(text),
+            starting_score=score,
         )
-    mock_vec.assert_called_once()
-    assert len(response) == 1
-    results = json.loads(response[0].text)
-    assert isinstance(results, list)
 
 
-@pytest.mark.asyncio
-async def test_explicit_vector_mode_uses_vector_search(plugin, storage):
-    """retrieve_documents with query_mode='vector' calls retrieve_by_vector_similarity."""
-    with patch.object(
-        storage,
-        "retrieve_by_vector_similarity",
-        wraps=storage.retrieve_by_vector_similarity,
-    ) as mock_vec:
-        response = await plugin.call_tool(
-            "retrieve_documents",
-            {"query_text": "sports news", "query_mode": "vector"},
-        )
-    mock_vec.assert_called_once()
-    assert len(response) == 1
-    results = json.loads(response[0].text)
-    assert isinstance(results, list)
+@pytest.mark.usefixtures("records")
+@pytest.mark.parametrize(
+    ("options", "found"),
+    [
+        pytest.param({}, BY_CLOSENESS, id="by default"),
+        pytest.param({"query_mode": "vector"}, BY_CLOSENESS, id="vector"),
+        pytest.param({"query_mode": "weight"}, BY_SCORE, id="weight, text ignored"),
+    ],
+)
+async def test_the_mode_says_what_records_are_ranked_by(
+    retrieval: DocumentRetrievalPlugin, options: dict[str, str], found: list[str]
+) -> None:
+    # Given records whose scores and texts put them in a different order
+    # When they are searched with a text, in one of the modes
+    text = "The match was a draw."
+    results = await ask(retrieval, "retrieve_documents", query_text=text, **options)
+
+    # Then the mode decides which of the two counts
+    assert [record["uri"] for record in results] == found
 
 
-# ---------------------------------------------------------------------------
-# Weight mode calls weight-ranked retrieval
-# ---------------------------------------------------------------------------
+@pytest.mark.usefixtures("records")
+async def test_a_ranking_by_score_needs_no_text(
+    retrieval: DocumentRetrievalPlugin,
+) -> None:
+    results = await ask(retrieval, "retrieve_documents", query_mode="weight")
+    assert [record["uri"] for record in results] == BY_SCORE
 
 
-@pytest.mark.asyncio
-async def test_weight_mode_calls_retrieve_by_weight(plugin, storage):
-    """retrieve_documents with query_mode='weight' calls retrieve_by_weight."""
-    with (
-        patch.object(
-            storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
-        ) as mock_weight,
-        patch.object(storage, "retrieve_by_vector_similarity") as mock_vec,
-    ):
-        response = await plugin.call_tool(
-            "retrieve_documents",
-            {"query_mode": "weight"},
-        )
-    mock_weight.assert_called_once()
-    mock_vec.assert_not_called()
-    assert len(response) == 1
-    results = json.loads(response[0].text)
-    assert isinstance(results, list)
-
-
-@pytest.mark.asyncio
-async def test_weight_mode_does_not_require_query_text(plugin, storage):
-    """retrieve_documents with query_mode='weight' succeeds without query_text."""
-    response = await plugin.call_tool(
-        "retrieve_documents",
-        {"query_mode": "weight"},
+@pytest.mark.usefixtures("records")
+@pytest.mark.parametrize(
+    ("options", "found"),
+    [
+        ({"query_text": "The match was a draw."}, ["match", "favorite"]),
+        ({"query_mode": "weight"}, ["favorite", "match"]),
+    ],
+)
+async def test_both_modes_take_metadata_filters(
+    retrieval: DocumentRetrievalPlugin, options: dict[str, str], found: list[str]
+) -> None:
+    # Given records of two categories
+    # When only one category is asked for, then the other is left out
+    sports = {"category": "sports"}
+    results = await ask(
+        retrieval, "retrieve_documents", metadata_filters=sports, **options
     )
-    assert len(response) == 1
-    results = json.loads(response[0].text)
-    assert isinstance(results, list)
-    assert len(results) > 0
+    assert [record["uri"] for record in results] == found
 
 
-@pytest.mark.asyncio
-async def test_weight_mode_ignores_query_text_if_provided(plugin, storage):
-    """retrieve_documents with query_mode='weight' ignores query_text even if given."""
-    with (
-        patch.object(
-            storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
-        ) as mock_weight,
-        patch.object(storage, "retrieve_by_vector_similarity") as mock_vec,
-    ):
-        response = await plugin.call_tool(
-            "retrieve_documents",
-            {"query_mode": "weight", "query_text": "this should be ignored"},
-        )
-    mock_weight.assert_called_once()
-    mock_vec.assert_not_called()
+@pytest.mark.parametrize("options", [{}, {"query_mode": "vector"}])
+async def test_a_search_by_closeness_needs_a_text(
+    retrieval: DocumentRetrievalPlugin, options: dict[str, str]
+) -> None:
+    with pytest.raises(ValueError, match="query_text is required for vector mode"):
+        await ask(retrieval, "retrieve_documents", **options)
 
 
-# ---------------------------------------------------------------------------
-# metadata_filters passed through to vector path
-# ---------------------------------------------------------------------------
+def test_the_tool_declares_its_options(retrieval: DocumentRetrievalPlugin) -> None:
+    # Given the tool as it is offered to a client
+    [tool] = [t for t in retrieval.get_tools() if t.name == "retrieve_documents"]
+    options: dict[str, dict[str, Any]] = tool.inputSchema["properties"]
 
-
-@pytest.mark.asyncio
-async def test_metadata_filters_passed_to_vector_path(plugin, storage):
-    """metadata_filters are forwarded to retrieve_by_vector_similarity."""
-    with patch.object(
-        storage,
-        "retrieve_by_vector_similarity",
-        wraps=storage.retrieve_by_vector_similarity,
-    ) as mock_vec:
-        response = await plugin.call_tool(
-            "retrieve_documents",
-            {
-                "query_text": "sports",
-                "query_mode": "vector",
-                "metadata_filters": {"category": "sports"},
-            },
-        )
-    call_kwargs = mock_vec.call_args
-    assert call_kwargs is not None
-    kwargs = call_kwargs.kwargs or {}
-    assert "metadata_filters" in kwargs
-    assert kwargs["metadata_filters"] == {"category": "sports"}
-    results = json.loads(response[0].text)
-    # Only the sports document should be returned
-    assert all(r.get("metadata", {}).get("category") == "sports" for r in results)
-
-
-@pytest.mark.asyncio
-async def test_metadata_filters_filter_vector_results(plugin, storage):
-    """metadata_filters properly filter results in vector mode."""
-    response = await plugin.call_tool(
-        "retrieve_documents",
-        {
-            "query_text": "sports",
-            "query_mode": "vector",
-            "metadata_filters": {"category": "sports"},
-        },
-    )
-    results = json.loads(response[0].text)
-    assert len(results) >= 1
-    assert all(r.get("metadata", {}).get("category") == "sports" for r in results)
-
-
-# ---------------------------------------------------------------------------
-# metadata_filters passed through to weight path
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_metadata_filters_passed_to_weight_path(plugin, storage):
-    """metadata_filters are forwarded to retrieve_by_weight."""
-    with patch.object(
-        storage, "retrieve_by_weight", wraps=storage.retrieve_by_weight
-    ) as mock_weight:
-        response = await plugin.call_tool(
-            "retrieve_documents",
-            {
-                "query_mode": "weight",
-                "metadata_filters": {"category": "news"},
-            },
-        )
-    call_kwargs = mock_weight.call_args
-    assert call_kwargs is not None
-    kwargs = call_kwargs.kwargs or {}
-    assert "metadata_filters" in kwargs
-    assert kwargs["metadata_filters"] == {"category": "news"}
-
-
-@pytest.mark.asyncio
-async def test_metadata_filters_filter_weight_results(plugin, storage):
-    """metadata_filters properly filter results in weight mode."""
-    response = await plugin.call_tool(
-        "retrieve_documents",
-        {
-            "query_mode": "weight",
-            "metadata_filters": {"category": "news"},
-        },
-    )
-    results = json.loads(response[0].text)
-    assert len(results) >= 1
-    assert all(r.get("metadata", {}).get("category") == "news" for r in results)
-
-
-# ---------------------------------------------------------------------------
-# Vector mode missing query_text raises error
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_vector_mode_missing_query_text_raises_error(plugin):
-    """retrieve_documents with query_mode='vector' and no query_text raises ValueError."""
-    with pytest.raises(ValueError, match="query_text"):
-        await plugin.call_tool(
-            "retrieve_documents",
-            {"query_mode": "vector"},
-        )
-
-
-@pytest.mark.asyncio
-async def test_default_mode_missing_query_text_raises_error(plugin):
-    """retrieve_documents with default mode and no query_text raises ValueError."""
-    with pytest.raises(ValueError, match="query_text"):
-        await plugin.call_tool(
-            "retrieve_documents",
-            {},
-        )
-
-
-# ---------------------------------------------------------------------------
-# Schema: retrieve_documents tool is in get_tools()
-# ---------------------------------------------------------------------------
-
-
-def test_retrieve_documents_tool_in_schema(plugin):
-    """retrieve_documents tool appears in get_tools()."""
-    tool_names = [t.name for t in plugin.get_tools()]
-    assert "retrieve_documents" in tool_names
-
-
-def test_retrieve_documents_schema_has_query_mode(plugin):
-    """retrieve_documents inputSchema includes query_mode with correct enum."""
-    tools = {t.name: t for t in plugin.get_tools()}
-    schema = tools["retrieve_documents"].inputSchema
-    props = schema["properties"]
-    assert "query_mode" in props
-    assert props["query_mode"].get("enum") == ["vector", "weight"]
-
-
-def test_retrieve_documents_schema_has_metadata_filters(plugin):
-    """retrieve_documents inputSchema includes metadata_filters as object."""
-    tools = {t.name: t for t in plugin.get_tools()}
-    schema = tools["retrieve_documents"].inputSchema
-    props = schema["properties"]
-    assert "metadata_filters" in props
-    assert props["metadata_filters"]["type"] == "object"
-
-
-def test_retrieve_documents_schema_has_query_text(plugin):
-    """retrieve_documents inputSchema includes query_text."""
-    tools = {t.name: t for t in plugin.get_tools()}
-    schema = tools["retrieve_documents"].inputSchema
-    props = schema["properties"]
-    assert "query_text" in props
-
-
-def test_retrieve_documents_schema_query_text_not_required(plugin):
-    """query_text should not be in required (weight mode doesn't need it)."""
-    tools = {t.name: t for t in plugin.get_tools()}
-    schema = tools["retrieve_documents"].inputSchema
-    required = schema.get("required", [])
-    assert "query_text" not in required
+    # Then it names both modes, takes filters, and can be called without a text
+    assert options["query_mode"]["enum"] == ["vector", "weight"]
+    assert options["metadata_filters"]["type"] == "object"
+    assert options["query_text"]["type"] == "string"
+    assert tool.inputSchema["required"] == []

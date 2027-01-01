@@ -124,7 +124,6 @@ def stored_page(storage: StorageAdapter, page: Path) -> int:
     )
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("stored_page")
 async def test_each_uri_has_a_context_of_its_own(
     registry: PluginRegistry, pipeline: IngestionPipeline, page: Path
@@ -159,7 +158,20 @@ async def test_each_uri_has_a_context_of_its_own(
         )
 
 
-@pytest.mark.asyncio
+async def test_without_storage_every_source_is_new(
+    registry: PluginRegistry, page: Path
+) -> None:
+    # Given a pipeline that has nowhere to look anything up
+    tracker = register_tracker(registry)
+
+    # When the plugin gets a page
+    await IngestionPipeline(registry).ingest([page.as_uri()])
+
+    # Then its context knows of nothing before it
+    [bundle] = tracker.received
+    assert bundle.contexts[page.as_uri()] == IngestionContext(uri=page.as_uri())
+
+
 @pytest.mark.parametrize(
     ("version", "version_changed"), [("1.0.0", False), ("2.0.0", True)]
 )
@@ -198,7 +210,6 @@ async def test_the_context_tells_what_the_plugin_stored_before(
     )
 
 
-@pytest.mark.asyncio
 async def test_each_processor_gets_its_own_history(
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
@@ -223,7 +234,6 @@ async def test_each_processor_gets_its_own_history(
 # --- STORY-005: MarkdownPlugin Idempotent Optimization ---
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_skips_unchanged_content(
     storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
@@ -244,7 +254,6 @@ async def test_markdown_skips_unchanged_content(
     assert read_records(storage) == before
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_replaces_changed_content(
     storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
@@ -274,7 +283,6 @@ async def test_markdown_replaces_changed_content(
     ]
 
 
-@pytest.mark.asyncio
 async def test_markdown_reprocesses_on_version_change(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
@@ -303,7 +311,6 @@ async def test_markdown_reprocesses_on_version_change(
     ] == [("markdown_source", "1.1.0"), ("markdown_chunk", "1.1.0")]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_stores_the_hash_and_its_version(
     storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
@@ -325,7 +332,6 @@ async def test_markdown_stores_the_hash_and_its_version(
     assert (source.plugin_version, chunk.plugin_version) == ("1.1.0", "1.1.0")
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("markdown")
 async def test_a_page_asked_for_twice_at_once_is_stored_once_as_it_is_now(
     storage: StorageAdapter,

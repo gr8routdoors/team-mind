@@ -24,8 +24,8 @@ stories:
       children). Returns the document ID for child segments to reference.
     status: passing
     verified_by:
-      - tests/core/test_save_parent.py
-      - tests/core/test_markdown_compliance.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_markdown_plugin.py
       - tests/e2e/test_ranking.py
 
   STORY-003:
@@ -37,7 +37,7 @@ stories:
       inserted document row. When None, behavior is identical to today.
     status: passing
     verified_by:
-      - tests/core/test_save_payload_parent_id.py
+      - tests/core/test_saving_records.py
       - tests/core/test_write_record.py
       - tests/e2e/test_plugins.py
 
@@ -54,7 +54,7 @@ stories:
       appear in results from either method.
     status: passing
     verified_by:
-      - tests/core/test_parent_id_in_results.py
+      - tests/core/test_searching_records.py
       - tests/e2e/test_plugins.py
       - tests/e2e/test_ranking.py
 
@@ -82,7 +82,7 @@ stories:
       non-tombstoned children.
     status: passing
     verified_by:
-      - tests/core/test_get_parent_aggregate_score.py
+      - tests/core/test_get_document_with_segments.py
 
   STORY-007:
     name: Delete Operations (Cascade + delete_by_id)
@@ -117,7 +117,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_ingest_processor.py
+      - tests/core/test_ingest_interfaces.py
       - tests/core/test_idempotent_ingestion.py
 
   STORY-009:
