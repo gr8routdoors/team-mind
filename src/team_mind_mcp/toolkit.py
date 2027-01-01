@@ -111,7 +111,6 @@ def write_record(
     record_type: str,
     payload: dict,
     uri: str,
-    tenant_id: str,
     *,
     spec: RecordTypeSpec,
     reliability_hint: float | None = None,

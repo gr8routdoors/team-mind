@@ -465,7 +465,7 @@ The pipeline uses `tenant_id` to get the correct `StorageAdapter` from `TenantSt
 6. For each processor and URI, _build_contexts() uses the adapter:
    storage.lookup_existing_docs(uri, plugin, record_type)
 7. Processor uses bundle.storage for writes:
-   write_record(bundle.storage, record_type, payload, uri, bundle.tenant_id, spec=...)
+   write_record(bundle.storage, record_type, payload, uri, spec=...)
 8. IngestionEvent emitted with tenant_id="user-123"
 9. Observers receive event, can filter/react by tenant
 ```

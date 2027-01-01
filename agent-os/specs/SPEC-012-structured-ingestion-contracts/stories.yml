@@ -24,9 +24,6 @@ stories:
       schema (reject on failure), embeds from embed_source (or writes no vector),
       content-hashes, applies the SPEC-007 reliability ladder, writes idempotently
       (insert vs update), and stores the payload 1:1 as the metadata sub-document.
-    # Minor nit for STORY-003 wiring: write_record's tenant_id param is unused
-    # (tenant is resolved via the storage adapter upstream) — reconcile when
-    # ingest_structured passes the tenant-scoped adapter.
     status: passing
     verified_by:
       - tests/core/test_write_record.py
@@ -105,6 +102,5 @@ verification:
     (only the deliberate SPEC-011 parent uses save_parent, preceded by
     validate_record). Plugin developer guide migrated fully to write_record.
   known_followups:
-    - "write_record tenant_id param is unused (adapter is tenant-scoped)."
     - "markdown process_bundle mutates a transient spec's .plugin instead of an
        explicit plugin= arg."

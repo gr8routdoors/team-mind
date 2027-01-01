@@ -214,7 +214,7 @@ class MyIngestionPlugin(IngestProcessor):
             doc_id = write_record(
                 bundle.storage, "processed_item",
                 payload,
-                uri, bundle.tenant_id,
+                uri,
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
                 context=bundle.contexts.get(uri),
@@ -452,7 +452,6 @@ try:
         "processed_item",               # record_type (routing / ownership key)
         {"summary": "..."},             # payload — stored 1:1 as metadata
         uri,                            # identity, with plugin and record_type
-        bundle.tenant_id,
         spec=spec,                      # keyword-only from here on
         reliability_hint=bundle.reliability_hint,  # top rung of the SPEC-007 ladder
         context=bundle.contexts.get(uri),          # optional — see below
@@ -514,7 +513,7 @@ from team_mind_mcp.toolkit import text_to_embed
 texts = [text_to_embed(payload, spec) or "" for payload in payloads]
 vectors = await embed_in_background(texts)  # one vector for each text, in order
 for uri, payload, vector in zip(uris, payloads, vectors):
-    write_record(bundle.storage, spec.name, payload, uri, bundle.tenant_id, spec=spec, vector=vector)
+    write_record(bundle.storage, spec.name, payload, uri, spec=spec, vector=vector)
 ```
 
 `text_to_embed` returns the text that `embed_source` names, or `None` without an `embed_source`. A `vector` is ignored for such a record type.
@@ -805,7 +804,7 @@ class MyPlugin(IngestProcessor):
             doc_id = write_record(
                 bundle.storage, "my_record_type",
                 {"content": content},
-                uri, bundle.tenant_id,
+                uri,
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
                 context=bundle.contexts.get(uri),
@@ -965,7 +964,7 @@ for uri in bundle.uris:
     write_record(
         bundle.storage, "my_type",
         {"content": content},
-        uri, bundle.tenant_id,
+        uri,
         spec=spec,
         reliability_hint=bundle.reliability_hint,
         context=bundle.contexts.get(uri),
@@ -1031,7 +1030,7 @@ Default is `"0.0.0"`. Pass it as `plugin_version=self.version` to `write_record`
 doc_id = write_record(
     bundle.storage, "my_type",
     {"chunk": "updated content", "version": 2},
-    uri, bundle.tenant_id,
+    uri,
     spec=spec,
     context=bundle.contexts.get(uri),
     plugin_version=self.version,
@@ -1226,7 +1225,7 @@ with bundle.storage.transaction():
         write_record(
             bundle.storage, "document_chunk",
             {"chunk": chunk},
-            f"{uri}#chunk-{i}", bundle.tenant_id,
+            f"{uri}#chunk-{i}",
             spec=chunk_spec,           # declares embed_source=["chunk"]
             parent_id=parent_id,       # links segment to parent
             reliability_hint=bundle.reliability_hint,

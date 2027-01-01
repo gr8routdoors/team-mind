@@ -360,7 +360,6 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
                 "markdown_chunk",
                 {"chunk": chunk},
                 f"{uri}#chunk-{number}",
-                bundle.tenant_id,
                 spec=specs["markdown_chunk"],
                 reliability_hint=bundle.reliability_hint,
                 parent_id=parent_id,

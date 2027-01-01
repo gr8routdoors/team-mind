@@ -51,7 +51,6 @@ def add_old_fact(storage, number):
         "fact",
         {"text": f"Fact {number}"},
         uri,
-        "default",
         spec=FACT,
         vector=OLD_VECTOR,
     )
@@ -102,9 +101,7 @@ def test_a_record_that_changes_meanwhile_keeps_its_newer_vector(
     doc_id = add_old_fact(storage, 1)
 
     def embed_slowly(texts):
-        write_record(
-            storage, "fact", {"text": "Newer."}, "fact://1", "default", spec=FACT
-        )
+        write_record(storage, "fact", {"text": "Newer."}, "fact://1", spec=FACT)
         return [OLD_VECTOR for _ in texts]
 
     monkeypatch.setattr(module, "embed_texts", embed_slowly)

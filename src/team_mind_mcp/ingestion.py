@@ -605,7 +605,6 @@ class IngestionPipeline:
                 record_type,
                 record["payload"],
                 uri,
-                tenant_id,
                 spec=spec,
                 reliability_hint=record.get("reliability_hint"),
                 context=contexts[uri],

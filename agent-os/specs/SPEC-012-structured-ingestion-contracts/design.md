@@ -30,7 +30,7 @@ caller → submit_structured(records=[{record_type, payload, uri, reliability_hi
          1. spec = registry.get_submittable_spec(record_type)       # or per-record error
          2. ctx = build IngestionContext(uri, record_type)          # SPEC-005 idempotency (insert vs update)
          3. doc_id = toolkit.write_record(                          # VALIDATES then writes (single choke point)
-               storage, record_type, payload, uri, tenant, spec=spec,
+               storage, record_type, payload, uri, spec=spec,
                reliability_hint=reliability_hint, context=ctx)
                #  -> validate_record(payload, spec.schema)  # ALWAYS; per-record REJECT on failure, nothing written
                #  -> embed (from embed_source) + content_hash + reliability ladder + idempotent save_payload
@@ -48,7 +48,7 @@ To prevent write-sprawl (the framework writing one way, plugins another), record
 ```python
 # team_mind_mcp.toolkit
 def write_record(
-    storage, record_type: str, payload: dict, uri: str, tenant_id: str,
+    storage, record_type: str, payload: dict, uri: str,
     *, spec: RecordTypeSpec, reliability_hint: float | None = None,
     context: IngestionContext | None = None, parent_id: int | None = None,
     semantic_type: str | None = None, media_type: str | None = None,

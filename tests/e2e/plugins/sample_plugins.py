@@ -141,7 +141,6 @@ class FileNames(IngestProcessor):
                 spec.name,
                 {"name": uri.rsplit("/", 1)[-1]},
                 uri,
-                bundle.tenant_id,
                 spec=spec,
                 context=bundle.contexts.get(uri),
             )
