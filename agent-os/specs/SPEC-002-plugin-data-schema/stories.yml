@@ -48,7 +48,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_plugin_migration.py
+      - tests/core/test_markdown_record_types.py
 
 verification:
   criteria:

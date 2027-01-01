@@ -1,6 +1,11 @@
 """A tenant's id is also the name of its data folder."""
 
 import multiprocessing
+import sqlite3
+from contextlib import closing, suppress
+from multiprocessing.synchronize import Barrier
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -8,20 +13,18 @@ from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
-@pytest.fixture
-def manager(tmp_path):
-    manager = TenantStorageManager(str(tmp_path))
-    manager.initialize()
-    yield manager
-    manager.close()
+def data_file(tenants: TenantStorageManager, tenant_id: str) -> Path:
+    """Where the data of a tenant belongs."""
+    return Path(tenants.base_path, "tenants", tenant_id, "data.sqlite")
 
 
-def _register_without_checks(manager, tenant_id):
-    """Add a tenant the way versions before the rules did."""
-    with manager._system_conn:
-        manager._system_conn.execute(
-            "INSERT INTO tenants (tenant_id) VALUES (?)", (tenant_id,)
-        )
+def register_without_checks(
+    tenants: TenantStorageManager, tenant_id: str | None
+) -> None:
+    """Add a tenant to the registry without the checks that a new one gets."""
+    database = Path(tenants.base_path, "system.sqlite")
+    with closing(sqlite3.connect(database)) as registry, registry:
+        registry.execute("INSERT INTO tenants (tenant_id) VALUES (?)", (tenant_id,))
 
 
 @pytest.mark.parametrize(
@@ -36,20 +39,22 @@ def _register_without_checks(manager, tenant_id):
         "café",
         "cafe\u0301",
         "हिन्दी",
-        "می\u200cخواهم",
+        "می\u200cروم",
         "山田\u3000太郎",
         "console",
         "com",
         "x" * 200,
     ],
 )
-def test_ordinary_names_get_their_own_folder(manager, tmp_path, tenant_id):
+def test_ordinary_names_get_their_own_folder(
+    tenants: TenantStorageManager, tenant_id: str
+) -> None:
     # When a tenant with an ordinary name is created and opened
-    manager.create_tenant(tenant_id)
-    manager.get_adapter(tenant_id)
+    tenants.create_tenant(tenant_id)
+    tenants.get_adapter(tenant_id)
 
     # Then its data is kept in a folder of that name
-    assert (tmp_path / "tenants" / tenant_id / "data.sqlite").is_file()
+    assert data_file(tenants, tenant_id).is_file()
 
 
 @pytest.mark.parametrize(
@@ -83,13 +88,15 @@ def test_ordinary_names_get_their_own_folder(manager, tmp_path, tenant_id):
         None,
     ],
 )
-def test_a_name_that_cannot_be_a_folder_everywhere_is_refused(manager, tenant_id):
+def test_a_name_that_cannot_be_a_folder_everywhere_is_refused(
+    tenants: TenantStorageManager, tenant_id: Any
+) -> None:
     # When a tenant is created whose id some system can't use as a folder name
     with pytest.raises(InvalidTenantIdError):
-        manager.create_tenant(tenant_id)
+        tenants.create_tenant(tenant_id)
 
     # Then it isn't added
-    assert [t["tenant_id"] for t in manager.list_tenants()] == ["default"]
+    assert [tenant["tenant_id"] for tenant in tenants.list_tenants()] == ["default"]
 
 
 @pytest.mark.parametrize(
@@ -99,23 +106,27 @@ def test_a_name_that_cannot_be_a_folder_everywhere_is_refused(manager, tenant_id
         ("café", "CAFE\u0301"),
         ("Straße", "STRASSE"),
         ("ταΰγετος", "ταΰγετος".upper()),
-        ("می\u200cخواهم", "میخواهم"),
+        ("می\u200cروم", "میروم"),
     ],
 )
-def test_names_that_some_disks_mix_up_are_refused(manager, existing, look_alike):
+def test_names_that_some_disks_mix_up_are_refused(
+    tenants: TenantStorageManager, existing: str, look_alike: str
+) -> None:
     # Given a tenant
-    manager.create_tenant(existing)
+    tenants.create_tenant(existing)
 
     # When one is added that some disks would give the same folder
     with pytest.raises(InvalidTenantIdError, match="too close to the existing"):
-        manager.create_tenant(look_alike)
+        tenants.create_tenant(look_alike)
 
     # Then the existing one still works
-    manager.create_tenant(existing)
-    manager.get_adapter(existing)
+    tenants.create_tenant(existing)
+    tenants.get_adapter(existing)
 
 
-def test_a_relative_data_folder_works(tmp_path, monkeypatch):
+def test_a_relative_data_folder_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Given a data folder named relative to the current one
     monkeypatch.chdir(tmp_path)
     manager = TenantStorageManager("data")
@@ -130,24 +141,25 @@ def test_a_relative_data_folder_works(tmp_path, monkeypatch):
     assert (tmp_path / "data" / "tenants" / "acme" / "data.sqlite").is_file()
 
 
-def _try_to_create(base_path, tenant_id, start):
+def try_to_create(base_path: str, tenant_id: str, start: Barrier) -> None:
+    """Add a tenant to a data folder, at the moment that all others do too."""
     manager = TenantStorageManager(base_path)
     manager.initialize()
     start.wait()
-    try:
+    with suppress(InvalidTenantIdError):
         manager.create_tenant(tenant_id)
-    except InvalidTenantIdError:
-        pass
     manager.close()
 
 
-def test_look_alikes_added_at_the_same_moment_do_not_both_get_in(manager, tmp_path):
+def test_look_alikes_added_at_the_same_moment_do_not_both_get_in(
+    tenants: TenantStorageManager,
+) -> None:
     # Given four processes that share the data folder
     names = ["acme", "Acme", "ACME", "aCme"]
     context = multiprocessing.get_context("spawn")
     start = context.Barrier(len(names))
     processes = [
-        context.Process(target=_try_to_create, args=(str(tmp_path), name, start))
+        context.Process(target=try_to_create, args=(tenants.base_path, name, start))
         for name in names
     ]
 
@@ -156,44 +168,50 @@ def test_look_alikes_added_at_the_same_moment_do_not_both_get_in(manager, tmp_pa
         process.start()
     for process in processes:
         process.join(timeout=60)
-
     assert [process.exitcode for process in processes] == [0] * len(names)
 
     # Then only one of them is added
-    added = [t["tenant_id"] for t in manager.list_tenants()]
-    assert len(added) == 2
+    [default, added] = [tenant["tenant_id"] for tenant in tenants.list_tenants()]
+    assert default == "default"
+    assert added in names
 
 
 @pytest.mark.parametrize("tenant_id", ["org:team", "a.", "CON"])
-def test_a_tenant_from_before_the_rules_still_opens(manager, tmp_path, tenant_id):
+def test_a_tenant_from_before_the_rules_still_opens(
+    tenants: TenantStorageManager, tenant_id: str
+) -> None:
     # Given a registered tenant whose id would be refused today
-    _register_without_checks(manager, tenant_id)
+    register_without_checks(tenants, tenant_id)
 
     # When it is created again and opened
-    manager.create_tenant(tenant_id)
-    manager.get_adapter(tenant_id)
+    tenants.create_tenant(tenant_id)
+    tenants.get_adapter(tenant_id)
 
     # Then it has its own folder
-    assert (tmp_path / "tenants" / tenant_id / "data.sqlite").is_file()
+    assert data_file(tenants, tenant_id).is_file()
 
 
 @pytest.mark.parametrize("tenant_id", ["", ".", "..", "../x", "a/b", "a/../b", "/x"])
-def test_a_registered_id_that_names_no_folder_is_not_opened(manager, tenant_id):
+def test_a_registered_id_that_names_no_folder_is_not_opened(
+    tenants: TenantStorageManager, tenant_id: str
+) -> None:
     # Given a registry that lists an id that doesn't name a folder
-    _register_without_checks(manager, tenant_id)
+    register_without_checks(tenants, tenant_id)
 
     # When it is opened, then it is refused
     with pytest.raises(InvalidTenantIdError):
-        manager.get_adapter(tenant_id)
+        tenants.get_adapter(tenant_id)
 
 
-def test_a_registry_row_without_an_id_does_no_harm(manager):
+def test_a_registry_row_without_an_id_does_no_harm(
+    tenants: TenantStorageManager,
+) -> None:
     # Given a registry row that has no id
-    _register_without_checks(manager, None)
+    register_without_checks(tenants, None)
 
     # When a tenant is added and all are queried
-    manager.create_tenant("acme")
-    found = manager.query_across_tenants(lambda _: [{"final_rank": 1}])
+    tenants.create_tenant("acme")
+    found = tenants.query_across_tenants(lambda _: [{"final_rank": 1}])
 
     # Then the row is passed over
     assert {row["tenant_id"] for row in found} == {"default", "acme"}

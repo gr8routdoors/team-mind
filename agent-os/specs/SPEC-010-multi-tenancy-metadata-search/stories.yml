@@ -29,7 +29,7 @@ stories:
       unregistered tenants.
     status: passing
     verified_by:
-      - tests/core/test_per_tenant_lifecycle.py
+      - tests/core/test_tenant_manager.py
       - tests/e2e/test_tenants.py
 
   STORY-003:
@@ -132,7 +132,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_tenants.py
-      - tests/core/test_per_tenant_lifecycle.py
+      - tests/core/test_tenant_manager.py
       - tests/core/test_ingestion_routing.py
 
   STORY-009:

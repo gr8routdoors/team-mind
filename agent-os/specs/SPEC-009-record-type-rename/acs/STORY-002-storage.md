@@ -36,5 +36,5 @@
 
 ### AC-007: Tests pass
 - `test_storage_schema.py` verifies the column is named `record_type` in fresh databases.
-- `test_plugin_migration.py` (or equivalent) verifies the rename migration runs on existing databases.
+- `test_storage_schema.py` verifies the rename migration runs on existing databases.
 - All storage-dependent tests pass with no regressions.

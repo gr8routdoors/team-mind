@@ -55,7 +55,7 @@ stories:
       calls. Update test_markdown_plugin.py and test_markdown_semantic.py.
     status: passing
     verified_by:
-      - tests/core/test_plugin_migration.py
+      - tests/core/test_markdown_record_types.py
       - tests/core/test_markdown_semantic.py
       - tests/core/test_markdown_plugin.py
 
