@@ -49,6 +49,6 @@
 
 ### AC-006: Event Filter Serialized as JSON
 
-**Given** a plugin with `event_filter = EventFilter(plugins=["a"], doctypes=["b"])`
+**Given** a plugin with `event_filter = EventFilter(plugins=["a"], record_types=["b"])`
 **When** saved and retrieved
 **Then** the event_filter is correctly round-tripped through JSON serialization

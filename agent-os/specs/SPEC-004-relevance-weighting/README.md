@@ -48,7 +48,7 @@ See `stories.yml` for current status.
 | STORY-001 | Spike: sqlite-vec Composite Scoring Feasibility | passing |
 | STORY-002 | Doc Weights Table & Ingestion Hook | passing |
 | STORY-003 | Provide Feedback MCP Tool | passing |
-| STORY-004 | Decay Policy on DoctypeSpec | passing |
+| STORY-004 | Decay Policy on RecordTypeSpec | passing |
 | STORY-005 | Composite Scoring in Retrieval | passing |
 | STORY-006 | Tombstone Support | passing |
 | STORY-007 | Cumulative Moving Average Scoring | passing |

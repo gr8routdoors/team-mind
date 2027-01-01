@@ -12,7 +12,7 @@ This spec introduces a **record type** layer (renamed from doctype in SPEC-009) 
 | ToolProvider / IngestProcessor | Plugin Interface | **Extended** — Optional `record_types` property for plugins to declare their document types. |
 | StorageAdapter | Abstraction | **Extended** — `plugin` and `record_type` columns, scoped query methods accepting filter lists. |
 | PluginRegistry | Core Manager | **Extended** — Record type catalog methods for discovery across all registered plugins. |
-| DoctypeDiscoveryPlugin | Plugin | **New** — ToolProvider that exposes `list_record_types` as an MCP tool. |
+| RecordTypeDiscoveryPlugin | Plugin | **New** — ToolProvider that exposes `list_record_types` as an MCP tool. |
 | MarkdownPlugin | Plugin | **Migrated** — Declares the `markdown_source` and `markdown_chunk` record types, passes plugin/record type on save. |
 
 ## Data Model
@@ -75,7 +75,7 @@ CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 
 ### Discovery
 1. AI client calls `list_record_types` MCP tool (optionally filtered by `plugins` and/or `record_types` lists).
-2. DoctypeDiscoveryPlugin reads the PluginRegistry's record type catalog and applies the filters.
+2. RecordTypeDiscoveryPlugin reads the PluginRegistry's record type catalog and applies the filters.
 3. Returns a flat list of the matching record types with their schemas, in the order of registration.
 
 ### Scoped semantic search
@@ -157,7 +157,7 @@ semantic_search(query?: str, limit?: int, plugins?: list[str], record_types?: li
 - *Stories:* STORY-004
 
 ### Task 5: Discovery MCP Tool
-- Build `DoctypeDiscoveryPlugin` as a ToolProvider.
+- Build `RecordTypeDiscoveryPlugin` as a ToolProvider.
 - Expose `list_record_types` tool.
 - *Stories:* STORY-005
 

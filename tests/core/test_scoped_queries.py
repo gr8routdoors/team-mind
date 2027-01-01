@@ -67,11 +67,11 @@ def test_a_search_keeps_to_the_plugins_and_types_it_names(
 ) -> None:
     """
     AC-001: Unfiltered Search Returns All
-    AC-002: Filter by Single Doctype
-    AC-003: Filter by Multiple Doctypes
+    AC-002: Filter by Single Record Type
+    AC-003: Filter by Multiple Record Types
     AC-004: Filter by Single Plugin
     AC-005: Filter by Multiple Plugins
-    AC-006: Combined Plugin and Doctype Filter
+    AC-006: Combined Plugin and Record Type Filter
     AC-007: Empty Filter List Returns Nothing
     """
     # Given records of several plugins and types

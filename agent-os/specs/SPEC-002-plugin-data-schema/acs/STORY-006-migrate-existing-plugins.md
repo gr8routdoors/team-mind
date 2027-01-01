@@ -1,6 +1,6 @@
-# STORY-006: Migrate Existing Plugins to Doctypes — Acceptance Criteria
+# STORY-006: Migrate Existing Plugins to Record Types — Acceptance Criteria
 
-> ACs for updating MarkdownPlugin and other storage-writing plugins to use formal doctypes, and ensuring MCP tools surface multi-value filtering.
+> ACs for updating MarkdownPlugin and other storage-writing plugins to use formal record types, and ensuring MCP tools surface multi-value filtering.
 
 ---
 
@@ -8,9 +8,9 @@
 
 | AC | Title | Coverage |
 |----|-------|----------|
-| AC-001 | MarkdownPlugin Declares Doctype | Happy path |
-| AC-002 | MarkdownPlugin Passes Plugin and Doctype on Save | Happy path |
-| AC-003 | Semantic Search Accepts Plugin and Doctype Filters | Happy path |
+| AC-001 | MarkdownPlugin Declares Record Type | Happy path |
+| AC-002 | MarkdownPlugin Passes Plugin and Record Type on Save | Happy path |
+| AC-003 | Semantic Search Accepts Plugin and Record Type Filters | Happy path |
 | AC-004 | Semantic Search Multi-Value Filters | Happy path |
 | AC-005 | Results Include Plugin and Record Type | Integration |
 | AC-006 | Existing Tests Continue to Pass | Regression |
@@ -19,37 +19,37 @@
 
 ## Acceptance Criteria
 
-### AC-001: MarkdownPlugin Declares Doctype
+### AC-001: MarkdownPlugin Declares Record Type
 
 **Given** the `MarkdownPlugin` class
-**When** its `doctypes` property is accessed
-**Then** it returns a list containing a `DoctypeSpec` with `name="markdown_chunk"`
+**When** its `record_types` property is accessed
+**Then** it returns a list containing a `RecordTypeSpec` with `name="markdown_chunk"`
 **And** the spec includes a description and schema describing the chunk metadata
 
 ---
 
-### AC-002: MarkdownPlugin Passes Plugin and Doctype on Save
+### AC-002: MarkdownPlugin Passes Plugin and Record Type on Save
 
 **Given** the `MarkdownPlugin` is processing a markdown bundle
 **When** it calls `storage.save_payload`
-**Then** it passes `plugin="markdown_plugin"` and `doctype="markdown_chunk"` as arguments
+**Then** it passes `plugin="markdown_plugin"` and `record_type="markdown_chunk"` as arguments
 
 ---
 
-### AC-003: Semantic Search Accepts Plugin and Doctype Filters
+### AC-003: Semantic Search Accepts Plugin and Record Type Filters
 
 **Given** the `semantic_search` MCP tool
-**When** called with optional `plugins` and/or `doctypes` list parameters
+**When** called with optional `plugins` and/or `record_types` list parameters
 **Then** results are scoped to only documents matching the provided filters
-**And** omitting the parameters returns results across all plugins and doctypes
+**And** omitting the parameters returns results across all plugins and record types
 
 ---
 
 ### AC-004: Semantic Search Multi-Value Filters
 
-**Given** documents from plugins `"plugin_a"` and `"plugin_b"` with doctypes `"type_x"` and `"type_y"`
-**When** `semantic_search` is called with `plugins=["plugin_a", "plugin_b"]` and `doctypes=["type_x"]`
-**Then** results include documents from both plugins but only with `doctype = "type_x"`
+**Given** documents from plugins `"plugin_a"` and `"plugin_b"` with record types `"type_x"` and `"type_y"`
+**When** `semantic_search` is called with `plugins=["plugin_a", "plugin_b"]` and `record_types=["type_x"]`
+**Then** results include documents from both plugins but only with `record_type = "type_x"`
 
 ---
 

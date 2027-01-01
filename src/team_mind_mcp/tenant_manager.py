@@ -1,3 +1,5 @@
+"""The storage of every tenant, and the list of tenants and added plugins."""
+
 import json
 import logging
 import os

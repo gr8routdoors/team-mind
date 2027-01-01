@@ -38,7 +38,7 @@
 **Then** it documents the `event_filter` property with examples:
 - No filter (fire hose — receives all events)
 - Plugin filter only
-- Doctype filter only
+- Record Type filter only
 - Combined filter
 **And** explains that the default is fire hose (backward compatible)
 

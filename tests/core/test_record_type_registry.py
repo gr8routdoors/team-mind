@@ -1,8 +1,6 @@
 """
-SPEC-002 / STORY-001: Doctype Specification Model
-SPEC-002 / STORY-004: Doctype Registry & Catalog
-
-A doctype is called a record type since SPEC-009.
+SPEC-002 / STORY-001: Record Type Specification Model
+SPEC-002 / STORY-004: Record Type Registry & Catalog
 """
 
 import pytest
@@ -43,10 +41,10 @@ def test_the_catalog_has_the_record_types_of_all_plugins(
     registry: PluginRegistry,
 ) -> None:
     """
-    STORY-001 / AC-002: Plugin Declares Doctypes
-    STORY-004 / AC-001: Catalog Collects Doctypes on Registration
-    STORY-004 / AC-002: Get All Doctypes
-    STORY-004 / AC-006: Doctype Specs Include Plugin Name
+    STORY-001 / AC-002: Plugin Declares Record Types
+    STORY-004 / AC-001: Catalog Collects Record Types on Registration
+    STORY-004 / AC-002: Get All Record Types
+    STORY-004 / AC-006: Record Type Specs Include Plugin Name
     """
     assert _catalog(registry) == [
         ("recipes", "note"),
@@ -58,22 +56,22 @@ def test_the_catalog_has_the_record_types_of_all_plugins(
 
 
 def test_record_types_are_found_by_their_plugin(registry: PluginRegistry) -> None:
-    """STORY-004 / AC-003: Get Doctypes for Plugin"""
+    """STORY-004 / AC-003: Get Record Types for Plugin"""
     found = registry.get_record_types_for_plugin("recipes")
     assert [spec.name for spec in found] == ["note", "dish"]
     assert registry.get_record_types_for_plugin("unknown") == []
 
 
 def test_plugins_are_found_by_their_record_type(registry: PluginRegistry) -> None:
-    """STORY-004 / AC-004: Get Plugins for Doctype"""
+    """STORY-004 / AC-004: Get Plugins for Record Type"""
     assert registry.get_plugins_for_record_type("note") == ["recipes", "journal"]
     assert registry.get_plugins_for_record_type("unknown") == []
 
 
 def test_a_plugin_needs_no_record_types(registry: PluginRegistry) -> None:
     """
-    STORY-001 / AC-003: Doctypes Property Defaults Empty
-    STORY-004 / AC-005: Plugin with No Doctypes
+    STORY-001 / AC-003: Record Types Property Defaults Empty
+    STORY-004 / AC-005: Plugin with No Record Types
     """
     # Given the catalog of the other plugins
     before = _catalog(registry)

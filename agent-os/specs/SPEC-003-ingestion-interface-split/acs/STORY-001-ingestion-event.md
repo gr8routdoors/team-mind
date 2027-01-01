@@ -17,7 +17,7 @@
 ### AC-001: Event Fields
 
 **Given** the `IngestionEvent` dataclass is defined
-**When** an instance is created with `plugin`, `doctype`, `uris`, and `doc_ids`
+**When** an instance is created with `plugin`, `record_type`, `uris`, and `doc_ids`
 **Then** all four fields are accessible and match the values provided
 
 ---

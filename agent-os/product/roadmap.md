@@ -52,7 +52,7 @@
 6. **Every tenant. DONE.** Content in any tenant can be found, read and rated, and a search with no tenant named covers all of them.
 7. **Ranking. DONE.** Hidden results make room for the next ones, starting scores count alongside feedback, an edited file keeps its ratings and hidden text, and a record updated in place takes the half-life that its plugin declares now.
 8. **Plugins and segments. DONE.** Event filters and media types given at registration work, a refused plugin leaves nothing behind, and the plugin guide's main examples run as tests.
-9. **Records. DONE.** The plugin guide, system overview and spec statuses match the code, and the acceptance criteria that were found outdated are rewritten. Criteria from before SPEC-009 mostly still use the old names, such as `doctype`. A record type can't be opened to pushed records if its schema declares one of a record's own fields, such as `uri`. `mission.md` names vetting against golden documents and spotting contradictions as planned.
+9. **Records. DONE.** The plugin guide, system overview and spec statuses match the code, and the acceptance criteria that were found outdated are rewritten. A record type can't be opened to pushed records if its schema declares one of a record's own fields, such as `uri`. `mission.md` names vetting against golden documents and spotting contradictions as planned.
 
 *Not in this milestone:* searching tenants in parallel, permissions between tenants (Phase 4), permanent deletion (Reaper), and finding duplicates and conflicts (Curator).
 

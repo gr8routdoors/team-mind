@@ -1,5 +1,5 @@
 """
-SPEC-002 / STORY-005: Doctype Discovery MCP Tool
+SPEC-002 / STORY-005: Record Type Discovery MCP Tool
 SPEC-012 / STORY-004: Discovery of Submittable Contracts
 """
 
@@ -7,19 +7,19 @@ import pytest
 from stand_ins import StandInProcessor, StandInToolProvider, open_record_type
 from tool_calls import ask
 
-from team_mind_mcp.discovery import DoctypeDiscoveryPlugin
+from team_mind_mcp.discovery import RecordTypeDiscoveryPlugin
 from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 
 
 @pytest.fixture
-def discovery(registry: PluginRegistry) -> DoctypeDiscoveryPlugin:
+def discovery(registry: PluginRegistry) -> RecordTypeDiscoveryPlugin:
     """The plugin that lists the record types of every plugin in ``registry``."""
-    return DoctypeDiscoveryPlugin(registry)
+    return RecordTypeDiscoveryPlugin(registry)
 
 
 def test_the_tool_is_offered(
-    registry: PluginRegistry, discovery: DoctypeDiscoveryPlugin
+    registry: PluginRegistry, discovery: RecordTypeDiscoveryPlugin
 ) -> None:
     """
     SPEC-002 AC-001: Tool Registered
@@ -74,16 +74,16 @@ def test_the_tool_is_offered(
 )
 async def test_the_filters_choose_what_is_listed(
     registry: PluginRegistry,
-    discovery: DoctypeDiscoveryPlugin,
+    discovery: RecordTypeDiscoveryPlugin,
     filters: dict[str, list[str]],
     listed: list[str],
 ) -> None:
     """
-    SPEC-002 AC-002: Returns All Doctypes
+    SPEC-002 AC-002: Returns All Record Types
     SPEC-002 AC-003: Filter by Single Plugin
     SPEC-002 AC-004: Filter by Multiple Plugins
-    SPEC-002 AC-005: Filter by Doctype Names
-    SPEC-002 AC-006: Combined Plugin and Doctype Filters
+    SPEC-002 AC-005: Filter by Record Type Names
+    SPEC-002 AC-006: Combined Plugin and Record Type Filters
     SPEC-012 AC-003: Existing Filters Still Work
     """
     # Given three plugins, two of which declare a type of the same name
@@ -101,7 +101,7 @@ async def test_the_filters_choose_what_is_listed(
 
 
 async def test_an_entry_tells_what_a_caller_can_submit(
-    registry: PluginRegistry, discovery: DoctypeDiscoveryPlugin
+    registry: PluginRegistry, discovery: RecordTypeDiscoveryPlugin
 ) -> None:
     """
     SPEC-002 AC-007: Response Structure
@@ -136,10 +136,10 @@ async def test_an_entry_tells_what_a_caller_can_submit(
 
 
 async def test_without_record_types_the_list_is_empty(
-    registry: PluginRegistry, discovery: DoctypeDiscoveryPlugin
+    registry: PluginRegistry, discovery: RecordTypeDiscoveryPlugin
 ) -> None:
     """
-    SPEC-002 AC-008: No Doctypes Registered
+    SPEC-002 AC-008: No Record Types Registered
     """
     # Given a plugin that declares no record types
     registry.register(StandInToolProvider("alpha"))

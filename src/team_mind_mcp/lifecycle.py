@@ -139,7 +139,7 @@ def _stored_event_filter(
 
 
 class LifecyclePlugin(ToolProvider):
-    """MCP tools for dynamic plugin registration and management."""
+    """The tools that add, remove and list plugins."""
 
     def __init__(self, registry: PluginRegistry, storage: TenantStorageManager):
         self.registry = registry
@@ -429,7 +429,7 @@ def _storage_arguments(
 
 
 def _instantiate(
-    cls: type[Any], storage: TenantStorageManager | None, config: JsonObject
+    plugin_class: type[Any], storage: TenantStorageManager | None, config: JsonObject
 ) -> Plugin:
     """Create a plugin with its config, and with the storage if it takes that.
 
@@ -438,25 +438,25 @@ def _instantiate(
     """
     if "storage" in config:
         raise ValueError("A config can't have 'storage': Team Mind provides that.")
-    signature = inspect.signature(cls)
-    args: tuple[TenantStorageManager, ...] = ()
+    signature = inspect.signature(plugin_class)
+    positional: tuple[TenantStorageManager, ...] = ()
     keywords: dict[str, TenantStorageManager] = {}
     if storage is not None:
-        args, keywords = _storage_arguments(signature, config, storage)
+        positional, keywords = _storage_arguments(signature, config, storage)
     try:
-        signature.bind(*args, **keywords, **config)
+        signature.bind(*positional, **keywords, **config)
     except TypeError as error:
         raise ValueError(
-            f"The config of {cls.__name__} doesn't fit ({error}): it was given "
-            f"{sorted(config) or 'none'}, and the class takes {signature}."
+            f"The config of {plugin_class.__name__} doesn't fit ({error}): it was "
+            f"given {sorted(config) or 'none'}, and the class takes {signature}."
         ) from error
     try:
-        return cls(*args, **keywords, **config)
+        return plugin_class(*positional, **keywords, **config)
     except TypeError:
         if keywords and "storage" not in signature.parameters:
             # It takes any keyword, but may pass them to a class without a storage.
             with contextlib.suppress(TypeError):
-                return cls(**config)
+                return plugin_class(**config)
         raise
 
 
@@ -464,15 +464,13 @@ def load_persisted_plugins(
     storage: TenantStorageManager,
     registry: PluginRegistry,
 ) -> int:
-    """Load enabled plugins from the persistence table on startup.
+    """Bring back the plugins that callers added and didn't remove since.
 
-    Returns the number of plugins successfully loaded.
-    Failed loads are logged as warnings but don't block startup.
+    One that can't be loaded is left out with a warning in the log. Returns how
+    many were loaded.
     """
-    records = storage.get_enabled_plugin_records()
     loaded = 0
-
-    for record in records:
+    for record in storage.get_enabled_plugin_records():
         try:
             plugin = load_plugin(
                 record["module_path"],

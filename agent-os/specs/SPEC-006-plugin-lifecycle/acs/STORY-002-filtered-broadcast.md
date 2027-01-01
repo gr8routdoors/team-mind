@@ -9,7 +9,7 @@
 | AC-001 | Unfiltered Observer Gets All Events | Happy path |
 | AC-002 | Filtered Observer Gets Only Matching Events | Happy path |
 | AC-003 | Filter by Plugin Only | Happy path |
-| AC-004 | Filter by Doctype Only | Happy path |
+| AC-004 | Filter by Record Type Only | Happy path |
 | AC-005 | Combined Filter | Integration |
 | AC-006 | No Matching Events Skips Observer | Edge case |
 | AC-007 | Mixed Filtered and Unfiltered Observers | Integration |
@@ -34,15 +34,15 @@
 **When** events from `java_plugin`, `markdown_plugin`, and `travel_plugin` are broadcast
 **Then** the observer receives only `java_plugin` events
 
-### AC-004: Filter by Doctype Only
+### AC-004: Filter by Record Type Only
 
-**Given** an observer filtering for `doctypes=["code_signature"]`
-**When** events with doctypes `code_signature`, `markdown_chunk`, and `user_interest` are broadcast
+**Given** an observer filtering for `record_types=["code_signature"]`
+**When** events with record types `code_signature`, `markdown_chunk`, and `user_interest` are broadcast
 **Then** the observer receives only `code_signature` events
 
 ### AC-005: Combined Filter
 
-**Given** an observer filtering for `plugins=["java_plugin"]` and `doctypes=["code_signature"]`
+**Given** an observer filtering for `plugins=["java_plugin"]` and `record_types=["code_signature"]`
 **When** events include `java_plugin:code_signature`, `java_plugin:test_case`, and `python_plugin:code_signature`
 **Then** the observer receives only the `java_plugin:code_signature` event
 

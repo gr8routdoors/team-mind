@@ -1,3 +1,5 @@
+"""The tool that tells which record types there are."""
+
 import json
 
 from mcp.types import TextContent, Tool
@@ -7,7 +9,7 @@ from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.registry import PluginRegistry
 
 
-class DoctypeDiscoveryPlugin(ToolProvider):
+class RecordTypeDiscoveryPlugin(ToolProvider):
     """Exposes the record type catalog as an MCP tool for AI client discovery."""
 
     def __init__(self, registry: PluginRegistry):

@@ -45,7 +45,7 @@
 
 **Given** the `MarkdownPlugin` processes a bundle with 2 markdown files
 **When** `process_bundle` completes
-**Then** it returns `IngestionEvent` objects with `plugin="markdown_plugin"`, `doctype="markdown_chunk"`, and the correct URIs and doc IDs
+**Then** it returns `IngestionEvent` objects with `plugin="markdown_plugin"`, `record_type="markdown_chunk"`, and the correct URIs and doc IDs
 
 ---
 

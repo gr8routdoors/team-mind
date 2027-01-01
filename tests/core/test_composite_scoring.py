@@ -112,7 +112,7 @@ def test_a_half_life_halves_what_counts_of_a_score(
 @pytest.mark.usefixtures("equally_near")
 def test_filters_keep_the_order_by_feedback(storage: StorageAdapter) -> None:
     """
-    STORY-005 / AC-005: Plugin and Doctype Filters Still Work
+    STORY-005 / AC-005: Plugin and Record Type Filters Still Work
     """
     # Given rated records of two plugins
     # When only one plugin and record type is searched

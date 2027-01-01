@@ -18,7 +18,7 @@ stories:
     name: Doc Weights Table & Ingestion Hook
     description: >
       Create the doc_weights table. Auto-populate a weight row when documents
-      are saved, copying decay_half_life_days from the doctype's DoctypeSpec.
+      are saved, copying decay_half_life_days from the record type's RecordTypeSpec.
     status: passing
     verified_by:
       - tests/core/test_saving_records.py
@@ -38,9 +38,9 @@ stories:
       - tests/core/test_feedback_tool.py
 
   STORY-004:
-    name: Decay Policy on DoctypeSpec
+    name: Decay Policy on RecordTypeSpec
     description: >
-      Add optional decay_half_life_days field to DoctypeSpec. Plugins declare
+      Add optional decay_half_life_days field to RecordTypeSpec. Plugins declare
       how fast their data ages. The field is nullable (None = no decay).
     status: passing
     verified_by:
@@ -86,7 +86,7 @@ stories:
     name: Document Update and Deletion
     description: >
       Add update_payload(doc_id, metadata, vector) for in-place chunk updates
-      that preserve weights, and delete_by_uri(uri, plugin, doctype) for
+      that preserve weights, and delete_by_uri(uri, plugin, record_type) for
       wipe-and-replace re-ingestion. Deletion cascades to weights and vectors.
       A plugin that wants to keep the feedback reads it before it deletes
       (read_segment_feedback) and gives it to the new records (restore_feedback).
@@ -103,6 +103,6 @@ verification:
     - Existing SPEC-001, SPEC-002, and SPEC-003 tests pass (no regressions).
     - provide_feedback tool correctly updates weights.
     - Tombstoned documents are excluded from search results.
-    - Decay-configured doctypes produce time-decayed scores at query time.
+    - Decay-configured record types produce time-decayed scores at query time.
   completed: false
   completed_date: null

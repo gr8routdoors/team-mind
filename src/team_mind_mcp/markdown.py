@@ -1,3 +1,5 @@
+"""The built-in plugin that stores Markdown by paragraph, and searches all records."""
+
 import asyncio
 import json
 import logging

@@ -7,7 +7,7 @@ stories:
     description: >
       Add content_hash (TEXT, nullable) and plugin_version (TEXT, default '0.0.0')
       columns to the documents table. Update save_payload to accept and store both.
-      Add lookup_existing_docs method to query existing rows by URI+plugin+doctype.
+      Add lookup_existing_docs method to query existing rows by URI+plugin+record type.
       Handle migration for existing databases.
     status: passing
     verified_by:
