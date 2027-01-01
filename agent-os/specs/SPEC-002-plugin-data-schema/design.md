@@ -64,7 +64,7 @@ CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 
 ### Ingestion (with record types)
 1. Plugin receives a bundle via `process_bundle()`.
-2. Plugin processes content and calls `write_record(storage, record_type, payload, uri, tenant_id, spec=...)`, which checks the payload and calls `storage.save_payload` for a new record with a vector (since SPEC-012).
+2. Plugin processes content and calls `write_record(storage, record_type, payload, uri, spec=...)`, which checks the payload and calls `storage.save_payload` for a new record with a vector (since SPEC-012).
 3. StorageAdapter writes the row with explicit `plugin` and `record_type` columns.
 
 ### Cross-plugin query

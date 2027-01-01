@@ -328,7 +328,6 @@ for i, chunk in enumerate(chunks):
         "markdown_chunk",
         {"chunk": chunk},
         f"{uri}#chunk-{i}",             # URI convention: parent URI + segment suffix
-        bundle.tenant_id,
         spec=chunk_spec,
         reliability_hint=bundle.reliability_hint,
         parent_id=parent_id,            # Link to parent

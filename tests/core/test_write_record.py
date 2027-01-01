@@ -86,9 +86,7 @@ def test_ac001_valid_payload_written_with_vector_and_metadata_1to1(storage):
     payload = {"summary": "the quarterly numbers look strong"}
 
     # When write_record is called with a payload that satisfies the schema
-    doc_id = write_record(
-        storage, "fact", payload, "uri://fact-1", "default", spec=spec
-    )
+    doc_id = write_record(storage, "fact", payload, "uri://fact-1", spec=spec)
 
     # Then the stored metadata equals the payload exactly (1:1)
     assert isinstance(doc_id, int)
@@ -125,7 +123,6 @@ def test_a_reliability_outside_the_range_writes_nothing(storage, hint, default, 
             "fact",
             payload,
             "uri://fact",
-            "default",
             spec=_embed_spec(default_reliability=default),
             reliability_hint=hint,
         )
@@ -143,7 +140,6 @@ def test_the_ends_of_the_reliability_range_are_accepted(storage, hint):
         "fact",
         {"summary": "a sound fact"},
         "uri://fact",
-        "default",
         spec=_embed_spec(),
         reliability_hint=hint,
     )
@@ -166,7 +162,7 @@ def test_ac002_invalid_payload_writes_nothing(storage):
 
     # When write_record is called with a payload missing `name`
     with pytest.raises(RecordValidationError) as exc:
-        write_record(storage, "fact", {"other": 1}, "uri://bad", "default", spec=spec)
+        write_record(storage, "fact", {"other": 1}, "uri://bad", spec=spec)
 
     # Then the error lists `name`
     assert any("name" in e for e in exc.value.errors)
@@ -191,9 +187,7 @@ def test_ac003_no_embed_source_metadata_only_no_vector(storage):
     payload = {"name": "metadata-only-record"}
 
     # When write_record writes a valid payload
-    doc_id = write_record(
-        storage, "fact", payload, "uri://meta-1", "default", spec=spec
-    )
+    doc_id = write_record(storage, "fact", payload, "uri://meta-1", spec=spec)
 
     # Then a documents row and metadata are stored
     assert _metadata(storage, doc_id) == payload
@@ -220,7 +214,6 @@ def test_ac004_reliability_hint_wins(storage):
         "fact",
         {"summary": "hint wins"},
         "uri://r1",
-        "default",
         spec=spec,
         reliability_hint=0.8,
     )
@@ -236,7 +229,7 @@ def test_ac005_default_reliability_used_when_no_hint(storage):
 
     # When write_record writes with reliability_hint = None
     doc_id = write_record(
-        storage, "fact", {"summary": "use default"}, "uri://r2", "default", spec=spec
+        storage, "fact", {"summary": "use default"}, "uri://r2", spec=spec
     )
 
     # Then usage_score is seeded to 0.5
@@ -250,7 +243,7 @@ def test_ac006_platform_default_zero(storage):
 
     # When write_record writes with reliability_hint = None
     doc_id = write_record(
-        storage, "fact", {"summary": "no seeds"}, "uri://r3", "default", spec=spec
+        storage, "fact", {"summary": "no seeds"}, "uri://r3", spec=spec
     )
 
     # Then usage_score is seeded to 0.0
@@ -265,7 +258,7 @@ def test_ac007_first_write_inserts(storage):
 
     # When write_record writes a valid payload
     doc_id = write_record(
-        storage, "fact", {"summary": "first"}, "uri://ins-1", "default", spec=spec
+        storage, "fact", {"summary": "first"}, "uri://ins-1", spec=spec
     )
 
     # Then a new document is inserted with a fresh doc_id
@@ -284,7 +277,6 @@ def test_ac008_rewrite_updates_in_place(storage):
         "fact",
         {"summary": "version one"},
         "uri://upd-1",
-        "default",
         spec=spec,
         reliability_hint=0.7,
     )
@@ -303,7 +295,6 @@ def test_ac008_rewrite_updates_in_place(storage):
         "fact",
         {"summary": "version two — changed"},
         "uri://upd-1",
-        "default",
         spec=spec,
         context=ctx,
     )
@@ -340,9 +331,7 @@ def test_ac009_payload_uri_key_stays_namespaced(storage):
     payload = {"summary": "has a uri key", "uri": "x"}
 
     # When write_record writes a payload containing uri = "x"
-    doc_id = write_record(
-        storage, "fact", payload, "uri://envelope", "default", spec=spec
-    )
+    doc_id = write_record(storage, "fact", payload, "uri://envelope", spec=spec)
 
     # Then the value is stored at metadata.uri
     meta_uri = storage._conn.execute(
@@ -380,11 +369,9 @@ def test_context_never_redirects_a_write_to_another_record_type(storage):
     # Given a plugin that wrote two record types for one uri
     uri = "uri://meeting"
     metrics, strawman = _typed_spec("metrics"), _typed_spec("strawman")
-    metrics_id = write_record(
-        storage, "metrics", {"metrics": "v1"}, uri, "default", spec=metrics
-    )
+    metrics_id = write_record(storage, "metrics", {"metrics": "v1"}, uri, spec=metrics)
     strawman_id = write_record(
-        storage, "strawman", {"strawman": "v1"}, uri, "default", spec=strawman
+        storage, "strawman", {"strawman": "v1"}, uri, spec=strawman
     )
 
     # When both are rewritten with the pipeline's per-uri context, which lists
@@ -398,7 +385,6 @@ def test_context_never_redirects_a_write_to_another_record_type(storage):
             record_type,
             {record_type: "v2"},
             uri,
-            "default",
             spec=spec,
             context=ctx,
         )
@@ -413,7 +399,7 @@ def test_parent_uri_context_does_not_collapse_segments(storage):
     # Given a document row and the context the pipeline built for its uri
     spec = _embed_spec()
     parent_id = write_record(
-        storage, "fact", {"summary": "whole"}, "uri://doc", "default", spec=spec
+        storage, "fact", {"summary": "whole"}, "uri://doc", spec=spec
     )
     ctx = IngestionContext(
         uri="uri://doc", is_update=True, previous_doc_ids=[parent_id]
@@ -426,7 +412,6 @@ def test_parent_uri_context_does_not_collapse_segments(storage):
             "fact",
             {"summary": f"part {i}"},
             f"uri://doc#chunk-{i}",
-            "default",
             spec=spec,
             context=ctx,
         )
@@ -451,7 +436,7 @@ def test_declared_decay_is_copied_to_the_weight_row(storage, embed_source):
 
     # When a record of that type is written
     doc_id = write_record(
-        storage, "fact", {"summary": "fades"}, "uri://decay", "default", spec=spec
+        storage, "fact", {"summary": "fades"}, "uri://decay", spec=spec
     )
 
     # Then its weight row carries the half-life
@@ -469,7 +454,7 @@ def test_an_update_takes_the_declared_decay_and_keeps_the_rest(
     # Given a rated record whose type has changed its half-life since
     spec = _embed_spec(embed_source=embed_source)
     spec.decay_half_life_days = before
-    write = {"uri": "uri://decay", "tenant_id": "default", "spec": spec}
+    write = {"uri": "uri://decay", "spec": spec}
     doc_id = write_record(storage, "fact", {"summary": "v1"}, **write)
     storage.update_weight(doc_id, 4, tombstone=True)
     with storage.transaction():
@@ -490,7 +475,7 @@ def test_an_update_takes_the_declared_decay_and_keeps_the_rest(
 
 def test_a_failed_decay_update_undoes_the_whole_update(storage, monkeypatch):
     # Given a stored record, and a weight row that can't be written
-    write = {"uri": "uri://decay", "tenant_id": "default", "spec": _embed_spec()}
+    write = {"uri": "uri://decay", "spec": _embed_spec()}
     doc_id = write_record(storage, "fact", {"summary": "v1"}, **write)
 
     def fail(*_: object) -> None:
@@ -529,7 +514,6 @@ def test_update_refreshes_the_envelope_fields_it_is_given(storage, embed_source)
         "fact",
         {"summary": "old"},
         "uri://env",
-        "default",
         spec=spec,
         plugin_version="1.0.0",
         semantic_type="meeting",
@@ -542,7 +526,6 @@ def test_update_refreshes_the_envelope_fields_it_is_given(storage, embed_source)
         "fact",
         {"summary": "new"},
         "uri://env",
-        "default",
         spec=spec,
         plugin_version="2.0.0",
         media_type="text/markdown",
@@ -555,7 +538,7 @@ def test_update_refreshes_the_envelope_fields_it_is_given(storage, embed_source)
 def test_envelope_defaults_on_insert(storage):
     # Given / When a record is written without envelope fields
     doc_id = write_record(
-        storage, "fact", {"summary": "x"}, "uri://d", "default", spec=_embed_spec()
+        storage, "fact", {"summary": "x"}, "uri://d", spec=_embed_spec()
     )
 
     # Then they are stored as the documented defaults
@@ -575,13 +558,12 @@ def test_rewrite_after_embed_source_is_added_creates_the_vector(storage):
         "fact",
         payload,
         "uri://e",
-        "default",
         spec=_embed_spec(embed_source=None),
     )
     assert _embedding(storage, doc_id) is None
 
     # When the type gains an embed_source and the record is written again
-    write_record(storage, "fact", payload, "uri://e", "default", spec=_embed_spec())
+    write_record(storage, "fact", payload, "uri://e", spec=_embed_spec())
 
     # Then the record is vector-searchable
     assert _embedding(storage, doc_id) == _packed("payments service")
@@ -590,7 +572,7 @@ def test_rewrite_after_embed_source_is_added_creates_the_vector(storage):
 def test_rewrite_after_embed_source_is_removed_drops_the_vector(storage):
     # Given a record written with a vector
     doc_id = write_record(
-        storage, "fact", {"summary": "old"}, "uri://e", "default", spec=_embed_spec()
+        storage, "fact", {"summary": "old"}, "uri://e", spec=_embed_spec()
     )
     assert _embedding(storage, doc_id) is not None
 
@@ -600,7 +582,6 @@ def test_rewrite_after_embed_source_is_removed_drops_the_vector(storage):
         "fact",
         {"summary": "new"},
         "uri://e",
-        "default",
         spec=_embed_spec(embed_source=None),
     )
 
@@ -616,7 +597,7 @@ def test_rewrite_moves_a_segment_to_the_parent_it_is_given(storage):
         )
         for name in ("old", "new")
     )
-    write = {"uri": "uri://seg", "tenant_id": "default", "spec": _embed_spec()}
+    write = {"uri": "uri://seg", "spec": _embed_spec()}
     doc_id = write_record(
         storage, "fact", {"summary": "a"}, parent_id=old_parent, **write
     )
@@ -636,9 +617,7 @@ def test_rewrite_moves_a_segment_to_the_parent_it_is_given(storage):
 def test_rewrite_rejects_an_impossible_parent(storage, embed_source):
     # Given a stored record
     spec = _embed_spec(embed_source=embed_source)
-    doc_id = write_record(
-        storage, "fact", {"summary": "a"}, "uri://x", "default", spec=spec
-    )
+    doc_id = write_record(storage, "fact", {"summary": "a"}, "uri://x", spec=spec)
 
     # When it is rewritten under a parent that does not exist, or under itself
     for parent_id in (doc_id + 100, doc_id):
@@ -648,7 +627,6 @@ def test_rewrite_rejects_an_impossible_parent(storage, embed_source):
                 "fact",
                 {"summary": "b"},
                 "uri://x",
-                "default",
                 spec=spec,
                 parent_id=parent_id,
             )
@@ -660,7 +638,7 @@ def test_rewrite_rejects_an_impossible_parent(storage, embed_source):
 def test_update_metadata_keeps_the_vector_by_default(storage):
     # Given a record with a vector
     doc_id = write_record(
-        storage, "fact", {"summary": "a"}, "uri://x", "default", spec=_embed_spec()
+        storage, "fact", {"summary": "a"}, "uri://x", spec=_embed_spec()
     )
 
     # When a caller only updates its metadata
@@ -681,7 +659,6 @@ def test_a_vector_made_beforehand_is_stored_as_it_is(storage, monkeypatch):
         "fact",
         {"summary": "Made in a batch."},
         "x://1",
-        "default",
         spec=_embed_spec(),
         vector=vector,
     )

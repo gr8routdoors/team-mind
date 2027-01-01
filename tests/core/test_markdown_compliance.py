@@ -140,7 +140,6 @@ async def test_ac003_chunk_writes_go_through_validation(storage, tenants):
             "markdown_chunk",
             {"chunk": 123},  # wrong type
             "file:///bad.md#chunk-0",
-            "default",
             spec=chunk_spec,
         )
 
