@@ -151,6 +151,7 @@ class TenantStorageManager:
     def query_across_tenants(
         self,
         query_fn: Callable[[StorageAdapter], list[dict]],
+        *,
         sort_key: str = "final_rank",
         sort_descending: bool = False,
         tenant_ids: list[str] | None = None,

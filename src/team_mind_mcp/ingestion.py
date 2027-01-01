@@ -3,6 +3,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -32,7 +33,10 @@ RECORD_SCHEMA = {
         },
         "payload": {
             "type": "object",
-            "description": "The record as JSON; validated against the record type's schema. Stored 1:1 as the metadata sub-document.",
+            "description": (
+                "The record as JSON; validated against the record type's schema. "
+                "Stored 1:1 as the metadata sub-document."
+            ),
         },
         "uri": {
             "type": "string",
@@ -111,7 +115,7 @@ class IngestionBundle:
 
 
 class ResourceResolver:
-    """Expands URIs (like directories) into constituent valid file URIs and validates schemas."""
+    """Turns the URIs of a request into those of the documents to read."""
 
     @staticmethod
     def resolve(
@@ -161,8 +165,10 @@ class ResourceResolver:
             elif path.is_dir():
                 next(path.iterdir(), None)  # Raises if it can't be listed.
                 unreadable: dict[Path, OSError] = {}
-                for file_path in files_in(path, unreadable):
-                    resolved.append(canonical_uri(file_path.as_uri()))
+                resolved.extend(
+                    canonical_uri(found.as_uri())
+                    for found in files_in(path, unreadable)
+                )
                 for entry, error in unreadable.items():
                     if failures is None:
                         raise error
@@ -329,11 +335,9 @@ class IngestionPipeline:
                 failures=failures,
             )
 
-            # Phase 1: Route to matching processors with per-processor bundle isolation.
-            # When semantic_types=None (unspecified), treat as [] — only wildcard processors.
-            # When semantic_types=[], only wildcard ["*"] processors receive the bundle.
-            # When semantic_types specified, route to matching + wildcard processors.
-            # Media type filtering always applies: processors only receive supported URIs.
+            # Phase 1: each processor gets a bundle of its own, with the URIs whose
+            # media type it supports. Without semantic types, only the processors for
+            # any type (["*"]) get one.
             deliveries: list[tuple[Any, IngestionBundle]] = []
             processors = self.registry.get_processors_for_semantic_types(
                 semantic_types or []
@@ -418,7 +422,7 @@ class IngestionPipeline:
         )
         stored: set[str] = set()
         uncertain: set[str] = set()
-        for (processor, sent), outcome in zip(deliveries, outcomes):
+        for (processor, sent), outcome in zip(deliveries, outcomes, strict=True):
             bundle.failures.update(sent.failures)
             if isinstance(outcome, Exception):
                 logger.error("Processor '%s' failed", processor.name, exc_info=outcome)
@@ -482,7 +486,7 @@ class IngestionPipeline:
             observer_tasks.append(self._notify(observer, filtered))
 
         outcomes = await asyncio.gather(*observer_tasks, return_exceptions=True)
-        for observer, outcome in zip(observers, outcomes):
+        for observer, outcome in zip(observers, outcomes, strict=True):
             if isinstance(outcome, Exception):
                 logger.error(
                     "Observer '%s' failed on completed ingestion",
@@ -536,7 +540,7 @@ class IngestionPipeline:
                     for record in records
                 ]
 
-        for record, (event, errors) in zip(records, written):
+        for record, (event, errors) in zip(records, written, strict=True):
             # Records are external JSON, so even the shape is not guaranteed.
             fields = record if isinstance(record, dict) else {}
             result: dict[str, Any] = {

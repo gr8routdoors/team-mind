@@ -74,6 +74,9 @@ select = [
     "PLR0915",  # too many statements
 ]
 
+# Ranges in the texts that people read are written with an en dash.
+allowed-confusables = ["–"]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 

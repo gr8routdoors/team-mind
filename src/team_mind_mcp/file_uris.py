@@ -14,7 +14,7 @@ def files_in(
     unreadable: dict[Path, OSError],
     *,
     recursive: bool = True,
-    is_left_out: Callable[[Path], bool] = lambda path: False,
+    is_left_out: Callable[[Path], bool] | None = None,
 ) -> Iterator[Path]:
     """List the files in a folder.
 
@@ -26,20 +26,22 @@ def files_in(
             that can't be looked up, and with the reason.
         recursive: Whether to look in the subfolders too.
         is_left_out: Whether to skip a file, or a folder with all that it holds.
+            Without it, nothing is skipped.
     """
 
     def note(error: OSError) -> None:
         unreadable[Path(error.filename)] = error
 
+    def is_wanted(path: Path) -> bool:
+        return is_left_out is None or not is_left_out(path)
+
     for parent, folders, names in os.walk(folder, onerror=note):
         folders[:] = [
-            name
-            for name in folders
-            if recursive and not is_left_out(Path(parent, name))
+            name for name in folders if recursive and is_wanted(Path(parent, name))
         ]
         for path in (Path(parent, name) for name in names):
             try:
-                if not is_left_out(path) and _is_file(path):
+                if is_wanted(path) and _is_file(path):
                     yield path
             except OSError as error:
                 unreadable[path] = error

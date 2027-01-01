@@ -74,7 +74,8 @@ def test_registered_plugins_table_created(tmp_path):
     system_db = os.path.join(base, "system.sqlite")
     with sqlite3.connect(system_db) as conn:
         cursor = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='registered_plugins'"
+            "SELECT name FROM sqlite_master WHERE type='table' AND "
+            "name='registered_plugins'"
         )
         assert cursor.fetchone() is not None
     mgr.close()

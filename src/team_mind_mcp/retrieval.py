@@ -124,10 +124,10 @@ class DocumentRetrievalPlugin(ToolProvider):
             Tool(
                 name="retrieve_documents",
                 description=(
-                    "Search stored documents. Use 'vector' mode for semantic similarity "
-                    "(requires query_text), or 'weight' mode for recency/usage ranked "
-                    "retrieval (no query_text needed). Each result names the "
-                    "tenant that it belongs to."
+                    "Search stored documents. Use 'vector' mode for semantic "
+                    "similarity (requires query_text), or 'weight' mode for "
+                    "recency/usage ranked retrieval (no query_text needed). Each "
+                    "result names the tenant that it belongs to."
                 ),
                 inputSchema={
                     "type": "object",
@@ -141,8 +141,8 @@ class DocumentRetrievalPlugin(ToolProvider):
                             "enum": ["vector", "weight"],
                             "description": (
                                 "Use 'vector' for semantic similarity search (requires "
-                                "query_text), 'weight' for recency/usage ranked retrieval "
-                                "(no query_text needed)."
+                                "query_text), 'weight' for recency/usage ranked "
+                                "retrieval (no query_text needed)."
                             ),
                         },
                         "metadata_filters": METADATA_FILTERS_OPTION,

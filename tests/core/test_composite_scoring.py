@@ -99,7 +99,10 @@ def test_decay_reduces_effective_score(tmp_path):
     # Manually set created_at to 30 days ago
     with adapter._conn:
         adapter._conn.execute(
-            "UPDATE doc_weights SET created_at = datetime('now', '-30 days') WHERE doc_id = ?",
+            (
+                "UPDATE doc_weights SET created_at = datetime('now', '-30 days') WHERE "
+                "doc_id = ?"
+            ),
             (d1,),
         )
 
@@ -158,7 +161,10 @@ def test_no_decay_means_full_score(tmp_path):
     # Set created_at to 365 days ago — but no decay configured
     with adapter._conn:
         adapter._conn.execute(
-            "UPDATE doc_weights SET created_at = datetime('now', '-365 days') WHERE doc_id = ?",
+            (
+                "UPDATE doc_weights SET created_at = datetime('now', '-365 days') "
+                "WHERE doc_id = ?"
+            ),
             (d1,),
         )
 

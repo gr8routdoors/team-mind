@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, best_match
@@ -66,7 +66,7 @@ class ToolProvider(ABC):
     """
 
     # Tool name -> the arguments whose items it judges.
-    lists_judged_by_item: Mapping[str, Set[str]] = {}
+    lists_judged_by_item: ClassVar[Mapping[str, Set[str]]] = {}
 
     @property
     @abstractmethod
@@ -121,7 +121,11 @@ class IngestProcessor(ABC):
         return []
 
     async def process_bundle(self, bundle: Any) -> list:
-        """Process an ingestion bundle and return IngestionEvents for what was written."""
+        """Store what the bundle names, and return events for what was written.
+
+        Override to store something: by default, nothing is.
+        """
+        del bundle
         return []
 
 
@@ -152,11 +156,15 @@ class IngestObserver(ABC):
 
     @property
     def event_filter(self) -> EventFilter | None:
-        """Override to subscribe to specific event types. None = all events (fire hose)."""
+        """Which events to hear of, or None for all of them. Override to restrict."""
         return None
 
     async def on_ingest_complete(self, events: list) -> None:
-        """Called after all processors finish with the collected events."""
+        """Called after all processors finish with the collected events.
+
+        Override to react to them: by default, nothing happens.
+        """
+        del events
 
 
 class PluginRegistry:
@@ -367,7 +375,7 @@ class PluginRegistry:
             ]
 
     def unregister(self, plugin_name: str) -> list[str]:
-        """Remove a plugin from all internal collections. Returns list of removed tool names."""
+        """Remove a plugin, and return the names of the tools that went with it."""
         removed_tools = []
 
         if plugin_name in self._tool_providers:
@@ -409,6 +417,17 @@ class PluginRegistry:
         """Find the provider responsible for a specific tool."""
         return self._tool_routes.get(tool_name)
 
+    def is_registered(self, plugin_name: str) -> bool:
+        """Whether a plugin of this name is registered, whatever it does."""
+        return plugin_name in self._tool_providers or any(
+            plugin.name == plugin_name
+            for plugin in (*self._ingest_processors, *self._ingest_observers)
+        )
+
+    def get_tool_providers(self) -> list[ToolProvider]:
+        """Return the plugins that offer tools."""
+        return list(self._tool_providers.values())
+
     def get_ingest_processors(self) -> list[IngestProcessor]:
         """Return the ordered list of ingestion processors."""
         return self._ingest_processors
@@ -416,12 +435,11 @@ class PluginRegistry:
     def get_processors_for_semantic_types(
         self, semantic_types: list[str]
     ) -> list[IngestProcessor]:
-        """Return processors matching any of the given semantic types, plus wildcard processors.
+        """Return the processors that receive content of any of these semantic types.
 
-        - Processors with registered semantic_types=None are available but not enabled (skip them).
-        - Processors with ["*"] receive all bundles regardless of specified semantic types.
-        - Processors with specific types receive bundles that include any matching type.
-        - When semantic_types=[] is passed (no types specified), only wildcard ["*"] processors receive.
+        One that is registered for ``["*"]`` receives everything, and is the only
+        kind that receives content without a semantic type. One that is registered
+        without semantic types is not enabled yet, so it receives nothing.
         """
         result = []
         for proc in self._ingest_processors:

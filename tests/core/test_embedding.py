@@ -74,9 +74,8 @@ def test_a_failed_download_is_not_tried_again_at_once(monkeypatch, small_model):
     now = 1000.0
     monkeypatch.setattr(embedding, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(embedding, "hf_hub_download", download)
-    monkeypatch.setattr(embedding, "_failed_download", None)
+    monkeypatch.setattr(embedding, "model_loader", embedding.ModelLoader())
     monkeypatch.delenv(embedding.MODEL_FOLDER_VARIABLE)
-    embedding._load_model_from.cache_clear()
 
     # When several texts are embedded one after the other
     for text in ["one", "two", "three"]:
@@ -120,7 +119,7 @@ def test_the_model_is_loaded_once_for_all_threads(monkeypatch):
         return load(*files)
 
     monkeypatch.setattr(embedding, "_Model", load_slowly)
-    embedding._load_model_from.cache_clear()
+    monkeypatch.setattr(embedding, "model_loader", embedding.ModelLoader())
 
     # When several threads need it at the same time
     with ThreadPoolExecutor() as threads:

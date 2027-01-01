@@ -23,7 +23,10 @@ from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
 def load_cli_config(config_path: Path | None = None) -> dict:
-    """Load CLI config from ~/.team-mind.toml. Returns dict of plugin_name -> {semantic_types: [...]}."""
+    """Load the plugins' settings from ``~/.team-mind.toml``, by plugin name.
+
+    Each plugin has a dict of settings, such as its ``semantic_types``.
+    """
     import tomllib
 
     if config_path is None:
@@ -200,50 +203,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
 
     pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
 
-    # List the files in each folder
-    final_uris = []
-    missing: list[str] = []  # The targets that lead to nothing, or can't be read
-
-    for t in args.targets:
-        try:
-            is_file_uri = t.lower().startswith("file:")
-            given_path = path_from_uri(t) if is_file_uri else Path(t)
-            if is_file_uri and not given_path.is_absolute():
-                raise ValueError("a file: address needs the full path")
-            name = given_path.name
-            if name != ".." and _is_excluded(Path(name), args.exclude):
-                continue
-            if t.startswith("http://") or t.startswith("https://"):
-                final_uris.append(t)
-                continue
-            target_path = given_path.resolve()
-            if target_path.is_dir():
-                unreadable: dict[Path, OSError] = {}
-                found = files_in(
-                    target_path,
-                    unreadable,
-                    recursive=args.recursive,
-                    is_left_out=lambda path: _is_excluded(
-                        path.relative_to(target_path), args.exclude
-                    ),
-                )
-                final_uris.extend(path.as_uri() for path in found)
-                for path, error in unreadable.items():
-                    missing.append(str(path))
-                    print(f"This can't be read: {path} ({error})", file=sys.stderr)
-            elif target_path.is_file():
-                path = given_path.absolute()
-                if path.suffix.lower() not in MEDIA_TYPE_MAP:
-                    path = target_path  # A link like "latest" doesn't tell the type
-                final_uris.append(path.as_uri())
-            else:
-                missing.append(t)
-                print(f"There is no such file, folder or address: {t}", file=sys.stderr)
-        except (OSError, RuntimeError, ValueError) as error:
-            # Such as a name that is too long, or links that lead in a circle
-            missing.append(t)
-            print(f"This target can't be read: {t} ({error})", file=sys.stderr)
-
+    final_uris, all_found = _resolve_targets(args)
     print(f"Resolved {len(final_uris)} URIs.", file=sys.stderr)
     if not final_uris:
         print("There is nothing to ingest.", file=sys.stderr)
@@ -260,9 +220,69 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
         print(error, file=sys.stderr)
         return 2
     print(describe_ingestion(bundle), file=sys.stderr)
-    if missing or bundle is None or bundle.failures or bundle.plugin_errors:
+    if not all_found or bundle is None or bundle.failures or bundle.plugin_errors:
         return 1
     return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
+
+
+def _resolve_targets(args: argparse.Namespace) -> tuple[list[str], bool]:
+    """List the URIs that the targets stand for.
+
+    Prints what leads to nothing or can't be read, and also returns whether
+    everything was found.
+    """
+    uris: list[str] = []
+    problems: list[str] = []
+    for target in args.targets:
+        try:
+            uris += _uris_of(target, args, problems)
+        except (OSError, RuntimeError, ValueError) as error:
+            # Such as a name that is too long, or links that lead in a circle
+            problems.append(f"This target can't be read: {target} ({error})")
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return uris, not problems
+
+
+def _uris_of(target: str, args: argparse.Namespace, problems: list[str]) -> list[str]:
+    """List the URIs that one target stands for, and note what can't be found."""
+    is_file_uri = target.lower().startswith("file:")
+    given_path = path_from_uri(target) if is_file_uri else Path(target)
+    if is_file_uri and not given_path.is_absolute():
+        raise ValueError("a file: address needs the full path")
+    name = given_path.name
+    if name != ".." and _is_excluded(Path(name), args.exclude):
+        return []
+    if target.startswith(("http://", "https://")):
+        return [target]
+
+    path = given_path.resolve()
+    if path.is_dir():
+        return _uris_in_folder(path, args, problems)
+    if path.is_file():
+        named = given_path.absolute()
+        # A link like "latest" doesn't tell the type, so its own target is taken.
+        tells_type = named.suffix.lower() in MEDIA_TYPE_MAP
+        return [(named if tells_type else path).as_uri()]
+    problems.append(f"There is no such file, folder or address: {target}")
+    return []
+
+
+def _uris_in_folder(
+    folder: Path, args: argparse.Namespace, problems: list[str]
+) -> list[str]:
+    unreadable: dict[Path, OSError] = {}
+    found = files_in(
+        folder,
+        unreadable,
+        recursive=args.recursive,
+        is_left_out=lambda path: _is_excluded(path.relative_to(folder), args.exclude),
+    )
+    uris = [path.as_uri() for path in found]
+    problems += [
+        f"This can't be read: {path} ({error})" for path, error in unreadable.items()
+    ]
+    return uris
 
 
 def _is_excluded(path: Path, patterns: list[PurePath]) -> bool:

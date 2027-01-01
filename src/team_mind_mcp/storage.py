@@ -27,7 +27,7 @@ _SECONDS_BEFORE_A_PAUSE = 0.2
 _SECONDS_OF_A_PAUSE = 0.12
 
 
-def _metadata_condition(key: str, value: str | float | bool) -> tuple[str, list]:
+def _metadata_condition(key: str, value: str | float) -> tuple[str, list]:
     """The SQL condition, and its parameters, for a metadata field to be a value.
 
     SQLite has no booleans and reads a list as text, so the type is compared too.
@@ -76,12 +76,15 @@ class StorageAdapter:
         # Otherwise a transaction that outgrows SQLite's cache locks out every other
         # program that wants to read, until it ends.
         conn.execute("PRAGMA cache_spill = OFF")
-        conn.enable_load_extension(True)
+        allow = True  # It is taken by position only.
+        conn.enable_load_extension(allow)
         try:
             sqlite_vec.load(conn)
         except Exception as e:
             conn.close()
-            raise RuntimeError(f"Missing dependency or failed to load sqlite-vec: {e}")
+            raise RuntimeError(
+                f"Missing dependency or failed to load sqlite-vec: {e}"
+            ) from e
         return conn
 
     def initialize(self):
@@ -125,25 +128,30 @@ class StorageAdapter:
                 and "doctype" not in existing_columns
             ):
                 self._conn.execute(
-                    "ALTER TABLE documents ADD COLUMN record_type TEXT NOT NULL DEFAULT ''"
+                    "ALTER TABLE documents ADD COLUMN record_type TEXT NOT NULL "
+                    "DEFAULT ''"
                 )
             if "content_hash" not in existing_columns:
                 self._conn.execute("ALTER TABLE documents ADD COLUMN content_hash TEXT")
             if "plugin_version" not in existing_columns:
                 self._conn.execute(
-                    "ALTER TABLE documents ADD COLUMN plugin_version TEXT DEFAULT '0.0.0'"
+                    "ALTER TABLE documents ADD COLUMN plugin_version TEXT DEFAULT "
+                    "'0.0.0'"
                 )
             if "semantic_type" not in existing_columns:
                 self._conn.execute(
-                    "ALTER TABLE documents ADD COLUMN semantic_type TEXT NOT NULL DEFAULT ''"
+                    "ALTER TABLE documents ADD COLUMN semantic_type TEXT NOT NULL "
+                    "DEFAULT ''"
                 )
             if "media_type" not in existing_columns:
                 self._conn.execute(
-                    "ALTER TABLE documents ADD COLUMN media_type TEXT NOT NULL DEFAULT ''"
+                    "ALTER TABLE documents ADD COLUMN media_type TEXT NOT NULL "
+                    "DEFAULT ''"
                 )
             if "parent_id" not in existing_columns:
                 self._conn.execute(
-                    "ALTER TABLE documents ADD COLUMN parent_id INTEGER REFERENCES documents(id)"
+                    "ALTER TABLE documents ADD COLUMN parent_id INTEGER REFERENCES "
+                    "documents(id)"
                 )
 
             self._conn.execute("""
@@ -302,8 +310,8 @@ class StorageAdapter:
 
         with self.transaction():
             cursor = self._conn.execute(
-                "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
-                "plugin_version, semantic_type, media_type, parent_id) "
+                "INSERT INTO documents (uri, plugin, record_type, metadata, "
+                "content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) RETURNING id",
                 (
                     uri,
@@ -348,7 +356,9 @@ class StorageAdapter:
 
         with self.transaction():
             cursor = self._conn.execute(
-                "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, plugin_version, semantic_type, media_type, parent_id) "
+                "INSERT INTO documents (uri, plugin, record_type, metadata, "
+                "content_hash, plugin_version, semantic_type, media_type, "
+                "parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 (
                     uri,
@@ -372,7 +382,10 @@ class StorageAdapter:
 
             # Auto-create weight row
             self._conn.execute(
-                "INSERT INTO doc_weights (doc_id, usage_score, decay_half_life_days) VALUES (?, ?, ?)",
+                (
+                    "INSERT INTO doc_weights (doc_id, usage_score, "
+                    "decay_half_life_days) VALUES (?, ?, ?)"
+                ),
                 (doc_id, initial_score, decay_half_life_days),
             )
             if parent_id is None:
@@ -602,8 +615,8 @@ class StorageAdapter:
 
         with self.transaction():
             cursor = self._conn.execute(
-                "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
-                "plugin_version, semantic_type, media_type, parent_id) "
+                "INSERT INTO documents (uri, plugin, record_type, metadata, "
+                "content_hash, plugin_version, semantic_type, media_type, parent_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
                 (
                     uri,
@@ -621,7 +634,10 @@ class StorageAdapter:
 
             # Auto-create weight row (no vector row for metadata-only records)
             self._conn.execute(
-                "INSERT INTO doc_weights (doc_id, usage_score, decay_half_life_days) VALUES (?, ?, ?)",
+                (
+                    "INSERT INTO doc_weights (doc_id, usage_score, "
+                    "decay_half_life_days) VALUES (?, ?, ?)"
+                ),
                 (doc_id, initial_score, decay_half_life_days),
             )
             if parent_id is None:
@@ -638,6 +654,7 @@ class StorageAdapter:
         semantic_type: str | None = None,
         media_type: str | None = None,
         parent_id: int | None = None,
+        *,
         drop_vector: bool = False,
     ) -> None:
         """Update a document's metadata in place, without writing a vector.
@@ -683,13 +700,10 @@ class StorageAdapter:
         plugin: str,
         record_type: str,
     ) -> int:
-        """Delete all documents (and their weights/vectors) for a URI/plugin/record_type combo.
+        """Delete what a plugin stored under a URI as this record type.
 
-        Cascades to children: if a matching document is a parent, all its child
-        segments (weights, vectors, document rows) are also deleted.
-
-        Returns the total number of documents deleted (parents + children).
-        Used by plugins to wipe old chunks before re-ingesting an updated document.
+        The segments of a parent go with it. Returns how many records were deleted,
+        segments included.
         """
         if self._conn is None:
             raise RuntimeError("Database not initialized")
@@ -769,7 +783,7 @@ class StorageAdapter:
             )
             child_ids = [r[0] for r in child_cursor.fetchall()]
 
-            all_ids = child_ids + [doc_id]
+            all_ids = [*child_ids, doc_id]
             placeholders = ",".join("?" for _ in all_ids)
 
             # Delete weights, vectors, then documents
@@ -822,6 +836,7 @@ class StorageAdapter:
         self,
         doc_id: int,
         signal: int,
+        *,
         tombstone: bool | None = None,
         reason: str | None = None,
     ) -> dict:
@@ -851,7 +866,10 @@ class StorageAdapter:
 
         with self.transaction():
             row = self._conn.execute(
-                "SELECT doc_id, usage_score, signal_count, tombstoned FROM doc_weights WHERE doc_id = ?",
+                (
+                    "SELECT doc_id, usage_score, signal_count, tombstoned FROM "
+                    "doc_weights WHERE doc_id = ?"
+                ),
                 (doc_id,),
             ).fetchone()
             if row is None:
@@ -885,10 +903,13 @@ class StorageAdapter:
                     (new_score, new_count, doc_id),
                 )
 
-            self._log_feedback(doc_id, signal, tombstone, reason)
+            self._log_feedback(doc_id, signal, tombstone=tombstone, reason=reason)
 
             updated = self._conn.execute(
-                "SELECT usage_score, signal_count, tombstoned, last_accessed FROM doc_weights WHERE doc_id = ?",
+                (
+                    "SELECT usage_score, signal_count, tombstoned, last_accessed FROM "
+                    "doc_weights WHERE doc_id = ?"
+                ),
                 (doc_id,),
             ).fetchone()
 
@@ -901,7 +922,7 @@ class StorageAdapter:
             }
 
     def _log_feedback(
-        self, doc_id: int, signal: int, tombstone: bool | None, reason: str | None
+        self, doc_id: int, signal: int, *, tombstone: bool | None, reason: str | None
     ) -> None:
         """Keep one feedback call, under the URI of the whole document.
 
@@ -1135,7 +1156,8 @@ class StorageAdapter:
                         WHEN w.decay_half_life_days IS NOT NULL
                              AND w.decay_half_life_days > 0
                         THEN POWER(0.5,
-                             (JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
+                             (JULIANDAY('now')
+                              - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
                              / w.decay_half_life_days)
                         ELSE 1.0
                       END
@@ -1158,22 +1180,20 @@ class StorageAdapter:
 
         cursor = self._conn.execute(query, params)
 
-        results = []
-        for row in cursor.fetchall():
-            results.append(
-                {
-                    "id": row[0],
-                    "uri": row[1],
-                    "plugin": row[2],
-                    "record_type": row[3],
-                    "metadata": json.loads(row[4]) if row[4] else {},
-                    "score": row[5],
-                    "usage_score": row[6],
-                    "final_rank": row[9],
-                    "parent_id": row[-1],
-                }
-            )
-        return results
+        return [
+            {
+                "id": row[0],
+                "uri": row[1],
+                "plugin": row[2],
+                "record_type": row[3],
+                "metadata": json.loads(row[4]) if row[4] else {},
+                "score": row[5],
+                "usage_score": row[6],
+                "final_rank": row[9],
+                "parent_id": row[-1],
+            }
+            for row in cursor
+        ]
 
     def retrieve_by_weight(
         self,
@@ -1230,7 +1250,8 @@ class StorageAdapter:
                         WHEN w.decay_half_life_days IS NOT NULL
                              AND w.decay_half_life_days > 0
                         THEN POWER(0.5,
-                             (JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
+                             (JULIANDAY('now')
+                              - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
                              / w.decay_half_life_days)
                         ELSE 1.0
                       END
@@ -1245,21 +1266,19 @@ class StorageAdapter:
 
         cursor = self._conn.execute(query, params)
 
-        results = []
-        for row in cursor.fetchall():
-            results.append(
-                {
-                    "id": row[0],
-                    "uri": row[1],
-                    "plugin": row[2],
-                    "record_type": row[3],
-                    "metadata": json.loads(row[4]) if row[4] else {},
-                    "usage_score": row[5],
-                    "weight_rank": row[6],
-                    "parent_id": row[-1],
-                }
-            )
-        return results
+        return [
+            {
+                "id": row[0],
+                "uri": row[1],
+                "plugin": row[2],
+                "record_type": row[3],
+                "metadata": json.loads(row[4]) if row[4] else {},
+                "usage_score": row[5],
+                "weight_rank": row[6],
+                "parent_id": row[-1],
+            }
+            for row in cursor
+        ]
 
     def keep_sent_text(
         self,
@@ -1370,7 +1389,7 @@ class StorageAdapter:
 
         If doc_id is a parent (has children), returns parent metadata + children.
         If doc_id is a segment (has parent_id), resolves root and returns siblings.
-        If doc_id is standalone (no parent, no children), returns doc with empty segments.
+        If doc_id is standalone (no parent, no children), its segments are empty.
         The parent is returned even if it is tombstoned, and says so.
 
         Raises ValueError if doc_id does not exist.
@@ -1397,12 +1416,9 @@ class StorageAdapter:
         fetched_parent_id = row[5]
 
         # Step 2: Determine the root document id
-        if fetched_parent_id is not None:
-            root_id = fetched_parent_id
-        else:
-            root_id = doc_id
+        root_id = doc_id if fetched_parent_id is None else fetched_parent_id
 
-        # Step 3: Fetch the root document row (may already be fetched if root_id == doc_id)
+        # Step 3: Fetch the root document row, unless it is the one from step 1
         if root_id == doc_id:
             root_row = row
         else:

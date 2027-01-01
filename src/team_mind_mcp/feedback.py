@@ -24,7 +24,10 @@ class FeedbackPlugin(ToolProvider):
         return [
             Tool(
                 name="provide_feedback",
-                description="Provide relevance feedback on a document to influence future search rankings.",
+                description=(
+                    "Provide relevance feedback on a document to influence future "
+                    "search rankings."
+                ),
                 inputSchema={
                     "type": "object",
                     "properties": {
@@ -49,7 +52,10 @@ class FeedbackPlugin(ToolProvider):
                         },
                         "tombstone": {
                             "type": "boolean",
-                            "description": "If true, mark document as tombstoned (excluded from results). If false, un-tombstone.",
+                            "description": (
+                                "If true, mark document as tombstoned (excluded from "
+                                "results). If false, un-tombstone."
+                            ),
                         },
                         "tenant_id": {
                             "type": "string",
