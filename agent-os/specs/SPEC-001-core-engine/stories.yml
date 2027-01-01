@@ -24,6 +24,9 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_sqlite_engine.py
+      - tests/core/test_storage_schema.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_searching_records.py
       - tests/e2e/test_ingestion.py
 
   STORY-003:

@@ -15,6 +15,7 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_storage_schema.py
+      - tests/core/test_saving_records.py
 
   STORY-003:
     name: Scoped Storage Queries

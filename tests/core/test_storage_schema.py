@@ -1,281 +1,270 @@
 """
+The tables and indexes of the SQLite store, and bringing older files up to date.
+
+SPEC-001 / STORY-002: SQLite Embedded Storage Engine
 SPEC-002 / STORY-002: Storage Schema Evolution
+SPEC-004 / STORY-002: Doc Weights Table
+SPEC-009 / STORY-002: Record Type Rename
+SPEC-011 / STORY-001: Parent ID Schema and Index
 """
 
-import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
+from pathlib import Path
+from typing import NamedTuple
 
 import pytest
-import sqlite_vec
+from stored import (
+    ANY_VECTOR,
+    Parts,
+    StoredRecord,
+    count_parts,
+    find_uris,
+    read_records,
+    read_weight,
+    run_sql,
+    save_record,
+)
 
 from team_mind_mcp.storage import StorageAdapter
 
 
-def test_new_columns_on_fresh_database(tmp_path):
-    """
-    AC-001: New Columns on Fresh Database
-    """
-    db_path = tmp_path / "test.db"
+class Column(NamedTuple):
+    """A column of a table, as SQLite describes it."""
 
-    # Given no existing database file
-    adapter = StorageAdapter(str(db_path))
-
-    # When the StorageAdapter is initialized
-    adapter.initialize()
-
-    # Then the documents table includes plugin TEXT NOT NULL and record_type TEXT NOT NULL columns
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("PRAGMA table_info(documents)")
-        columns = {name: (type_, notnull) for _, name, type_, notnull, *_ in cursor}
-
-    assert columns["plugin"] == ("TEXT", 1)
-    assert columns["record_type"] == ("TEXT", 1)
-    # And the table creation succeeds without error (implicit)
-    adapter.close()
+    name: str
+    type: str
+    required: bool
+    default: str | None
 
 
-def test_indexes_created(tmp_path):
-    """
-    AC-002: Indexes Created
-    """
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # Given a freshly initialized StorageAdapter
-    # When the table schema is inspected
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
-        index_names = [row[0] for row in cursor.fetchall()]
-
-    # Then indexes exist on plugin, record_type, and the composite (plugin, record_type)
-    assert "idx_documents_plugin" in index_names
-    assert "idx_documents_record_type" in index_names
-    assert "idx_documents_plugin_record_type" in index_names
-    adapter.close()
-
-
-def test_save_payload_requires_plugin_and_record_type(tmp_path):
-    """
-    AC-003: Save Payload Requires Plugin and record_type
-    """
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # Given an initialized StorageAdapter
-    # When save_payload is called without plugin or record_type arguments
-    # Then a TypeError is raised (missing required arguments)
-    with pytest.raises(TypeError):
-        adapter.save_payload(
-            uri="file:///tmp/test.md", metadata={"test": True}, vector=[0.0] * 768
-        )
-    adapter.close()
-
-
-def test_saved_record_contains_plugin_and_record_type(tmp_path):
-    """
-    AC-004: Saved Record Contains Plugin and record_type
-    """
-    db_path = tmp_path / "test.db"
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # Given an initialized StorageAdapter
-    # When save_payload is called with plugin="test_plugin" and record_type="test_type"
-    doc_id = adapter.save_payload(
-        uri="file:///tmp/test.md",
-        metadata={"key": "value"},
-        vector=[0.1] * 768,
-        plugin="test_plugin",
-        record_type="test_type",
+def read_columns(storage: StorageAdapter, table: str) -> set[Column]:
+    rows = run_sql(
+        storage,
+        'SELECT name, type, "notnull", dflt_value FROM pragma_table_info(?)',
+        table,
     )
-
-    # Then the saved row in the documents table has the correct values
-    with adapter._conn:
-        cursor = adapter._conn.execute(
-            "SELECT plugin, record_type FROM documents WHERE id = ?", (doc_id,)
-        )
-        row = cursor.fetchone()
-
-    assert row[0] == "test_plugin"
-    assert row[1] == "test_type"
-    adapter.close()
-
-
-# --- SPEC-011 STORY-001: parent_id schema and index ---
-
-
-def test_parent_id_column_on_fresh_database(tmp_path):
-    """
-    AC-001: Fresh initialize() creates documents table with parent_id INTEGER defaulting to NULL.
-    """
-    db_path = tmp_path / "test.db"
-
-    # Given no existing database
-    adapter = StorageAdapter(str(db_path))
-
-    # When the StorageAdapter is initialized
-    adapter.initialize()
-
-    # Then the documents table has a parent_id column
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("PRAGMA table_info(documents)")
-        columns = {row[1]: row for row in cursor.fetchall()}
-
-    assert "parent_id" in columns
-    # Column type is INTEGER
-    assert columns["parent_id"][2].upper() == "INTEGER"
-    # Column is nullable (not NOT NULL)
-    assert columns["parent_id"][3] == 0
-    # Default value is NULL (dflt_value field is None)
-    assert columns["parent_id"][4] is None
-
-    adapter.close()
-
-
-def test_parent_id_migration_on_existing_database(tmp_path):
-    """
-    AC-002: Existing database without parent_id gets the column added on initialize() — no error,
-    column is nullable, existing rows keep parent_id = NULL.
-    """
-    db_path = tmp_path / "test.db"
-
-    # Given an existing database without parent_id (simulating a pre-migration DB)
-    with sqlite3.connect(str(db_path)) as conn:
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.execute("""
-            CREATE TABLE documents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                uri TEXT NOT NULL,
-                plugin TEXT NOT NULL DEFAULT '',
-                record_type TEXT NOT NULL DEFAULT '',
-                metadata JSON,
-                content_hash TEXT,
-                plugin_version TEXT DEFAULT '0.0.0',
-                semantic_type TEXT NOT NULL DEFAULT '',
-                media_type TEXT NOT NULL DEFAULT ''
-            )
-        """)
-        conn.execute(
-            "INSERT INTO documents (uri, plugin, record_type) VALUES (?, ?, ?)",
-            ("file:///existing.md", "test_plugin", "doc"),
-        )
-        conn.commit()
-
-    # When initialize() is called on the existing database
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()  # must not raise
-
-    # Then parent_id column exists and is nullable
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("PRAGMA table_info(documents)")
-        columns = {row[1]: row for row in cursor.fetchall()}
-
-    assert "parent_id" in columns
-    assert columns["parent_id"][3] == 0  # not NOT NULL
-
-    # And existing rows have parent_id = NULL
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("SELECT parent_id FROM documents")
-        rows = cursor.fetchall()
-
-    assert len(rows) == 1
-    assert rows[0][0] is None
-
-    adapter.close()
-
-
-def test_parent_id_index_exists_after_initialization(tmp_path):
-    """
-    AC-003: idx_documents_parent_id index exists on documents(parent_id) after initialization.
-    """
-    db_path = tmp_path / "test.db"
-
-    # Given a freshly initialized StorageAdapter
-    adapter = StorageAdapter(str(db_path))
-    adapter.initialize()
-
-    # When indexes are inspected
-    with sqlite3.connect(str(db_path)) as conn:
-        cursor = conn.execute("SELECT name FROM sqlite_master WHERE type='index'")
-        index_names = [row[0] for row in cursor.fetchall()]
-
-    # Then the parent_id index is present
-    assert "idx_documents_parent_id" in index_names
-
-    adapter.close()
-
-
-def test_a_database_from_before_the_rename_is_brought_up_to_date(tmp_path):
-    """
-    SPEC-009 / STORY-002, AC-001, AC-002, AC-007: doctype becomes record_type
-    """
-    # Given a database whose column and indexes still have the old name
-    db_path = tmp_path / "test.db"
-    old_indexes = {
-        "idx_documents_doctype": "doctype",
-        "idx_documents_plugin_doctype": "plugin, doctype",
-        "idx_documents_uri_plugin_doctype": "uri, plugin, doctype",
+    return {
+        Column(name, type_, bool(required), default)
+        for name, type_, required, default in rows
     }
-    with closing(sqlite3.connect(db_path)) as old, old:
-        old.execute("""
-            CREATE TABLE documents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                uri TEXT NOT NULL,
-                plugin TEXT NOT NULL DEFAULT '',
-                doctype TEXT NOT NULL DEFAULT '',
-                metadata JSON
-            )
-        """)
-        for name, columns in old_indexes.items():
-            old.execute(f"CREATE INDEX {name} ON documents({columns})")
-        old.execute(
-            "INSERT INTO documents (uri, plugin, doctype, metadata)"
-            " VALUES ('file:///a.md', 'notes', 'note', '{\"title\": \"A\"}')"
-        )
+
+
+def read_indexes(storage: StorageAdapter) -> dict[str, list[str]]:
+    """The columns of each index on the documents, by its name."""
+    rows = run_sql(
+        storage,
+        "SELECT i.name, c.name FROM pragma_index_list('documents') i "
+        "JOIN pragma_index_info(i.name) c ORDER BY i.name, c.seqno",
+    )
+    indexes: dict[str, list[str]] = {}
+    for index, column in rows:
+        indexes.setdefault(index, []).append(column)
+    return indexes
+
+
+# --- A new database ---
+
+
+def test_a_new_database_has_its_tables(storage: StorageAdapter) -> None:
+    """
+    SPEC-001 / STORY-002 / AC-001: Database Initialization
+    SPEC-002 / STORY-002 / AC-001: New Columns on Fresh Database
+    SPEC-004 / STORY-002 / AC-001: Table Created on Initialize
+    SPEC-009 / STORY-002 / AC-007: The Column Is Named record_type
+    SPEC-011 / STORY-001 / AC-001: Parent Is Empty unless Given
+    """
+    # Given a new database
+    # Then its documents have a required plugin and record type, and may have a parent
+    assert read_columns(storage, "documents") >= {
+        Column("plugin", "TEXT", required=True, default="''"),
+        Column("record_type", "TEXT", required=True, default="''"),
+        Column("parent_id", "INTEGER", required=False, default=None),
+    }
+
+    # And there is a place for their weights and vectors
+    assert {column.name for column in read_columns(storage, "doc_weights")} >= {
+        "doc_id",
+        "usage_score",
+        "last_accessed",
+        "created_at",
+        "tombstoned",
+        "decay_half_life_days",
+    }
+    assert {column.name for column in read_columns(storage, "vec_documents")} >= {
+        "id",
+        "embedding",
+    }
+
+
+def test_a_new_database_has_its_indexes(storage: StorageAdapter) -> None:
+    """
+    SPEC-002 / STORY-002 / AC-002: Indexes Created
+    SPEC-009 / STORY-002 / AC-002: New Indexes Created
+    SPEC-011 / STORY-001 / AC-003: Index on the Parent
+    """
+    assert read_indexes(storage) == {
+        "idx_documents_plugin": ["plugin"],
+        "idx_documents_record_type": ["record_type"],
+        "idx_documents_plugin_record_type": ["plugin", "record_type"],
+        "idx_documents_uri_plugin_record_type": ["uri", "plugin", "record_type"],
+        "idx_documents_semantic_type": ["semantic_type"],
+        "idx_documents_parent_id": ["parent_id"],
+    }
+
+
+# --- A database from an earlier version ---
+
+
+@pytest.fixture
+def old_storage(tmp_path: Path) -> Iterator[StorageAdapter]:
+    """A storage that isn't open yet. SQL that runs on it makes an older file."""
+    with closing(StorageAdapter(str(tmp_path / "old.sqlite"))) as storage:
+        yield storage
+
+
+@pytest.mark.parametrize(
+    ("columns", "indexes", "stored"),
+    [
+        pytest.param([], {}, {}, id="before plugins"),
+        pytest.param(
+            ["plugin TEXT NOT NULL DEFAULT ''", "doctype TEXT NOT NULL DEFAULT ''"],
+            {
+                "idx_documents_doctype": "doctype",
+                "idx_documents_plugin_doctype": "plugin, doctype",
+                "idx_documents_uri_plugin_doctype": "uri, plugin, doctype",
+            },
+            {"plugin": "notes", "doctype": "note"},
+            id="before the rename",
+        ),
+        pytest.param(
+            [
+                "plugin TEXT NOT NULL DEFAULT ''",
+                "record_type TEXT NOT NULL DEFAULT ''",
+                "content_hash TEXT",
+                "plugin_version TEXT DEFAULT '0.0.0'",
+                "semantic_type TEXT NOT NULL DEFAULT ''",
+                "media_type TEXT NOT NULL DEFAULT ''",
+            ],
+            {},
+            {"plugin": "notes", "record_type": "note"},
+            id="before parents",
+        ),
+    ],
+)
+def test_an_older_database_is_brought_up_to_date(
+    old_storage: StorageAdapter,
+    storage: StorageAdapter,
+    columns: list[str],
+    indexes: dict[str, str],
+    stored: dict[str, str],
+) -> None:
+    """
+    SPEC-002 / STORY-002: Existing databases get the new columns
+    SPEC-004 / STORY-002 / AC-005: and a table for weights, without any in it
+    SPEC-009 / STORY-002 / AC-001, AC-002, AC-007: doctype becomes record_type
+    SPEC-011 / STORY-001 / AC-002: and no record has a parent
+    """
+    # Given a database with a record, from before there were weights
+    first_columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT", "uri TEXT NOT NULL"]
+    definition = ", ".join([*first_columns, "metadata JSON", *columns])
+    run_sql(old_storage, f"CREATE TABLE documents ({definition})")
+    for name, indexed in indexes.items():
+        run_sql(old_storage, f"CREATE INDEX {name} ON documents({indexed})")
+    row = {"uri": "note://1", "metadata": '{"title": "A"}', **stored}
+    run_sql(
+        old_storage,
+        f"INSERT INTO documents ({', '.join(row)}) "
+        f"VALUES ({', '.join('?' for _ in row)})",
+        *row.values(),
+    )
 
     # When it is opened, twice
     for _ in range(2):
-        adapter = StorageAdapter(str(db_path))
-        adapter.initialize()
-        adapter.close()
+        old_storage.initialize()
+        old_storage.close()
 
-    # Then the column has the new name, and the record kept its type
-    with closing(sqlite3.connect(db_path)) as new:
-        columns = {row[1] for row in new.execute("PRAGMA table_info(documents)")}
-        rows = new.execute(
-            "SELECT id, uri, plugin, record_type, metadata FROM documents"
-        ).fetchall()
-        indexes = {
-            row[0]
-            for row in new.execute("SELECT name FROM sqlite_master WHERE type='index'")
-        }
-    assert "record_type" in columns and "doctype" not in columns
-    assert rows == [(1, "file:///a.md", "notes", "note", '{"title": "A"}')]
+    # Then it has the same tables and indexes as a new one
+    for table in ("documents", "doc_weights", "feedback_log"):
+        assert read_columns(old_storage, table) == read_columns(storage, table)
+    assert read_indexes(old_storage) == read_indexes(storage)
 
-    # And the new indexes took the place of the old ones
-    assert indexes.isdisjoint(old_indexes)
-    assert {name.replace("doctype", "record_type") for name in old_indexes} <= indexes
+    # And the record is still there, without a weight
+    plugin, record_type = stored.values() or ("", "")
+    assert read_records(old_storage) == [
+        StoredRecord(
+            id=1,
+            uri="note://1",
+            plugin=plugin,
+            record_type=record_type,
+            content_hash=None,
+            plugin_version="0.0.0",
+            semantic_type="",
+            media_type="",
+            parent_id=None,
+            metadata={"title": "A"},
+        )
+    ]
+    assert count_parts(old_storage) == Parts(documents=1)
 
 
-def test_a_database_from_before_the_feedback_log_gets_it(tmp_path):
-    # Given a database with a record, from before each feedback was kept
-    db_path = str(tmp_path / "test.db")
-    adapter = StorageAdapter(db_path)
-    adapter.initialize()
-    doc_id = adapter.save_payload("file:///a.md", {}, [0.1] * 768, "p", "t")
-    adapter.close()
-    with closing(sqlite3.connect(db_path)) as conn, conn:
-        conn.execute("DROP TABLE feedback_log")
+def test_an_older_database_gets_a_log_and_a_count_of_ratings(
+    storage: StorageAdapter,
+) -> None:
+    # Given a database with a record, from before ratings were counted or logged
+    record = save_record(storage, "note://1")
+    storage.close()
+    run_sql(storage, "DROP TABLE feedback_log")
+    run_sql(storage, "ALTER TABLE doc_weights DROP COLUMN signal_count")
 
     # When it is opened and the record is rated
-    adapter = StorageAdapter(db_path)
-    adapter.initialize()
-    adapter.update_weight(doc_id, 3, reason="right")
-    kept = adapter.read_feedback_log(["file:///a.md"], limit=5)
-    adapter.close()
+    storage.initialize()
+    storage.update_weight(record, 3, reason="right")
 
-    # Then the reason is kept
-    assert [entry["reason"] for entry in kept] == ["right"]
+    # Then the rating is counted, and its reason is kept
+    assert read_weight(storage, record).signal_count == 1
+    [entry] = storage.read_feedback_log(["note://1"], limit=5)
+    assert entry["reason"] == "right"
+
+
+def test_a_record_from_before_weights_counts_as_unrated(
+    storage: StorageAdapter,
+) -> None:
+    """SPEC-004 / STORY-002 / AC-005: Existing Databases Get Migration"""
+    # Given a record without a weight, between a better and a worse one
+    save_record(storage, "disliked", starting_score=-1.0)
+    old = save_record(storage, "old")
+    save_record(storage, "liked", starting_score=1.0)
+    run_sql(storage, "DELETE FROM doc_weights WHERE doc_id = ?", old)
+
+    # When it is updated in place
+    storage.update_payload(old, {}, ANY_VECTOR)
+
+    # Then it still has none
+    assert count_parts(storage, old) == Parts(documents=1, vectors=1)
+
+    # And a search counts its score as 0, while a ranking by score leaves it out
+    assert find_uris(storage) == ["liked", "old", "disliked"]
+    ranked = storage.retrieve_by_weight()
+    assert [record["uri"] for record in ranked] == ["liked", "disliked"]
+
+
+def test_a_record_whose_metadata_is_null_matches_no_filter(
+    storage: StorageAdapter,
+) -> None:
+    """SPEC-010 / STORY-004: NULL metadata is left out when there is a filter"""
+    # Given a record with metadata, and one that has NULL there
+    save_record(storage, "sad", {"mood": "sad"}, starting_score=1.0)
+    bare = save_record(storage, "bare")
+    run_sql(storage, "UPDATE documents SET metadata = NULL WHERE id = ?", bare)
+
+    # When everything is searched, then both are found
+    by_score = storage.retrieve_by_weight()
+    assert [record["metadata"] for record in by_score] == [{"mood": "sad"}, {}]
+    assert find_uris(storage) == ["sad", "bare"]
+
+    # When a field is asked for, then the bare one is left out
+    sad: dict[str, str | float | bool] = {"mood": "sad"}
+    by_score = storage.retrieve_by_weight(metadata_filters=sad)
+    assert [record["uri"] for record in by_score] == ["sad"]
+    assert find_uris(storage, metadata_filters=sad) == ["sad"]

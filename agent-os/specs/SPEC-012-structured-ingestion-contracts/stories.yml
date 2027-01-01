@@ -28,7 +28,8 @@ stories:
     verified_by:
       - tests/core/test_write_record.py
       - tests/e2e/test_structured.py
-      - tests/core/test_save_metadata_record.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_searching_records.py
 
   STORY-003:
     name: submit_structured endpoint and ingest_structured pipeline

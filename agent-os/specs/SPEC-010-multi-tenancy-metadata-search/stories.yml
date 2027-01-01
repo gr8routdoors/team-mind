@@ -56,7 +56,8 @@ stories:
     verified_by:
       - tests/e2e/test_tenants.py
       - tests/e2e/test_ranking.py
-      - tests/core/test_metadata_filters.py
+      - tests/core/test_searching_records.py
+      - tests/core/test_storage_schema.py
     description: >
       Add metadata_filters parameter (dict[str, str] | None) to
       retrieve_by_vector_similarity. Each entry becomes a WHERE clause
@@ -69,7 +70,8 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_tenants.py
-      - tests/core/test_metadata_filters.py
+      - tests/core/test_searching_records.py
+      - tests/core/test_storage_schema.py
       - tests/core/test_optional_vector_query.py
       - tests/e2e/test_ranking.py
     description: >
