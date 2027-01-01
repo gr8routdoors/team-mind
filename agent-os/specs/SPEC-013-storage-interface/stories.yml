@@ -1,0 +1,71 @@
+# Stories for SPEC-013: Storage Interface
+# Agents may only modify 'status' and 'verified_by' fields.
+# status: failing | passing
+#
+# Every story keeps the tests that drive the real server and command line
+# passing with the results they expect today.
+
+stories:
+  STORY-001:
+    name: Split the SQLite code by what it does
+    description: >
+      storage.py becomes the package storage/sqlite, with setup, writes, search
+      and scoring apart. There is one insert, one delete and one filter builder
+      in place of today's copies. Callers don't change yet.
+    status: failing
+    verified_by:
+
+  STORY-002:
+    name: Read and search through the interface
+    description: >
+      storage/interface.py and its value types exist. Reading documents, both
+      searches, the feedback log and the upkeep of vectors go through them, and
+      are awaited. Team Mind ranks what a search by meaning finds.
+    status: failing
+    verified_by:
+
+  STORY-003:
+    name: Rate and hide through the interface
+    description: >
+      add_feedback replaces update_weight. The score after a rating comes from
+      one function that every store shares.
+    status: failing
+    verified_by:
+
+  STORY-004:
+    name: Store a source with one call
+    description: >
+      store_sources in the toolkit does what MarkdownPlugin does for itself
+      today: it skips what is stored already, matches the pieces, and reads
+      again when another program was faster. MarkdownPlugin uses it. Underneath
+      are still today's calls.
+    status: failing
+    verified_by:
+
+  STORY-005:
+    name: Write through the interface
+    description: >
+      save, replace_source and delete exist, and a text that was sent in travels
+      with them in place of the hooks that storage calls into sent_texts.py.
+      write_record prepares a record and saves it. All writes move over and are
+      awaited, and transaction() is gone. bundle.records is there, never None,
+      and belongs to one ingest.
+    status: failing
+    verified_by:
+
+  STORY-006:
+    name: Tenants and added plugins through the interface
+    description: >
+      Storage replaces TenantStorageManager. Plugins get it in their constructor.
+    status: failing
+    verified_by:
+
+  STORY-007:
+    name: One set of storage tests for every store
+    description: >
+      The storage tests run on any store that is handed to them, and SQLite
+      passes. A test makes sure that only storage/sqlite and its own tests import
+      sqlite3. The plugin guide and system overview describe the interface, and
+      ADR-012 is accepted.
+    status: failing
+    verified_by:

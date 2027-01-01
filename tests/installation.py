@@ -1,7 +1,7 @@
 """One installation of Team Mind, used the way a person uses it.
 
 The command line runs as a separate process, and the server is reached over MCP
-by the official client.
+by the official client. The one exception is making data look older.
 """
 
 import json
