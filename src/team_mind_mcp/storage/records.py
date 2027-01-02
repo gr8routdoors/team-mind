@@ -74,6 +74,20 @@ class DocumentDraft(_Draft):
     """
 
 
+@dataclass(frozen=True)
+class SentText:
+    """What a write says about the text that was sent in for its URI.
+
+    The store keeps such a text with what the plugin stored under the URI, until the
+    last of that is deleted. ``text`` is the one to keep from now on, or None if the
+    source was read instead. ``replaces`` has the earlier copies that this ends, by the
+    plugin that has them. Another plugin's copy goes only if it is still that one.
+    """
+
+    text: str | None
+    replaces: Mapping[str, str]
+
+
 @dataclass(frozen=True, kw_only=True)
 class RecordDraft(_Draft):
     """A record that is ready to be stored.
@@ -81,12 +95,14 @@ class RecordDraft(_Draft):
     Without a vector it is only found by its metadata and its score. The score halves
     with every half-life, and doesn't fade if there is none. ``parent_id`` is for a
     segment that is saved by itself, and names the document that it belongs to.
+    Without ``sent``, what the store keeps of a text that was sent in stays as it is.
     """
 
     vector: Vector | None = None
     starting_score: float = 0.0
     half_life_days: float | None = None
     parent_id: RecordId | None = None
+    sent: SentText | None = None
 
 
 @dataclass(frozen=True)
@@ -102,21 +118,11 @@ class SegmentDraft:
 
 
 @dataclass(frozen=True)
-class SentText:
-    """What a write says about the text that was sent in for its source.
-
-    ``text`` is the one to keep from now on, or None if the source was read. What other
-    plugins keep of an earlier text goes too, if it is the one in ``replaces``, which
-    has them by plugin.
-    """
-
-    text: str | None
-    replaces: Mapping[str, str]
-
-
-@dataclass(frozen=True)
 class SourceDraft:
     """A document and its segments, in order, ready to be stored.
+
+    Without ``sent``, the source was read, so the store keeps no text for the plugin
+    under the URI of the document from now on.
 
     Raises:
         ValueError: Two of the segments have the same key.
@@ -136,12 +142,28 @@ class SourceDraft:
                 )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
+class SavedRecord:
+    """What the store made of a record that was saved.
+
+    ``sent_text`` is the text that it keeps for the plugin under the URI by now.
+    """
+
+    id: RecordId
+    is_segment: bool
+    sent_text: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
 class SavedSource:
-    """The ids of a document and its segments, in the order of the segments."""
+    """What the store made of a source, with the segments in their order.
+
+    ``sent_text`` is the text that it keeps for the plugin under the URI by now.
+    """
 
     document_id: RecordId
     segment_ids: list[RecordId]
+    sent_text: str | None
 
 
 @dataclass(frozen=True, kw_only=True)

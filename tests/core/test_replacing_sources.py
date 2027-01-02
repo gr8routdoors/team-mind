@@ -1,6 +1,5 @@
 """Tests for putting a source in place of its old version, as one step."""
 
-from dataclasses import replace
 from functools import partial
 
 import pytest
@@ -10,6 +9,7 @@ from stored import (
     count_parts,
     find_uris,
     hide,
+    keep_text,
     rate,
     read_record,
     read_records,
@@ -28,7 +28,6 @@ from team_mind_mcp.storage import (
     RecordKey,
     SavedSource,
     SegmentDraft,
-    SentText,
     SourceChangedError,
     SourceDraft,
     StorageAdapter,
@@ -332,9 +331,8 @@ async def test_a_source_that_was_read_ends_the_text_that_was_sent_in(
 ) -> None:
     # Given a source whose text was sent in
     await store(storage, draft("one"))
-    storage.keep_sent_text(SOURCE.uri, SOURCE.plugin, "one")
+    await keep_text(storage, SOURCE.uri, SOURCE.plugin, "one")
 
     # When a version that was read replaces it, then the sent text is gone
-    source = replace(draft("two"), sent=SentText(None, replaces={}))
-    await store(storage, source)
-    assert storage.read_sent_texts(SOURCE.uri) == {}
+    await store(storage, draft("two"))
+    assert await storage.sent_texts_at(SOURCE.uri) == {}

@@ -67,6 +67,6 @@ See `stories.yml`. Each is one or more pull requests, and restructures code with
 | STORY-002 | Read and search through the interface | passing |
 | STORY-003 | Rate and hide through the interface | passing |
 | STORY-004 | Store a source with one call | passing |
-| STORY-005 | Write through the interface | failing |
+| STORY-005 | Write through the interface | passing |
 | STORY-006 | Tenants and added plugins through the interface | failing |
 | STORY-007 | One set of storage tests for every store | failing |

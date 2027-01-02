@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any, Literal, TypedDict
 
 from team_mind_mcp.embedding import embed_text
@@ -21,9 +22,9 @@ from team_mind_mcp.plugins import (
 )
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
-from team_mind_mcp.sent_texts import Ingest, ingesting
+from team_mind_mcp.sent_texts import RecordsOfIngest
 from team_mind_mcp.sources import find_sources
-from team_mind_mcp.storage import SENT_TEXT, RecordStore, StorageAdapter
+from team_mind_mcp.storage import SENT_TEXT, RecordStore
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     text_to_embed,
@@ -177,7 +178,7 @@ class IngestionPipeline:
         self._turn_to_write = asyncio.Lock()
 
     @contextmanager
-    def _records_of(self, tenant_id: str) -> Generator[StorageAdapter]:
+    def _records_of(self, tenant_id: str) -> Generator[RecordStore]:
         """Lend the tenant's records for as long as the work on them takes.
 
         Creates the tenant if it doesn't exist.
@@ -277,11 +278,12 @@ class IngestionPipeline:
         The caller may hold the only other copy of that text, so it is kept with
         whatever the processor stored, even when the processor fails halfway.
         """
-        ingest = Ingest(bundle.records, processor.name, bundle.uris, bundle.contents)
-        with ingesting(ingest):
-            events = await processor.process_bundle(bundle)
+        records = await RecordsOfIngest.start(
+            bundle.records, processor.name, bundle.uris, bundle.contents
+        )
+        events = await processor.process_bundle(replace(bundle, records=records))
         reported = {uri for event in events or [] for uri in event.uris}
-        ingest.finish(reported, bundle.failures)
+        await records.finish(reported, bundle.failures)
         return events
 
     async def _run_processors(self, bundle: IngestionBundle) -> IngestionOutcome:

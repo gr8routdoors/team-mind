@@ -8,7 +8,7 @@ from typing import Any, ClassVar, TypeAlias
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.json_types import JsonObject, JsonSchema
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordStore
 
 
 @dataclass
@@ -89,7 +89,7 @@ class IngestionBundle:
 
     uris: list[str]
     # The records of the tenant that the bundle is for.
-    records: StorageAdapter
+    records: RecordStore
     contexts: dict[str, IngestionContext] = field(
         default_factory=dict[str, IngestionContext]
     )

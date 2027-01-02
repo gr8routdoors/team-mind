@@ -30,13 +30,13 @@ You don't build these — they're shared infrastructure:
 - **The `doc_weights` table** — Per-document relevance scores, decay configuration, and tombstone flag. Platform-managed.
 - **The `feedback_log` table** — Every feedback call, with its reason. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
-- **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.records` before calling your processor.
+- **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Puts the records of the right tenant, a `RecordStore`, into `bundle.records` before calling your processor.
 - **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.records`. Tools ask it for an adapter (see below).
 - **Cross-plugin queries** — Any plugin can query by `plugins` and/or `record_types` lists. If your data is useful to others, they can discover it via `list_record_types` and query it via `semantic_search`.
 
 ### Tenant Transparency
 
-**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.records` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.records` — the pipeline and `TenantStorageManager` handle all tenant routing.
+**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.records` already pointing to the records of the right tenant. You write to `bundle.records` — the pipeline and `TenantStorageManager` handle all tenant routing.
 
 Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.records` and nothing else.
 
@@ -651,7 +651,7 @@ A successful push emits an `IngestionEvent(record_type=…, doc_ids=[…], seman
 - Each item is judged by itself. One that is malformed, rejected or cannot be read, such as a missing file, is named in the reply with the reason, and the rest of the batch goes ahead. The call itself doesn't count as an error, even when no item could be used, so read the reply.
 - Omit `content` and the item is fetched by reference as before.
 - Inline content is threaded to your processor via `bundle.contents[uri]` (and the declared media type via `bundle.declared_media_types[uri]`). **Decoding stays in your plugin** — there is no framework decoder or intermediate representation; use standard Python libraries.
-- The caller may hold the only other copy, so the pipeline keeps inline text for you. When your processor stores a record under the item's URI, a copy of the text is added to it in the same transaction, or to the oldest if there are several, under the reserved metadata key `_sent_text` (so `submit_structured` refuses a record whose payload has that key). That way the text always belongs to the record, also when the URI is ingested twice at once. Every write to a record under the URI counts, also one that only changes its metadata. If you delete the record that holds the text while you process it, or make it a segment, the text moves to the oldest one that you leave there. For all this, store from `process_bundle` or a task that it starts, not from a task that serves several calls. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, and so are the copies that other plugins had when yours started. So leave out of your events any URI that you skipped or couldn't read. Updating the record in place leaves it there. If you give the record a `local_payload`, that is kept instead.
+- The caller may hold the only other copy, so the pipeline keeps inline text for you. When your processor stores a record under the item's URI, a copy of the text is added to it in the same transaction, or to the oldest if there are several, under the reserved metadata key `_sent_text` (so `submit_structured` refuses a record whose payload has that key). That way the text always belongs to the record, also when the URI is ingested twice at once. Every write to a record under the URI counts, also one that only changes its metadata. If you delete the record that holds the text while you process it, or make it a segment, the text moves to the oldest one that you leave there. For all this, store through the `bundle.records` of the call at hand, not through one that you kept from an earlier call. The next text sent in for that URI replaces it. It is removed when your processor reads the URI's source and returns an event that names the URI, and so are the copies that other plugins had when yours started. So leave out of your events any URI that you skipped or couldn't read. Updating the record in place leaves it there. If you give the record a `local_payload`, that is kept instead.
 
 ```python
 async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
@@ -1140,7 +1140,7 @@ When there is no text to send back for a document (`service://billing`), its rec
 
 A segment with a URI of its own gives its own `local_payload`, if it has one and hasn't been tombstoned. Otherwise the document that the segment belongs to answers. If segments of several documents share the URI, each of those documents answers in the same way.
 
-`semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The `StorageAdapter` methods do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.search` first.
+`semantic_search`, `retrieve_documents` and `get_document_segments` leave these texts out of the metadata they return, so that a list never holds whole documents. Keep what a search result should show in a field of its own. The methods of a `RecordStore` do return the texts, so a tool of yours that lists records should pass them through `without_full_text` from `team_mind_mcp.search` first.
 
 > **Upgrading:** text that was sent in under a `file:` or `http(s):` URI before the pipeline kept such texts has no stored copy, so the live source is read. Send the text in again to store it.
 

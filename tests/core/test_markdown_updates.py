@@ -202,7 +202,7 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
     # Then the sender hears of it, and the old text and its chunk still agree
     assert outcome.failures == {NOTE: "it could not be stored: disk is full"}
     assert read_chunks(storage) == ["Old."]
-    assert storage.read_sent_texts(NOTE) == {markdown.name: "Old."}
+    assert await storage.sent_texts_at(NOTE) == {markdown.name: "Old."}
 
 
 # --- Another program stores the same source ---
@@ -283,7 +283,7 @@ async def test_a_text_that_was_sent_in_goes_on_top_of_another_programs(
     # Then it is stored in place of the other one, and has the rating
     assert outcome.stored_uris == [NOTE]
     assert read_chunks(storage) == ["Two.", "Three."]
-    assert storage.read_sent_texts(NOTE) == {markdown.name: "Two.\n\nThree."}
+    assert await storage.sent_texts_at(NOTE) == {markdown.name: "Two.\n\nThree."}
     two, three = read_records(storage, "markdown_chunk")
     assert read_weight(storage, two.id).signal_count == 1
     assert read_weight(storage, three.id).signal_count == 0
@@ -314,7 +314,7 @@ async def test_a_text_sent_in_during_a_batch_is_kept(
 
     # Then the end of the batch leaves that text in place
     assert read_chunks(storage) == ["Newer."]
-    assert storage.read_sent_texts(uri) == {markdown.name: "Newer."}
+    assert await storage.sent_texts_at(uri) == {markdown.name: "Newer."}
 
 
 async def test_an_older_version_does_not_replace_a_newer_one(

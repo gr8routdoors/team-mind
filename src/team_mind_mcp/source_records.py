@@ -31,7 +31,6 @@ from team_mind_mcp.storage import (
     RecordDraft,
     RecordKey,
     SegmentDraft,
-    SentText,
     SourceChangedError,
     SourceDraft,
     StoredSegment,
@@ -263,13 +262,9 @@ class _SourceWriter:
         self, old: StoredSource, document: DocumentDraft, records: list[RecordDraft]
     ) -> list[tuple[str, int]]:
         """Store a source in place of an old version, as :meth:`_replace` says."""
-        # The pipeline drops the old text of a source that was read too, but only after
-        # the last source. What was sent in is for the pipeline to keep.
-        was_sent_in = document.key.uri in self._bundle.contents
-        sent = None if was_sent_in else SentText(None, replaces={})
         segments = self._find_predecessors(old.segments, records)
         saved = await self._bundle.records.replace_source(
-            SourceDraft(document, segments, sent), replacing=old.revision
+            SourceDraft(document, segments), replacing=old.revision
         )
         record_types = [record.key.record_type for record in records]
         return [

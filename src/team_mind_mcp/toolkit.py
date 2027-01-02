@@ -190,4 +190,5 @@ async def write_record(
         vector = None
     elif vector is None:
         vector = embed_text(text)
-    return await records.save(replace(draft, vector=vector, parent_id=parent_id))
+    saved = await records.save(replace(draft, vector=vector, parent_id=parent_id))
+    return saved.id

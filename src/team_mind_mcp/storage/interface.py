@@ -12,13 +12,14 @@ from team_mind_mcp.storage.records import (
     NearRecord,
     RatedRecord,
     RecordDraft,
-    RecordId,
     RecordKey,
     RecordScore,
     RecordType,
     Revision,
+    SavedRecord,
     SavedSource,
     SearchFilters,
+    SentText,
     SourceDraft,
     StoredRecord,
     StoredSource,
@@ -39,16 +40,13 @@ class RecordStore(ABC):
     # --- Saving and deleting ---
 
     @abstractmethod
-    async def save(self, record: RecordDraft) -> RecordId:
+    async def save(self, record: RecordDraft) -> SavedRecord:
         """Store a record, in place of the one with its key if there is one.
 
         A record that was there keeps its id, its score, its ratings and whether it is
         hidden. Its parent, plugin version, semantic type and media type stay too where
         the new one has None. None as the vector or half-life means that it has none.
         In a store that holds several records with the key, the oldest is replaced.
-
-        Returns:
-            The id of the record.
 
         Raises:
             ValueError: There is no document with its ``parent_id``, or that is the
@@ -81,8 +79,13 @@ class RecordStore(ABC):
         """
 
     @abstractmethod
-    async def delete(self, key: RecordKey) -> int:
+    async def delete(self, key: RecordKey, sent: SentText | None = None) -> int:
         """Delete everything that is stored under a key, with the segments of it.
+
+        Args:
+            key: What to delete.
+            sent: What to keep with the plugin's other records under the URI. A newer
+                text that the store keeps for the plugin stays.
 
         Returns:
             How many records that were, segments included.
@@ -100,6 +103,23 @@ class RecordStore(ABC):
 
         A segment's URI finds the document that the segment belongs to. A hidden
         document is read too, and says so.
+        """
+
+    # --- Texts that were sent in ---
+
+    @abstractmethod
+    async def sent_texts_at(self, uri: str) -> dict[str, str]:
+        """The texts that were sent in for a URI, by the plugin that has a copy.
+
+        Plugins only have different ones if they were at work at different times.
+        """
+
+    @abstractmethod
+    async def keep_sent_text(self, uri: str, plugin: str, sent: SentText) -> None:
+        """Keep a text with what a plugin has stored under a URI already.
+
+        Nothing changes if it has stored nothing there. A newer text that the store
+        keeps for the plugin stays.
         """
 
     # --- Searching ---

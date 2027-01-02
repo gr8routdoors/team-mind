@@ -21,7 +21,7 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.plugins import EventFilter, IngestionEvent, RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import RecordDraft, StorageAdapter
+from team_mind_mcp.storage import RecordDraft, SavedRecord, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -377,7 +377,7 @@ async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
     registry.register(observer)
     save = storage.save
 
-    async def fail_on_b(record: RecordDraft) -> int:
+    async def fail_on_b(record: RecordDraft) -> SavedRecord:
         if record.key.uri == "service://b":
             raise sqlite3.OperationalError("database is locked")
         return await save(record)

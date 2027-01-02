@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from stand_ins import StandInProcessor
-from stored import NOTHING, count_parts, read_records
+from stored import NOTHING, count_parts, read_records, save_record
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.registry import PluginRegistry
@@ -44,7 +44,9 @@ async def test_a_processor_gets_the_storage_of_the_tenant(
     # Then the processor is given that tenant and its storage
     [received] = processor.received
     assert received.tenant_id == tenant_id
-    assert received.records is tenants.get_adapter(tenant_id)
+    saved = await save_record(received.records, "note://1")
+    storage = tenants.get_adapter(tenant_id)
+    assert [record.id for record in read_records(storage)] == [saved]
 
     # And it is the only tenant that was created, if it wasn't there
     listed = {tenant["tenant_id"] for tenant in tenants.list_tenants()}

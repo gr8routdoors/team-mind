@@ -1,111 +1,155 @@
 """Keeps a text that was sent in together with the record that was made from it.
 
 A caller may hold the only other copy of such a text. While a plugin works on it, the
-same address can be ingested again, by this server or another program. So the text is
-stored in each transaction in which the plugin stores its record. That way the two
-match, whichever ingest ends first.
+same address can be ingested again, by this server or another program. So the text goes
+along with each write in which the plugin stores its record. That way the two match,
+whichever ingest ends first.
 """
 
-from collections.abc import Generator, Iterable, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 
-if TYPE_CHECKING:
-    from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import (
+    RecordDraft,
+    RecordKey,
+    RecordStore,
+    RecordStoreWrapper,
+    Revision,
+    SavedRecord,
+    SavedSource,
+    SentText,
+    SourceDraft,
+)
 
 
-class Ingest:
-    """The part of one plugin in an ingest, and what it has stored so far."""
+@dataclass
+class _Item:
+    """One URI that a plugin is given, and what it has stored there so far.
+
+    Attributes:
+        plugin: The plugin's name.
+        text: The text that was sent in, or None if the plugin reads the source.
+        earlier: The copies of an earlier text, by plugin, when the ingest started. The
+            plugin's own is as it was when it last stored the content of the source.
+        saved_types: The types of the records that the plugin has saved.
+        has_no_place: Whether the text wasn't kept with the last of them, as the plugin
+            has a ``local_payload`` of its own there.
+    """
+
+    plugin: str
+    text: str | None
+    earlier: dict[str, str]
+    saved_types: set[str] = field(default_factory=set[str])
+    has_no_place: bool = False
+
+    def sent_with_a_record(self) -> SentText | None:
+        """What goes along when the plugin saves a record.
+
+        A plugin that reads the source may yet fail, and then an earlier text can be
+        the only copy. So that one is left alone for now.
+        """
+        return None if self.text is None else self.sent()
+
+    def sent_with_the_end_of(self, record_type: str) -> SentText | None:
+        """What goes along when a record is deleted, or becomes a part of another.
+
+        If that was the one with a ``local_payload``, there may be a place for the text
+        now. And if the plugin has made a new record from the source, an earlier text
+        ends with the old record. It would seem to belong to the new one otherwise.
+        """
+        if self.text is not None:
+            return self.sent() if self.has_no_place else None
+        own = self.earlier.get(self.plugin)
+        is_an_old_one = record_type not in self.saved_types
+        if own is None or not self.saved_types or not is_an_old_one:
+            return None
+        return SentText(None, replaces={self.plugin: own})
+
+    def sent(self) -> SentText:
+        """The text in place of all the earlier copies."""
+        return SentText(self.text, replaces=dict(self.earlier))
+
+    def note_saved(self, record_type: str, kept_text: str | None) -> None:
+        """Take in that a record is saved, and which text the store keeps with it."""
+        self.saved_types.add(record_type)
+        if self.text is not None:
+            self.has_no_place = kept_text != self.text
+        elif kept_text is not None:
+            self.earlier[self.plugin] = kept_text
+
+
+class RecordsOfIngest(RecordStoreWrapper):
+    """The records of a tenant, for one plugin in one ingest.
+
+    What the plugin stores or deletes under the URIs that it was given takes along what
+    becomes of the texts there.
+    """
 
     def __init__(
-        self,
-        storage: "StorageAdapter",
+        self, store: RecordStore, plugin: str, items: Mapping[str, _Item]
+    ) -> None:
+        super().__init__(store)
+        self._plugin = plugin
+        self._items = items
+
+    @classmethod
+    async def start(
+        cls,
+        store: RecordStore,
         plugin: str,
         uris: Iterable[str],
         texts: Mapping[str, str],
-    ) -> None:
-        """Start before the plugin does.
+    ) -> "RecordsOfIngest":
+        """Look at what there is before the plugin starts.
 
         Args:
-            storage: Where the plugin stores its records.
+            store: Where the records are.
             plugin: The plugin's name.
             uris: All URIs that it is given.
             texts: The texts that were sent in, by URI. The plugin reads the others
                 from their source.
         """
-        self._storage = storage
-        self._plugin = plugin
-        self._texts = texts
-        # The copies under each URI, by plugin, when this one started. Its own is as
-        # it was when it last stored the URI's content from the source.
-        self._kept = {uri: storage.read_sent_texts(uri) for uri in uris}
-        self._stored: set[str] = set()
-        # A task that the plugin started for this ingest can serve a later one too.
-        self.has_ended = False
+        items = {
+            uri: _Item(plugin, texts.get(uri), await store.sent_texts_at(uri))
+            for uri in uris
+        }
+        return cls(store, plugin, items)
 
-    def add_document(self, storage: "StorageAdapter", uri: str, plugin: str) -> None:
-        """Keep the text with a document that is being stored, in its transaction."""
-        if not self._covers(storage, uri, plugin):
-            return
-        self._stored.add(uri)
-        copies = storage.read_sent_texts(uri)
-        if uri in self._texts:
-            self._keep(uri, self._texts[uri], copies)
-        elif plugin in copies:
-            self._kept[uri][plugin] = copies[plugin]
+    def _item_of(self, key: RecordKey) -> _Item | None:
+        return self._items.get(key.uri) if key.plugin == self._plugin else None
 
-    def _keep(self, uri: str, text: str | None, copies: Mapping[str, str]) -> None:
-        """Keep a text in place of the earlier ones, given the copies that there are."""
-        before = self._kept[uri]
-        is_outdated = any(
-            before.get(owner) == copy != text for owner, copy in copies.items()
-        )
-        # If nothing is to change, other programs needn't wait.
-        if is_outdated or copies.get(self._plugin) != text:
-            self._storage.keep_sent_text(uri, self._plugin, text, outdated=before)
+    async def save(self, record: RecordDraft) -> SavedRecord:
+        item = self._item_of(record.key)
+        if item is None:
+            return await super().save(record)
+        record_type = record.key.record_type
+        if record.parent_id is None:
+            sent = item.sent_with_a_record()
+        else:
+            sent = item.sent_with_the_end_of(record_type)
+        saved = await super().save(replace(record, sent=sent))
+        if not saved.is_segment:
+            item.note_saved(record_type, saved.sent_text)
+        return saved
 
-    def move_text(
-        self, storage: "StorageAdapter", uri: str, plugin: str, text: str | None
-    ) -> None:
-        """Move a text to a document that the plugin has left, as its holder is gone.
+    async def replace_source(
+        self, source: SourceDraft, *, replacing: Revision
+    ) -> SavedSource:
+        key = source.document.key
+        item = self._item_of(key)
+        if item is None:
+            return await super().replace_source(source, replacing=replacing)
+        source = replace(source, sent=item.sent_with_a_record())
+        saved = await super().replace_source(source, replacing=replacing)
+        item.note_saved(key.record_type, saved.sent_text)
+        return saved
 
-        A plugin can delete a helper record, or add its new record before it deletes
-        the old one. An outdated text is not moved.
+    async def delete(self, key: RecordKey, sent: SentText | None = None) -> int:
+        if item := self._item_of(key):
+            sent = item.sent_with_the_end_of(key.record_type)
+        return await super().delete(key, sent)
 
-        Args:
-            storage: Where the document was.
-            uri: Its URI.
-            plugin: The plugin that stored it.
-            text: The text that was sent in, or None if the document had a
-                ``local_payload`` of its own instead.
-        """
-        if not self._covers(storage, uri, plugin):
-            return
-        if text is None and uri in self._stored:
-            text = self._texts.get(uri)
-        if text is not None and not self.replaces(storage, uri, plugin, text):
-            storage.move_sent_text(uri, plugin, text)
-
-    def replaces(
-        self, storage: "StorageAdapter", uri: str, plugin: str, text: str
-    ) -> bool:
-        """Tell whether what the plugin reads from the source replaces a text.
-
-        That is so if the text was kept before. A record that is made from the source
-        would otherwise seem to be made from the text.
-        """
-        reads_the_source = uri not in self._texts
-        is_covered = self._covers(storage, uri, plugin)
-        if not is_covered or not reads_the_source:
-            return False
-        return text == self._kept[uri].get(plugin)
-
-    def _covers(self, storage: "StorageAdapter", uri: str, plugin: str) -> bool:
-        is_the_same_plugin = storage is self._storage and plugin == self._plugin
-        return not self.has_ended and is_the_same_plugin and uri in self._kept
-
-    def finish(self, reported: set[str], failures: Mapping[str, str]) -> None:
+    async def finish(self, reported: set[str], failures: Mapping[str, str]) -> None:
         """Settle which text is kept, after the plugin is done.
 
         A text sent in earlier is dropped once the plugin reports that it stored the
@@ -118,53 +162,8 @@ class Ingest:
             reported: The URIs that the plugin says it stored.
             failures: The URIs that it couldn't store.
         """
-        for uri, before in self._kept.items():
-            text = self._texts.get(uri)
-            if uri in failures or (text is None and uri not in reported):
-                continue
-            if text is not None and uri in self._stored:
-                continue  # Done, together with the record.
-            copies = self._storage.read_sent_texts(uri)
-            if copies.get(self._plugin) == text and {*copies.values()} <= {text}:
-                continue  # Nothing to change, so other programs needn't wait.
-            with self._storage.transaction():
-                copies = self._storage.read_sent_texts(uri)
-                own = copies.get(self._plugin)
-                is_newer = own is not None and own != before.get(self._plugin)
-                self._keep(uri, own if is_newer else text, copies)
-
-
-_current: ContextVar[Ingest | None] = ContextVar("current_ingest", default=None)
-
-
-def note_stored(storage: "StorageAdapter", uri: str, plugin: str) -> None:
-    """Tell the ingest that is running, if any, that a document is being stored."""
-    ingest = _current.get()
-    if ingest is not None:
-        ingest.add_document(storage, uri, plugin)
-
-
-def note_removed(
-    storage: "StorageAdapter", uri: str, plugin: str, text: str | None
-) -> None:
-    """Tell the ingest that is running, if any, that a document with a text is gone."""
-    ingest = _current.get()
-    if ingest is not None:
-        ingest.move_text(storage, uri, plugin, text)
-
-
-def is_outdated(storage: "StorageAdapter", uri: str, plugin: str, text: str) -> bool:
-    """Tell whether the ingest that is running, if any, replaces a text."""
-    ingest = _current.get()
-    return ingest is not None and ingest.replaces(storage, uri, plugin, text)
-
-
-@contextmanager
-def ingesting(ingest: Ingest) -> Generator[None]:
-    """Let an ingest hear of each document that is stored in the block."""
-    token = _current.set(ingest)
-    try:
-        yield
-    finally:
-        _current.reset(token)
-        ingest.has_ended = True
+        for uri, item in self._items.items():
+            was_sent_in = item.text is not None
+            is_settled = bool(item.saved_types) if was_sent_in else uri not in reported
+            if uri not in failures and not is_settled:
+                await self.keep_sent_text(uri, self._plugin, item.sent())

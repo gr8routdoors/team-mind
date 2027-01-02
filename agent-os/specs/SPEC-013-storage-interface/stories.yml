@@ -67,8 +67,12 @@ stories:
       write_record prepares a record and saves it. All writes move over and are
       awaited, and transaction() is gone. bundle.records is there, never None,
       and belongs to one ingest.
-    status: failing
+    status: passing
     verified_by:
+      - tests/core/test_sent_texts.py
+      - tests/core/test_saving_records.py
+      - tests/core/test_replacing_sources.py
+      - tests/core/test_ingestion_routing.py
 
   STORY-006:
     name: Tenants and added plugins through the interface

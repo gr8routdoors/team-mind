@@ -13,7 +13,7 @@ from contextlib import closing
 from typing import Any
 
 import pytest
-from stored import NOTHING, count_parts, read_records, run_sql, save_record
+from stored import NOTHING, count_parts, keep_text, read_records, run_sql, save_record
 
 from team_mind_mcp.storage import StorageAdapter
 
@@ -51,7 +51,7 @@ def other_program(storage: StorageAdapter) -> Iterator[sqlite3.Connection]:
 # --- The vector extension ---
 
 
-def test_without_the_vector_extension_nothing_is_opened(
+async def test_without_the_vector_extension_nothing_is_opened(
     monkeypatch: pytest.MonkeyPatch, connections: list[sqlite3.Connection]
 ) -> None:
     """AC-002: Vector Extension Required"""
@@ -69,7 +69,7 @@ def test_without_the_vector_extension_nothing_is_opened(
 
     # And it has no connection left
     with pytest.raises(RuntimeError, match="not initialized"):
-        storage.read_sent_texts("note://1")
+        await storage.sent_texts_at("note://1")
     [connection] = connections
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
@@ -132,7 +132,7 @@ async def test_a_source_with_no_sent_text_needs_no_turn_to_write(
 
     # When the pipeline drops the text that might have been sent in for the source
     # Then there is nothing to drop, so nothing to wait for
-    storage.keep_sent_text("note://1", "notes", None)
+    await keep_text(storage, "note://1", "notes", None)
 
 
 @pytest.mark.usefixtures("no_waiting")
