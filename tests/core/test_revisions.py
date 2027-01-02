@@ -134,7 +134,7 @@ async def test_feedback_can_be_read_and_given_to_the_new_segment(
     one, two = storage.read_segment_feedback("file:///a", "notes", "document")
 
     # Then only that segment has any
-    assert one == {"metadata": {"text": "one"}, "feedback": None}
+    assert one == {"record_type": "note", "metadata": {"text": "one"}, "feedback": None}
     given: RecordFeedback = {
         "doc_id": rated,
         "usage_score": score.score,
@@ -142,7 +142,11 @@ async def test_feedback_can_be_read_and_given_to_the_new_segment(
         "tombstoned": score.hidden,
         "last_accessed": score.last_feedback_at,
     }
-    assert two == {"metadata": {"text": "two"}, "feedback": given}
+    assert two == {
+        "record_type": "note",
+        "metadata": {"text": "two"},
+        "feedback": given,
+    }
 
     # When the document is stored again and the new segment gets it
     storage.delete_by_uri("file:///a", "notes", "document")
@@ -196,8 +200,8 @@ async def test_only_the_feedback_on_that_document_is_read(
 
     # When the feedback on the other one is read, then it has its own segments only
     assert storage.read_segment_feedback("file:///a", "notes", "document") == [
-        {"metadata": {"text": "one"}, "feedback": None},
-        {"metadata": {"text": "two"}, "feedback": None},
+        {"record_type": "note", "metadata": {"text": "one"}, "feedback": None},
+        {"record_type": "note", "metadata": {"text": "two"}, "feedback": None},
     ]
 
     # And a URI that isn't stored has none

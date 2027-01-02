@@ -53,8 +53,11 @@ stories:
       today: it skips what is stored already, matches the pieces, and reads
       again when another program was faster. MarkdownPlugin uses it. Underneath
       are still today's calls.
-    status: failing
+    status: passing
     verified_by:
+      - tests/core/test_source_records.py
+      - tests/core/test_markdown_updates.py
+      - tests/core/test_idempotent_ingestion.py
 
   STORY-005:
     name: Write through the interface
