@@ -19,10 +19,9 @@ from stored import (
 from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin
-from team_mind_mcp.storage import Feedback, StorageAdapter
+from team_mind_mcp.storage import Feedback, Storage, StorageAdapter
 from team_mind_mcp.storage.interface import MOST_NEIGHBORS
 from team_mind_mcp.storage.scoring import SCORE_INFLUENCE, rank_by_meaning
-from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 @pytest.fixture
@@ -174,7 +173,7 @@ async def test_a_large_limit_is_served_up_to_what_one_search_can_find(
 
 
 async def test_a_record_can_be_hidden_and_shown_again(
-    tenants: TenantStorageManager, storage: StorageAdapter
+    tenants: Storage, storage: StorageAdapter
 ) -> None:
     """
     STORY-006 / AC-002: Tombstone via Feedback Tool

@@ -2,16 +2,18 @@
 SPEC-010 / STORY-007: TenantPlugin MCP tools (register_tenant, list_tenants)
 """
 
+from dataclasses import asdict
+
 import pytest
 from tool_calls import ask
 
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
 @pytest.fixture
-def plugin(tenants: TenantStorageManager) -> TenantPlugin:
+def plugin(tenants: Storage) -> TenantPlugin:
     return TenantPlugin(tenants)
 
 
@@ -26,9 +28,7 @@ def test_the_tenant_tools_are_offered(
     assert tools == ["register_tenant", "list_tenants"]
 
 
-async def test_every_tenant_is_listed(
-    plugin: TenantPlugin, tenants: TenantStorageManager
-) -> None:
+async def test_every_tenant_is_listed(plugin: TenantPlugin, tenants: Storage) -> None:
     # Given a new Team Mind, which only has the default tenant
     [default] = await ask(plugin, "list_tenants")
     assert default["tenant_id"] == "default"
@@ -39,17 +39,17 @@ async def test_every_tenant_is_listed(
     # Then it is listed too, with all that is known of it
     listed = await ask(plugin, "list_tenants")
     assert [tenant["tenant_id"] for tenant in listed] == ["default", "acme"]
-    assert listed == tenants.list_tenants()
+    assert listed == [asdict(tenant) for tenant in await tenants.list_tenants()]
 
 
 async def test_a_tenant_can_be_registered_again(
-    plugin: TenantPlugin, tenants: TenantStorageManager
+    plugin: TenantPlugin, tenants: Storage
 ) -> None:
     # Given a registered tenant
     first = await ask(plugin, "register_tenant", tenant_id="acme")
-    before = tenants.list_tenants()
+    before = await tenants.list_tenants()
 
     # When it is registered again, then the answer is the same and nothing changes
     again = await ask(plugin, "register_tenant", tenant_id="acme")
     assert first == again == {"status": "registered", "tenant_id": "acme"}
-    assert tenants.list_tenants() == before
+    assert await tenants.list_tenants() == before

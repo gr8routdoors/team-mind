@@ -4,12 +4,14 @@ from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import AsyncIterator
 
+from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
     Document,
     Feedback,
     FeedbackEntry,
     NearRecord,
+    PluginRecord,
     RatedRecord,
     RecordDraft,
     RecordKey,
@@ -24,6 +26,7 @@ from team_mind_mcp.storage.records import (
     StoredRecord,
     StoredSource,
     StoredVersion,
+    Tenant,
     Vector,
 )
 
@@ -213,3 +216,68 @@ class RecordStore(ABC):
     @abstractmethod
     async def mark_vectors_current(self) -> None:
         """Note that every vector is of the current version."""
+
+
+class Storage(ABC):
+    """Everything that Team Mind stores: each tenant's records, and what it was told.
+
+    Each call is awaited, and may let other work run. Apart from :meth:`open`, all of
+    them need an open store.
+    """
+
+    @abstractmethod
+    async def open(self) -> None:
+        """Get ready, and make what isn't there yet, with a tenant named "default"."""
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Let go of everything that is open."""
+
+    # --- Tenants ---
+
+    @abstractmethod
+    async def create_tenant(
+        self, tenant_id: str, metadata: JsonObject | None = None
+    ) -> None:
+        """Add a tenant. If there is one with this id, it stays as it is.
+
+        Raises:
+            InvalidTenantIdError: The id breaks a rule in
+                :mod:`team_mind_mcp.storage.tenant_ids`, or is too close to that of
+                another tenant.
+        """
+
+    @abstractmethod
+    async def list_tenants(self) -> list[Tenant]:
+        """List all tenants."""
+
+    @abstractmethod
+    async def records_of(self, tenant_id: str) -> RecordStore:
+        """The records of a tenant, which can be used until the store is closed.
+
+        Raises:
+            TenantNotFoundError: There is no such tenant.
+        """
+
+    # --- Plugins that were added ---
+
+    @abstractmethod
+    async def save_plugin(self, plugin: PluginRecord, *, enabled: bool = True) -> None:
+        """Save a plugin's record, in place of the one with its name if there is one.
+
+        Args:
+            plugin: The plugin, with its options.
+            enabled: False for a built-in plugin that has been removed.
+        """
+
+    @abstractmethod
+    async def enabled_plugins(self) -> list[PluginRecord]:
+        """The plugins that were added and not removed since."""
+
+    @abstractmethod
+    async def has_plugin(self, name: str) -> bool:
+        """Whether a plugin was added or removed while a server ran."""
+
+    @abstractmethod
+    async def disable_plugin(self, name: str) -> bool:
+        """Note that a plugin was removed, and return whether it has a record."""

@@ -1,7 +1,7 @@
 """What Team Mind stores, and the SQLite store that keeps it."""
 
-from team_mind_mcp.storage.errors import SourceChangedError
-from team_mind_mcp.storage.interface import RecordStore
+from team_mind_mcp.storage.errors import SourceChangedError, TenantNotFoundError
+from team_mind_mcp.storage.interface import RecordStore, Storage
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
     SENT_TEXT,
@@ -12,6 +12,7 @@ from team_mind_mcp.storage.records import (
     FoundRecord,
     MetadataFilters,
     NearRecord,
+    PluginRecord,
     RatedRecord,
     RecordDraft,
     RecordId,
@@ -30,9 +31,11 @@ from team_mind_mcp.storage.records import (
     StoredSegment,
     StoredSource,
     StoredVersion,
+    Tenant,
     Vector,
 )
 from team_mind_mcp.storage.sqlite.adapter import StorageAdapter
+from team_mind_mcp.storage.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.storage.wrapper import RecordStoreWrapper
 
 __all__ = [
@@ -43,8 +46,10 @@ __all__ = [
     "Feedback",
     "FeedbackEntry",
     "FoundRecord",
+    "InvalidTenantIdError",
     "MetadataFilters",
     "NearRecord",
+    "PluginRecord",
     "RatedRecord",
     "RecordDraft",
     "RecordId",
@@ -62,10 +67,13 @@ __all__ = [
     "SentText",
     "SourceChangedError",
     "SourceDraft",
+    "Storage",
     "StorageAdapter",
     "StoredRecord",
     "StoredSegment",
     "StoredSource",
     "StoredVersion",
+    "Tenant",
+    "TenantNotFoundError",
     "Vector",
 ]

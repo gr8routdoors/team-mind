@@ -30,8 +30,7 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent, RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage, StorageAdapter
 from team_mind_mcp.toolkit import RecordValidationError, write_record
 
 # --- Records ---
@@ -247,7 +246,7 @@ async def test_a_chunk_starts_with_the_reliability_of_its_page(
     storage: StorageAdapter,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
-    tenants: TenantStorageManager,
+    tenants: Storage,
     page: Path,
     plugin_type: type[MarkdownPlugin],
     hint: float | None,

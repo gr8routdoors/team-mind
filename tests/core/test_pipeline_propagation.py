@@ -18,7 +18,7 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 stated_or_not = pytest.mark.parametrize(
     ("options", "hint"),
@@ -59,7 +59,7 @@ async def test_the_pipeline_hands_on_the_reliability(
 @stated_or_not
 async def test_the_tool_hands_on_the_reliability(
     registry: PluginRegistry,
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     processor: StandInProcessor,
     page: Path,
     options: dict[str, Any],
@@ -70,7 +70,7 @@ async def test_the_tool_hands_on_the_reliability(
     AC-004: No Hint Means None
     """
     # Given the ingestion tool, which offers the option
-    plugin = IngestionPlugin(registry, tenant_manager=tenants)
+    plugin = IngestionPlugin(registry, storage=tenants)
     [schema] = [
         tool.inputSchema
         for tool in plugin.get_tools()
@@ -92,7 +92,7 @@ async def test_the_tool_hands_on_the_reliability(
 )
 def test_the_command_line_hands_on_the_reliability(
     monkeypatch: pytest.MonkeyPatch,
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     page: Path,
     options: list[str],
@@ -100,7 +100,7 @@ def test_the_command_line_hands_on_the_reliability(
 ) -> None:
     """AC-003: CLI Accepts Flag"""
     # Given a command to ingest a page
-    command = ["team-mind-mcp", "--db-path", tenants.base_path, "ingest", str(page)]
+    command = ["team-mind-mcp", "--db-path", tenants.folder, "ingest", str(page)]
     monkeypatch.setattr("sys.argv", [*command, *options])
 
     # When it is run

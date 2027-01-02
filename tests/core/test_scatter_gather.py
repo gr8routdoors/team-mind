@@ -24,24 +24,23 @@ from team_mind_mcp.storage import (
     RatedRecord,
     RecordStore,
     SearchFilters,
-    StorageAdapter,
 )
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 @pytest.fixture
-async def ranked_notes(tenants: TenantStorageManager) -> TenantStorageManager:
+async def ranked_notes(tenants: SqliteStorage) -> SqliteStorage:
     """Four notes, ``note://1`` being the best by its score and for "question".
 
     "acme" has the first and the third, the default tenant the others, and "empty"
     has none.
     """
     for tenant_id in ("acme", "empty"):
-        tenants.create_tenant(tenant_id)
+        await tenants.create_tenant(tenant_id)
     question = embed_text("question")
     for rank in (3, 1, 4, 2):
         await save_record(
-            tenants.get_adapter("acme" if rank % 2 else "default"),
+            await tenants.records_of("acme" if rank % 2 else "default"),
             f"note://{rank}",
             {"color": "red" if rank == 3 else "blue", "rank": rank},
             near=[value + 0.01 * rank for value in question],
@@ -52,7 +51,7 @@ async def ranked_notes(tenants: TenantStorageManager) -> TenantStorageManager:
 
 
 async def find_best(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     *,
     tenant_ids: list[str] | None = None,
     limit: int = 10,
@@ -74,7 +73,7 @@ BEST_FIRST = [
 
 
 async def test_the_results_of_all_tenants_are_merged(
-    ranked_notes: TenantStorageManager,
+    ranked_notes: SqliteStorage,
 ) -> None:
     """
     AC-1, AC-11: Each result names the tenant that it came from
@@ -90,7 +89,7 @@ async def test_the_results_of_all_tenants_are_merged(
 
 
 async def test_only_the_named_tenants_are_queried(
-    ranked_notes: TenantStorageManager,
+    ranked_notes: SqliteStorage,
 ) -> None:
     """
     AC-4: tenant_ids limits which tenants are queried
@@ -102,7 +101,7 @@ async def test_only_the_named_tenants_are_queried(
 
 
 async def test_a_tenant_that_does_not_exist_is_left_out(
-    ranked_notes: TenantStorageManager, caplog: pytest.LogCaptureFixture
+    ranked_notes: SqliteStorage, caplog: pytest.LogCaptureFixture
 ) -> None:
     """
     AC-10: A tenant that can't be opened is skipped with a warning
@@ -116,13 +115,13 @@ async def test_a_tenant_that_does_not_exist_is_left_out(
     assert "There is no tenant 'missing'" in caplog.text
 
 
-async def test_a_negative_limit_is_refused(ranked_notes: TenantStorageManager) -> None:
+async def test_a_negative_limit_is_refused(ranked_notes: SqliteStorage) -> None:
     with pytest.raises(ValueError, match="limit can't be negative"):
         await find_best(ranked_notes, limit=-1)
 
 
 async def test_a_query_that_is_wrong_is_an_error_rather_than_no_results(
-    ranked_notes: TenantStorageManager,
+    ranked_notes: SqliteStorage,
 ) -> None:
     with pytest.raises(ValueError, match="Invalid metadata filter key"):
         await search_tenants(
@@ -130,18 +129,22 @@ async def test_a_query_that_is_wrong_is_an_error_rather_than_no_results(
         )
 
 
-@pytest.fixture
-def damaged(tenants: TenantStorageManager) -> str:
-    """The id of a tenant whose data file is not a database."""
-    tenants.create_tenant("damaged")
-    folder = Path(tenants.base_path, "tenants", "damaged")
-    folder.mkdir()
+def write_damaged_file(folder: Path) -> None:
+    """Write a data file that is not a database."""
+    folder.mkdir(parents=True, exist_ok=True)
     write_file(folder / "data.sqlite", "This is not a database. " * 100)
+
+
+@pytest.fixture
+async def damaged(tenants: SqliteStorage) -> str:
+    """The id of a tenant whose data file is not a database."""
+    await tenants.create_tenant("damaged")
+    write_damaged_file(Path(tenants.folder, "tenants", "damaged"))
     return "damaged"
 
 
 async def test_a_damaged_tenant_does_not_stop_the_others(
-    ranked_notes: TenantStorageManager, damaged: str, caplog: pytest.LogCaptureFixture
+    ranked_notes: SqliteStorage, damaged: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     # Given a tenant whose data file is not a database
     # When all tenants are queried, then the others answer, and the log names it
@@ -156,46 +159,41 @@ async def test_a_damaged_tenant_does_not_stop_the_others(
 
 @pytest.fixture
 def room_for_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep only one tenant's storage open, unless more are in use."""
-    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 1)
+    """Keep only one tenant's file open."""
+    monkeypatch.setattr("team_mind_mcp.storage.sqlite.store._MOST_OPEN_FILES", 1)
 
 
 @pytest.mark.usefixtures("room_for_one")
-async def test_storage_in_use_is_not_closed(ranked_notes: TenantStorageManager) -> None:
-    # Given work that uses one tenant's storage
-    with ranked_notes.keep_open("acme") as in_use:
-        # When all tenants are queried, and then another is opened
-        found = await find_best(ranked_notes)
-        ranked_notes.get_adapter("default")
+async def test_records_stay_usable_while_others_are_used(
+    ranked_notes: SqliteStorage,
+) -> None:
+    # Given the records of a tenant, whose file is closed to make room for another's
+    records = await ranked_notes.records_of("acme")
+    assert await find_best(ranked_notes) == BEST_FIRST
+    await ranked_notes.records_of("empty")
 
-        # Then the storage in use still works
-        assert found == BEST_FIRST
-        assert len(await in_use.find_best_rated(limit=10)) == 2
-
-    # And once the work is done, opening another tenant closes it
-    ranked_notes.get_adapter("empty")
-    with pytest.raises(RuntimeError, match="not initialized"):
-        await in_use.find_best_rated(limit=10)
+    # When they are searched after all, then they are found
+    assert len(await records.find_best_rated(limit=10)) == 2
 
 
 class SlowProcessor(StandInProcessor):
     """Stores a note, but only after others have searched and opened a tenant."""
 
-    def __init__(self, tenants: TenantStorageManager) -> None:
+    def __init__(self, tenants: SqliteStorage) -> None:
         super().__init__("slow", record_types=[open_record_type("note")])
         self._tenants = tenants
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         await find_best(self._tenants)
-        self._tenants.create_tenant("new")
-        self._tenants.get_adapter("new")
+        await self._tenants.create_tenant("new")
+        await self._tenants.records_of("new")
         await save_record(bundle.records, bundle.uris[0], plugin=self.name)
         return []
 
 
 @pytest.mark.usefixtures("room_for_one")
 async def test_a_search_during_an_ingestion_does_not_break_it(
-    ranked_notes: TenantStorageManager,
+    ranked_notes: SqliteStorage,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
 ) -> None:
@@ -210,7 +208,7 @@ async def test_a_search_during_an_ingestion_does_not_break_it(
     # Then the ingestion still stores its note
     assert outcome.plugin_errors == {}
     stored = await find_uris(
-        ranked_notes.get_adapter("acme"), ANY_VECTOR, plugins=["slow"]
+        await ranked_notes.records_of("acme"), ANY_VECTOR, plugins=["slow"]
     )
     assert stored == ["note://slow"]
 
@@ -218,9 +216,7 @@ async def test_a_search_during_an_ingestion_does_not_break_it(
 # --- STORY-007: MCP Tools Across Tenants ---
 
 
-async def search(
-    tenants: TenantStorageManager, tool: str, **arguments: Any
-) -> list[int]:
+async def search(tenants: SqliteStorage, tool: str, **arguments: Any) -> list[int]:
     """The numbers of the notes that a search tool finds, best first."""
     plugin = (
         MarkdownPlugin(tenants)
@@ -241,7 +237,7 @@ async def search(
     ],
 )
 async def test_the_search_tools_rank_across_tenants(
-    ranked_notes: TenantStorageManager, tool: str, how: dict[str, str]
+    ranked_notes: SqliteStorage, tool: str, how: dict[str, str]
 ) -> None:
     """
     STORY-006 / AC-2, AC-3: Results are merged, by final_rank or by weight_rank
@@ -273,7 +269,7 @@ async def test_the_search_tools_rank_across_tenants(
     ],
 )
 async def test_a_result_shows_the_record_its_ranks_and_its_tenant(
-    ranked_notes: TenantStorageManager, how: dict[str, str], ranks: list[str]
+    ranked_notes: SqliteStorage, how: dict[str, str], ranks: list[str]
 ) -> None:
     """
     STORY-006 / AC-1: Each result names the tenant that it came from
@@ -301,11 +297,11 @@ async def test_a_result_shows_the_record_its_ranks_and_its_tenant(
 
 @pytest.mark.parametrize("how", [{"query": "question"}, {}])
 async def test_a_segment_is_shown_with_its_documents_id(
-    tenants: TenantStorageManager, how: dict[str, str]
+    tenants: SqliteStorage, how: dict[str, str]
 ) -> None:
     """SPEC-011 / STORY-004: A search gives the id of each segment's document"""
     # Given a document with a segment
-    storage = tenants.get_adapter("default")
+    storage = await tenants.records_of("default")
     document = await save_parent(storage, "file:///page.md")
     await save_record(storage, "file:///page.md#1", parent_id=document)
 
@@ -314,69 +310,19 @@ async def test_a_segment_is_shown_with_its_documents_id(
     assert segment["parent_id"] == document
 
 
-async def test_a_tenant_stays_open_until_it_has_answered(
-    ranked_notes: TenantStorageManager, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.usefixtures("room_for_one")
+async def test_a_question_to_a_tenant_may_wait_for_other_work(
+    ranked_notes: SqliteStorage,
 ) -> None:
     """SPEC-013 / STORY-002: A question to several tenants may wait for other work"""
-    # Given room for a single open tenant
-    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 1)
 
-    # When a question opens another tenant before it asks for the records
+    # Given a question that opens another tenant before it asks for the records
     async def find_after_other_work(records: RecordStore) -> list[RatedRecord]:
-        ranked_notes.get_adapter("default")
+        await ranked_notes.records_of("default")
         return await records.find_best_rated(limit=10)
 
+    # When a tenant is asked, with room for a single open file
     found = await ask_tenants(ranked_notes, find_after_other_work, ["acme"])
 
     # Then the records can still be read
     assert len(found) == 2
-
-
-@pytest.mark.parametrize("how", [{"query": "question"}, {}])
-async def test_a_search_can_be_kept_to_a_record_type(
-    ranked_notes: TenantStorageManager, how: dict[str, str]
-) -> None:
-    # Given two late notes, behind two early ones
-    # When late ones are asked for, with a limit as JSON may write it
-    options = {"record_types": ["late"], "limit": 2.0}
-    found = await search(ranked_notes, "semantic_search", **how, **options)
-
-    # Then the early ones take no places
-    assert found == [3, 4]
-
-
-@pytest.mark.parametrize("how", [{"query": "question"}, {}])
-@pytest.mark.parametrize(
-    ("value", "found"),
-    [(1, [1, 2]), (1.0, [1, 2]), (True, [3]), (False, []), ("1", [4]), ("[1]", [])],
-)
-async def test_a_filter_tells_types_apart(
-    tenants: TenantStorageManager,
-    storage: StorageAdapter,
-    how: dict[str, str],
-    value: str | float,
-    found: list[int],
-) -> None:
-    # Given notes with a field whose values look alike but differ in type
-    for number, stored in enumerate([1, 1.0, True, "1", [1], 0], start=1):
-        await save_record(storage, f"note://{number}", {"value": stored})
-
-    # When a search asks for a value, then only the same type matches
-    numbers = await search(
-        tenants, "semantic_search", **how, metadata_filters={"value": value}
-    )
-    assert sorted(numbers) == found
-
-
-@pytest.mark.parametrize(
-    ("tool", "query", "error"),
-    [
-        ("semantic_search", {"query": " "}, "query is empty"),
-        ("retrieve_documents", {"query_text": " "}, "query_text is required"),
-    ],
-)
-async def test_an_empty_query_is_an_error(
-    ranked_notes: TenantStorageManager, tool: str, query: dict[str, str], error: str
-) -> None:
-    with pytest.raises(ValueError, match=error):
-        await search(ranked_notes, tool, **query)

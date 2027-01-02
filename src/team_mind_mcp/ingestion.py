@@ -2,8 +2,6 @@
 
 import asyncio
 import logging
-from collections.abc import Generator
-from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, Literal, TypedDict
 
@@ -24,8 +22,7 @@ from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import RecordsOfIngest
 from team_mind_mcp.sources import find_sources
-from team_mind_mcp.storage import SENT_TEXT, RecordStore
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import SENT_TEXT, RecordStore, Storage, TenantNotFoundError
 from team_mind_mcp.toolkit import (
     text_to_embed,
     validate_record,
@@ -172,23 +169,18 @@ def _log_unless_stopped(message: str, error: BaseException) -> None:
 class IngestionPipeline:
     """Two-phase ingestion pipeline with context-aware processing."""
 
-    def __init__(self, registry: PluginRegistry, tenant_manager: TenantStorageManager):
+    def __init__(self, registry: PluginRegistry, storage: Storage):
         self.registry = registry
-        self.tenant_manager = tenant_manager
+        self.storage = storage
         self._turn_to_write = asyncio.Lock()
 
-    @contextmanager
-    def _records_of(self, tenant_id: str) -> Generator[RecordStore]:
-        """Lend the tenant's records for as long as the work on them takes.
-
-        Creates the tenant if it doesn't exist.
-        """
+    async def _records_of(self, tenant_id: str) -> RecordStore:
+        """The records of a tenant, which is created if it doesn't exist."""
         try:
-            self.tenant_manager.get_adapter(tenant_id)
-        except ValueError:
-            self.tenant_manager.create_tenant(tenant_id)
-        with self.tenant_manager.keep_open(tenant_id) as adapter:
-            yield adapter
+            return await self.storage.records_of(tenant_id)
+        except TenantNotFoundError:
+            await self.storage.create_tenant(tenant_id)
+            return await self.storage.records_of(tenant_id)
 
     async def ingest(
         self,
@@ -231,23 +223,23 @@ class IngestionPipeline:
         if not found:
             return IngestionOutcome(failures=failures)
 
-        with self._records_of(tenant_id) as records:
-            bundle = IngestionBundle(
-                uris=found,
-                records=records,
-                semantic_types=semantic_types or [],
-                reliability_hint=reliability_hint,
-                tenant_id=tenant_id,
-                contents=contents,
-                declared_media_types={
-                    address_of(uri): media_type
-                    for uri, media_type in (declared_media_types or {}).items()
-                },
-                failures=failures,
-            )
-            outcome = await self._run_processors(bundle)
-            await self._broadcast_events(outcome.events)
-            return outcome
+        records = await self._records_of(tenant_id)
+        bundle = IngestionBundle(
+            uris=found,
+            records=records,
+            semantic_types=semantic_types or [],
+            reliability_hint=reliability_hint,
+            tenant_id=tenant_id,
+            contents=contents,
+            declared_media_types={
+                address_of(uri): media_type
+                for uri, media_type in (declared_media_types or {}).items()
+            },
+            failures=failures,
+        )
+        outcome = await self._run_processors(bundle)
+        await self._broadcast_events(outcome.events)
+        return outcome
 
     async def _divide(
         self, bundle: IngestionBundle
@@ -380,10 +372,10 @@ class IngestionPipeline:
         # One batch at a time, so that an older record can't replace a newer one
         # whose text was embedded sooner.
         async with self._turn_to_write:
-            with self._records_of(tenant_id) as store:
-                outcomes = [
-                    await self._submit(record, store, tenant_id) for record in records
-                ]
+            store = await self._records_of(tenant_id)
+            outcomes = [
+                await self._submit(record, store, tenant_id) for record in records
+            ]
 
         # Observers get the events themselves, so the answers come first.
         answers = [

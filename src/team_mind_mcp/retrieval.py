@@ -16,8 +16,7 @@ from team_mind_mcp.search import (
     without_full_text,
 )
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import Document, SearchFilters, Segment
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Document, SearchFilters, Segment, Storage
 
 _LIVE_SCHEMES = ("file", "http", "https")
 
@@ -43,13 +42,13 @@ class DocumentRetrievalPlugin(ToolProvider):
     is answered from the stored copy, whatever its URI looks like.
 
     Args:
-        tenant_manager: The storage of every tenant.
+        storage: Where the tenants' records are.
         registry: Tells which record types are read from a source rather than
             sent in by callers.
     """
 
-    def __init__(self, tenant_manager: TenantStorageManager, registry: PluginRegistry):
-        self.tenant_manager = tenant_manager
+    def __init__(self, storage: Storage, registry: PluginRegistry):
+        self.storage = storage
         self.registry = registry
 
     @property
@@ -142,7 +141,7 @@ class DocumentRetrievalPlugin(ToolProvider):
         if not by_weight and not (query_text or "").strip():
             raise ValueError("query_text is required for vector mode")
         listed = await search_tenants(
-            self.tenant_manager,
+            self.storage,
             None if by_weight else query_text,
             limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
             tenant_ids=arguments.get("tenant_ids"),
@@ -181,15 +180,15 @@ class DocumentRetrievalPlugin(ToolProvider):
         """
         if not uri:
             raise ValueError("The uri argument is required")
-        with self.tenant_manager.keep_open(tenant_id) as records:
-            for spellings in addresses_to_try(uri):
-                found = {
-                    document.id: document
-                    for spelling in spellings
-                    for document in await records.documents_at(spelling)
-                }
-                if found:
-                    return spellings[0], list(found.values())
+        records = await self.storage.records_of(tenant_id)
+        for spellings in addresses_to_try(uri):
+            found = {
+                document.id: document
+                for spelling in spellings
+                for document in await records.documents_at(spelling)
+            }
+            if found:
+                return spellings[0], list(found.values())
         raise ValueError(
             f"Nothing has been ingested under {uri} in the tenant {tenant_id!r}"
         )

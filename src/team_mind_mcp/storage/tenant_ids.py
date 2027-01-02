@@ -1,6 +1,8 @@
-"""Rules for tenant ids, which are also the names of the tenants' data folders."""
+"""Rules for tenant ids, which hold in every store.
 
-import os
+A store may make folders with these names, as the SQLite one does.
+"""
+
 import re
 import unicodedata
 
@@ -65,21 +67,3 @@ def _comparable(tenant_id: str) -> str:
     visible = tenant_id.translate(dict.fromkeys(map(ord, _JOINERS)))
     folded = unicodedata.normalize("NFC", visible).casefold()
     return unicodedata.normalize("NFC", folded)
-
-
-def tenant_folder(tenants_dir: str, tenant_id: str) -> str:
-    """Return the path of a registered tenant's folder.
-
-    Tenants registered before the rules for new ids existed are still served, as
-    long as the id names a folder directly inside ``tenants_dir`` on this system.
-
-    Raises:
-        InvalidTenantIdError: The id leads anywhere else.
-    """
-    tenants_dir = os.path.abspath(tenants_dir)
-    folder = os.path.abspath(os.path.join(tenants_dir, tenant_id))
-    if os.path.split(folder) != (tenants_dir, tenant_id):
-        raise InvalidTenantIdError(
-            f"Invalid tenant id {tenant_id[:50]!r}: it doesn't name a folder."
-        )
-    return folder

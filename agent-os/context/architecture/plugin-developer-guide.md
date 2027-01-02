@@ -31,16 +31,16 @@ You don't build these — they're shared infrastructure:
 - **The `feedback_log` table** — Every feedback call, with its reason. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
 - **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Puts the records of the right tenant, a `RecordStore`, into `bundle.records` before calling your processor.
-- **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.records`. Tools ask it for an adapter (see below).
+- **The `Storage`** — Holds the records of every tenant, apart from each other. Processors get the right tenant's from the pipeline, in `bundle.records`. Tools ask for them (see below).
 - **Cross-plugin queries** — Any plugin can query by `plugins` and/or `record_types` lists. If your data is useful to others, they can discover it via `list_record_types` and query it via `semantic_search`.
 
 ### Tenant Transparency
 
-**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.records` already pointing to the records of the right tenant. You write to `bundle.records` — the pipeline and `TenantStorageManager` handle all tenant routing.
+**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.records` already pointing to the records of the right tenant. You write to `bundle.records` — the pipeline handles all tenant routing.
 
-Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.records` and nothing else.
+So in `process_bundle`, use `bundle.records` and nothing else.
 
-**Tools are different.** A tool call carries no bundle, so a `ToolProvider` that reads or writes data keeps its own storage. A plugin loaded with `register_plugin` is constructed with the `TenantStorageManager`, not with a `StorageAdapter`. Ask it for the adapter you need before you call a storage method:
+**Tools are different.** A tool call carries no bundle, so a `ToolProvider` that reads or writes data keeps its own storage. A plugin loaded with `register_plugin` is constructed with the `Storage`. Ask it for the records of the tenant you need:
 
 ```python
 from typing import Any
@@ -48,12 +48,12 @@ from typing import Any
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.plugins import ToolProvider
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage
 
 
 class MyToolPlugin(ToolProvider):
-    def __init__(self, storage: TenantStorageManager) -> None:
-        self._tenants = storage
+    def __init__(self, storage: Storage) -> None:
+        self._storage = storage
 
     @property
     def name(self) -> str:
@@ -77,15 +77,16 @@ class MyToolPlugin(ToolProvider):
         if name != "list_top_uris":
             raise ValueError(f"Unknown tool: {name}")
 
-        storage = self._tenants.get_adapter(arguments.get("tenant_id", "default"))
-        best = await storage.find_best_rated(limit=10)
+        tenant_id = arguments.get("tenant_id", "default")
+        records = await self._storage.records_of(tenant_id)
+        best = await records.find_best_rated(limit=10)
         uris = [record.uri for record in best]
         return [TextContent(type="text", text="\n".join(uris))]
 ```
 
-Get the adapter again after you wait for anything but the adapter itself, such as an embedding or a download: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.records`.
+You can keep what `records_of` returns, also while you wait for something else, such as an embedding or a download.
 
-`get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
+`records_of` raises `TenantNotFoundError` for a tenant that does not exist, and `InvalidTenantIdError` for one whose id doesn't name a folder of its own. Both are a `ValueError`. In the query examples below, `records` is what it returned.
 
 ## Plugin Interfaces
 
@@ -396,21 +397,21 @@ from team_mind_mcp.search import find_by_meaning
 from team_mind_mcp.storage import SearchFilters
 
 vector = await asyncio.to_thread(embed_text, "somewhere to hike")
-storage = self._tenants.get_adapter(tenant_id)
+records = await self._storage.records_of(tenant_id)
 
 # Query your own data
 mine = SearchFilters(plugins=["my_plugin"], record_types=["my_data_type"])
-records = await find_by_meaning(storage, vector, limit=10, filters=mine)
+found = await find_by_meaning(records, vector, limit=10, filters=mine)
 
 # Query another plugin's data (cross-plugin)
 travel = SearchFilters(plugins=["travel"], record_types=["interest", "dest_info"])
-records = await find_by_meaning(storage, vector, limit=10, filters=travel)
+found = await find_by_meaning(records, vector, limit=10, filters=travel)
 
 # Query across all plugins (no filters)
-records = await find_by_meaning(storage, vector, limit=10)
+found = await find_by_meaning(records, vector, limit=10)
 ```
 
-Each record that is found has its `id`, `uri`, `plugin`, `record_type`, `metadata`, `score` and `parent_id`, and its `distance` from the vector. They come best first: by their distance, less a part of what time has left of their score. `storage.find_nearest` finds records by their distance alone.
+Each record that is found has its `id`, `uri`, `plugin`, `record_type`, `metadata`, `score` and `parent_id`, and its `distance` from the vector. They come best first: by their distance, less a part of what time has left of their score. `records.find_nearest` finds records by their distance alone.
 
 The filters for plugins and record types accept **lists**, so you can query several in a single call.
 
@@ -420,14 +421,14 @@ The `metadata` JSON column is queryable at search time through optional equality
 
 ```python
 football = SearchFilters(metadata={"interest_category": "sports", "league": "nfl"})
-records = await find_by_meaning(storage, vector, limit=10, filters=football)
+found = await find_by_meaning(records, vector, limit=10, filters=football)
 ```
 
 Metadata filters compose with `plugins` and `record_types` filters. All filter keys must match `^[A-Za-z0-9_]+$` (alphanumeric and underscores only). A value matches only a field of the same type, so `"3"` doesn't find the number 3.
 
 Callers can use the same filters in `semantic_search` and `retrieve_documents`, where the ones on metadata are called `metadata_filters`. A `semantic_search` without a `query` ranks the records by their score.
 
-**Without a vector:** `storage.find_best_rated(limit=10, filters=football)` takes the same filters, and finds the records with the best scores. They come in the order of their `score_left`, which is what time has left of the score.
+**Without a vector:** `records.find_best_rated(limit=10, filters=football)` takes the same filters, and finds the records with the best scores. They come in the order of their `score_left`, which is what time has left of the score.
 
 ### Structural Fields vs. Metadata Fields
 
@@ -740,7 +741,7 @@ register_plugin(
 )
 ```
 
-The constructor gets each entry of `config` by name, and the `TenantStorageManager` as `storage`. Without a parameter of that name, the first one gets it, unless that is optional or in the config. Otherwise, a constructor with `**options` gets it as `storage`, if it can use that. A config that the constructor doesn't take is an error, and the plugin isn't registered. A plugin that was registered before and doesn't take its stored config is left out at the next start, with a warning in the log.
+The constructor gets each entry of `config` by name, and the `Storage` as `storage`. Without a parameter of that name, the first one gets it, unless that is optional or in the config. Otherwise, a constructor with `**options` gets it as `storage`, if it can use that. A config that the constructor doesn't take is an error, and the plugin isn't registered. A plugin that was registered before and doesn't take its stored config is left out at the next start, with a warning in the log.
 
 `supported_media_types` and `event_filter` replace what the plugin declares in the property of the same name. `"text/*"` stands for every text type. Giving a plugin an option that it has no use for, such as an `event_filter` for a plugin that isn't an observer, is an error.
 
@@ -1154,7 +1155,7 @@ If your own tool searches, `search_tenants` from `team_mind_mcp.search` does the
 
 ```python
 found = await search_tenants(
-    self._tenants,
+    self._storage,
     arguments.get("query"),  # None ranks the records by their score
     limit=limit,
     tenant_ids=arguments.get("tenant_ids"),
@@ -1166,7 +1167,7 @@ To ask the tenants something else, use `ask_tenants`. It returns each record wit
 
 ```python
 found = await ask_tenants(
-    self._tenants,
+    self._storage,
     lambda records: records.find_best_rated(limit=limit),
     arguments.get("tenant_ids"),
 )
@@ -1323,14 +1324,14 @@ A segment that was never rated or hidden has no feedback to keep, so it takes th
 
 ### Segment navigation
 
-Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. A plugin reads the parent and its segments with `await storage.documents_at(uri)`, where the URI is that of the document or of any of its segments. Each `Document` has its `segments`, without the tombstoned ones, and their `average_score`. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
+Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. A plugin reads the parent and its segments with `await records.documents_at(uri)`, where the URI is that of the document or of any of its segments. Each `Document` has its `segments`, without the tombstoned ones, and their `average_score`. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
 
 ```mermaid
 sequenceDiagram
     participant Client as AI Client
     participant Search as semantic_search
     participant Tool as get_document_segments
-    participant Storage as StorageAdapter
+    participant Storage as RecordStore
 
     Client->>Search: semantic_search(query="hiking trails")
     Search-->>Client: [{id: 57, parent_id: 42, tenant_id: "user-123", uri: "...#chunk-2", ...}]
@@ -1406,8 +1407,8 @@ This makes the knowledge base self-describing. An AI agent can ask "what data ex
 | [SPEC-007: Reliability Seeding](../../specs/SPEC-007-reliability-seeding/design.md) | Three-layer reliability model, initial_score seeding, ingest hint propagation |
 | [ADR-008: Multi-Tenancy & Metadata Search](ADRs/ADR-008-multi-tenancy-metadata-search.md) | Required tenancy, metadata search via json_extract, cross-tenant query model, structural vs metadata fields |
 | [ADR-009: Document Segments](ADRs/ADR-009-document-segments.md) | Parent-child hierarchy, segment model, aggregate scoring |
-| [ADR-010: Tenant Sharding](ADRs/ADR-010-tenant-sharding.md) | File-level sharding, TenantStorageManager, scatter-gather, KNN correctness rationale |
-| [SPEC-010: Multi-Tenancy & Metadata Search](../../specs/SPEC-010-multi-tenancy-metadata-search/design.md) | Implementation details: TenantStorageManager, per-tenant lifecycle, ingestion routing, metadata filters |
+| [ADR-010: Tenant Sharding](ADRs/ADR-010-tenant-sharding.md) | File-level sharding, scatter-gather, KNN correctness rationale |
+| [SPEC-010: Multi-Tenancy & Metadata Search](../../specs/SPEC-010-multi-tenancy-metadata-search/design.md) | Implementation details: per-tenant lifecycle, ingestion routing, metadata filters |
 | [ADR-011: Structured Ingestion Contracts](ADRs/ADR-011-structured-ingestion-contracts.md) | JSON Schema IDL, canonical `write_record`, mandatory schemas, `submit_structured`, `metadata` 1:1, raw content by value |
 | [SPEC-012: Structured Ingestion Contracts](../../specs/SPEC-012-structured-ingestion-contracts/design.md) | Validated push endpoint, `write_record` toolkit, `submittable`/`embed_source`, batch semantics, MarkdownPlugin compliance |
 | [System Overview](system-overview.md) | High-level architecture and design philosophy, including tenant sharding diagrams |

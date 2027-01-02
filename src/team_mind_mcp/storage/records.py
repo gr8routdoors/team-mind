@@ -327,3 +327,31 @@ class Document:
         if not self.segments:
             return None
         return sum(segment.score for segment in self.segments) / len(self.segments)
+
+
+# --- The store as a whole ---
+
+
+@dataclass(frozen=True, kw_only=True)
+class Tenant:
+    """A tenant, whose records are apart from those of the others."""
+
+    tenant_id: str
+    created_at: str
+    metadata: JsonObject | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class PluginRecord:
+    """A plugin that was added while the server ran, with the options it was given.
+
+    An option that wasn't given is None.
+    """
+
+    name: str
+    plugin_type: str
+    module_path: str
+    config: JsonObject | None = None
+    event_filter: JsonObject | None = None
+    semantic_types: list[str] | None = None
+    supported_media_types: list[str] | None = None

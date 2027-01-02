@@ -6,7 +6,7 @@ That holds when storing fails, and when another program stores the same source.
 
 import asyncio
 import sqlite3
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -31,7 +31,7 @@ from team_mind_mcp.storage import (
 )
 from team_mind_mcp.storage.sqlite import writes
 from team_mind_mcp.storage.sqlite.data_file import DataFile
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 NOTE = "note://1"
 
@@ -210,40 +210,40 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
 
 
 @pytest.fixture
-def other_tenants(tenants: TenantStorageManager) -> Iterator[TenantStorageManager]:
+async def other_tenants(tenants: SqliteStorage) -> AsyncIterator[SqliteStorage]:
     """The same databases as in ``tenants``, as another program has them open."""
-    manager = TenantStorageManager(tenants.base_path)
-    manager.initialize()
-    yield manager
-    manager.close()
+    same_folder = SqliteStorage(tenants.folder)
+    await same_folder.open()
+    yield same_folder
+    await same_folder.close()
 
 
 @pytest.fixture
-def other_program(other_tenants: TenantStorageManager) -> IngestionPipeline:
+def other_program(other_tenants: SqliteStorage) -> IngestionPipeline:
     """The pipeline of that program, with a Markdown plugin of its own."""
     registry = PluginRegistry()
     registry.register(MarkdownPlugin(other_tenants), semantic_types=["*"])
-    return IngestionPipeline(registry, tenant_manager=other_tenants)
+    return IngestionPipeline(registry, storage=other_tenants)
 
 
 async def test_a_text_that_another_program_stores_first_is_stored_once(
     storage: StorageAdapter,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
-    other_tenants: TenantStorageManager,
+    other_tenants: SqliteStorage,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given another program that stores the same text just before this one does
-    replace_source = storage.replace_source
+    replace_source = StorageAdapter.replace_source
     its_records: list[int] = []
 
     async def replace_too_late(
-        source: SourceDraft, *, replacing: Revision
+        records: StorageAdapter, source: SourceDraft, *, replacing: Revision
     ) -> SavedSource:
-        monkeypatch.setattr(storage, "replace_source", replace_source)
+        monkeypatch.setattr(StorageAdapter, "replace_source", replace_source)
         its_records.append(
             await save_parent(
-                other_tenants.get_adapter("default"),
+                await other_tenants.records_of("default"),
                 NOTE,
                 plugin=markdown.name,
                 record_type="markdown_source",
@@ -251,9 +251,9 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
                 plugin_version=markdown.version,
             )
         )
-        return await storage.replace_source(source, replacing=replacing)
+        return await replace_source(records, source, replacing=replacing)
 
-    monkeypatch.setattr(storage, "replace_source", replace_too_late)
+    monkeypatch.setattr(StorageAdapter, "replace_source", replace_too_late)
 
     # When it is ingested
     outcome = await ingest(pipeline, sent={NOTE: "Same."})

@@ -5,7 +5,7 @@ the server: a plugin added to the registry gets what the pipeline ingests, and w
 stores is in the storage.
 """
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -15,22 +15,24 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 @pytest.fixture
-def tenants(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TenantStorageManager]:
+async def tenants(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> AsyncIterator[SqliteStorage]:
     """The storage of every tenant. There is only the default one at first."""
-    manager = TenantStorageManager(str(tmp_path_factory.mktemp("team-mind")))
-    manager.initialize()
-    yield manager
-    manager.close()
+    tenants = SqliteStorage(str(tmp_path_factory.mktemp("team-mind")))
+    await tenants.open()
+    yield tenants
+    await tenants.close()
 
 
 @pytest.fixture
-def storage(tenants: TenantStorageManager) -> StorageAdapter:
+async def storage(tenants: SqliteStorage) -> StorageAdapter:
     """The storage of the default tenant, with nothing in it."""
-    return tenants.get_adapter("default")
+    return await tenants.records_of("default")
 
 
 @pytest.fixture
@@ -40,15 +42,13 @@ def registry() -> PluginRegistry:
 
 
 @pytest.fixture
-def pipeline(
-    registry: PluginRegistry, tenants: TenantStorageManager
-) -> IngestionPipeline:
+def pipeline(registry: PluginRegistry, tenants: SqliteStorage) -> IngestionPipeline:
     """The pipeline that serves the plugins in ``registry``."""
-    return IngestionPipeline(registry, tenant_manager=tenants)
+    return IngestionPipeline(registry, storage=tenants)
 
 
 @pytest.fixture
-def markdown(registry: PluginRegistry, tenants: TenantStorageManager) -> MarkdownPlugin:
+def markdown(registry: PluginRegistry, tenants: SqliteStorage) -> MarkdownPlugin:
     """The Markdown plugin, registered to receive every semantic type."""
     plugin = MarkdownPlugin(tenants)
     registry.register(plugin, semantic_types=["*"])

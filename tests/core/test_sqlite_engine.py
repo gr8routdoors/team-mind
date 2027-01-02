@@ -13,7 +13,7 @@ from contextlib import closing
 from typing import Any
 
 import pytest
-from stored import find_uris, keep_text, read_records, run_sql, save_record
+from stored import find_uris, keep_text, open_file, read_records, run_sql, save_record
 
 from team_mind_mcp.storage import RecordKey, StorageAdapter
 from team_mind_mcp.storage.sqlite.data_file import DataFile
@@ -44,7 +44,7 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def file(storage: StorageAdapter) -> Iterator[DataFile]:
     """The file of the storage, opened once more to write to it in steps."""
-    with closing(DataFile(storage.db_path)) as file:
+    with closing(DataFile(storage.path)) as file:
         file.open()
         yield file
 
@@ -63,7 +63,7 @@ def uris_seen_by(program: sqlite3.Connection) -> list[str]:
 @pytest.fixture
 def other_program(storage: StorageAdapter) -> Iterator[sqlite3.Connection]:
     """Another program's connection to the same database. It never waits."""
-    with closing(sqlite3.connect(storage.db_path, timeout=0)) as connection:
+    with closing(sqlite3.connect(storage.path, timeout=0)) as connection:
         connection.isolation_level = None
         yield connection
 
@@ -71,7 +71,7 @@ def other_program(storage: StorageAdapter) -> Iterator[sqlite3.Connection]:
 # --- The vector extension ---
 
 
-async def test_without_the_vector_extension_nothing_is_opened(
+def test_without_the_vector_extension_nothing_is_opened(
     monkeypatch: pytest.MonkeyPatch, connections: list[sqlite3.Connection]
 ) -> None:
     """AC-002: Vector Extension Required"""
@@ -81,15 +81,15 @@ async def test_without_the_vector_extension_nothing_is_opened(
         raise ImportError("no such module")
 
     monkeypatch.setattr("sqlite_vec.load", fail)
-    storage = StorageAdapter(":memory:")
+    file = DataFile(":memory:")
 
-    # When a storage is opened, then the error names what is missing
+    # When a file is opened, then the error names what is missing
     with pytest.raises(RuntimeError, match="failed to load sqlite-vec: no such module"):
-        storage.initialize()
+        file.open()
 
     # And it has no connection left
     with pytest.raises(RuntimeError, match="not initialized"):
-        await storage.sent_texts_at("note://1")
+        _ = file.connection
     [connection] = connections
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")
@@ -98,12 +98,12 @@ async def test_without_the_vector_extension_nothing_is_opened(
 # --- Waiting for other programs ---
 
 
-def test_a_storage_waits_ten_seconds_for_its_turn_to_write(
+def test_an_open_file_waits_ten_seconds_for_its_turn_to_write(
     connections: list[sqlite3.Connection],
 ) -> None:
-    # Given an open storage
-    with closing(StorageAdapter(":memory:")) as storage:
-        storage.initialize()
+    # Given an open file
+    with closing(DataFile(":memory:")) as file:
+        file.open()
         [connection] = connections
 
         # When its connection is asked how long it waits for the write lock
@@ -162,8 +162,7 @@ async def test_a_database_opens_while_another_program_writes(
     other_program.execute("BEGIN IMMEDIATE")
 
     # When it is opened once more, then it doesn't have to wait for that program
-    with closing(StorageAdapter(storage.db_path)) as opened:
-        opened.initialize()
+    with open_file(storage.path) as opened:
         assert await opened.has_outdated_vectors() is False
 
 

@@ -15,7 +15,7 @@ from tool_calls import ask
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.lifecycle import LifecyclePlugin, load_persisted_plugins
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage
 
 # --- STORY-005: Pipeline Semantic Type Routing ---
 
@@ -126,7 +126,7 @@ async def test_a_processor_gets_only_the_media_types_it_supports(
 
 
 async def test_a_processor_is_registered_for_the_same_types_after_a_restart(
-    registry: PluginRegistry, tenants: TenantStorageManager
+    registry: PluginRegistry, tenants: Storage
 ) -> None:
     """
     AC-001: Store Semantic Types on Registration
@@ -146,10 +146,10 @@ async def test_a_processor_is_registered_for_the_same_types_after_a_restart(
     assert registry.get_semantic_types(before) == ["designs", "meetings"]
 
     # When Team Mind starts again
-    tenants.close()
-    tenants.initialize()
+    await tenants.close()
+    await tenants.open()
     registry = PluginRegistry()
-    load_persisted_plugins(tenants, registry)
+    await load_persisted_plugins(tenants, registry)
 
     # Then it receives the same types as before
     [after] = registry.get_ingest_processors()

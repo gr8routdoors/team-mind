@@ -126,9 +126,11 @@ A tenant's id is also the name of its folder, so `create_tenant` refuses an id t
 - a name that Windows reserves, such as `CON`
 - one that some disks would give an existing tenant's folder, because it differs only in case or in how an accent is encoded
 
-A tenant registered before these rules keeps working if its id names a folder directly inside `tenants/` on the system it runs on, as `org:team` does on Linux and macOS. `get_adapter` refuses any other.
+A tenant registered before these rules keeps working if its id names a folder directly inside `tenants/` on the system it runs on, as `org:team` does on Linux and macOS. `records_of` refuses any other.
 
 ### 4. `TenantStorageManager`
+
+> **Since SPEC-013,** this class is `SqliteStorage`, which implements the `Storage` interface: `records_of` took the place of `get_adapter`, and `ask_tenants` in `search.py` that of `query_across_tenants`. The code from here on shows the design as it was decided then. See [ADR-012](ADR-012-storage-interface.md) for today's.
 
 A new class manages per-tenant database lifecycle and cross-tenant operations:
 
@@ -164,7 +166,7 @@ class TenantStorageManager:
 
 **Connection management:**
 - Tenant databases are opened lazily on first access.
-- An LRU eviction policy closes idle connections to bound memory usage. An adapter that an ingestion is using is never closed.
+- An LRU eviction policy closes idle connections to bound memory usage. One that is needed again is opened again.
 - The default tenant (`"default"`) is auto-created on first startup if it doesn't exist.
 
 ### 5. Single-Tenant Query (Common Case)

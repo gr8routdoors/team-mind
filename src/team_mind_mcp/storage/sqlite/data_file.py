@@ -28,7 +28,11 @@ class DataFile:
             RuntimeError: The extension for vectors can't be loaded.
         """
         self._open_connection = setup.connect(self.path)
-        setup.create_tables(self._open_connection)
+        try:
+            setup.create_tables(self._open_connection)
+        except Exception:
+            self.close()
+            raise
 
     def close(self) -> None:
         """Close the file, if it is open."""

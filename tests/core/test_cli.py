@@ -11,7 +11,7 @@ from files import write_file
 from stored import read_records
 
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_the_database_is_in_the_home_folder_by_default(
 
 def test_a_folder_is_ingested_with_its_subfolders(
     tmp_path: Path,
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -93,7 +93,7 @@ def test_a_folder_is_ingested_with_its_subfolders(
     nested = write_file(tmp_path / "subfolder" / "nested.md", "Further down.")
 
     # When the folder is ingested
-    status = run_command("--db-path", tenants.base_path, "ingest", str(tmp_path))
+    status = run_command("--db-path", tenants.folder, "ingest", str(tmp_path))
 
     # Then both pages are stored under their own addresses
     documents = read_records(storage, "markdown_source")

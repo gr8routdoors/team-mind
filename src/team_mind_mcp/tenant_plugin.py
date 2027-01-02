@@ -1,19 +1,20 @@
 """The tools that add and list tenants."""
 
 import json
+from dataclasses import asdict
 
 from mcp.types import TextContent, Tool
 
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.plugins import ToolProvider
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage
 
 
 class TenantPlugin(ToolProvider):
     """Exposes tenant management as MCP tools."""
 
-    def __init__(self, tenant_manager: TenantStorageManager):
-        self.tenant_manager = tenant_manager
+    def __init__(self, storage: Storage):
+        self.storage = storage
 
     @property
     def name(self) -> str:
@@ -54,12 +55,12 @@ class TenantPlugin(ToolProvider):
             tenant_id: str | None = arguments.get("tenant_id")
             if not tenant_id:
                 raise ValueError("tenant_id is required")
-            self.tenant_manager.create_tenant(tenant_id)
+            await self.storage.create_tenant(tenant_id)
             result = {"status": "registered", "tenant_id": tenant_id}
             return [TextContent(type="text", text=json.dumps(result))]
 
         if name == "list_tenants":
-            tenants = self.tenant_manager.list_tenants()
+            tenants = [asdict(tenant) for tenant in await self.storage.list_tenants()]
             return [TextContent(type="text", text=json.dumps(tenants))]
 
         raise ValueError(f"Unsupported tool: {name}")

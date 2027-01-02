@@ -17,8 +17,7 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import RecordStore, StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import RecordStore, Storage, StorageAdapter
 
 
 def file_reader(name: str) -> StandInProcessor:
@@ -28,9 +27,7 @@ def file_reader(name: str) -> StandInProcessor:
 
 
 @pytest.fixture
-def retrieval(
-    registry: PluginRegistry, tenants: TenantStorageManager
-) -> DocumentRetrievalPlugin:
+def retrieval(registry: PluginRegistry, tenants: Storage) -> DocumentRetrievalPlugin:
     """Reads back what is stored.
 
     The plugin "notes" is registered. It reads files as a ``file_reader`` does, and
@@ -160,13 +157,13 @@ async def test_a_missing_uri_is_named_in_the_error(
 
 @pytest.mark.parametrize("tool", ["get_full_document", "get_document_segments"])
 async def test_each_tenant_reads_its_own_document(
-    tenants: TenantStorageManager, retrieval: DocumentRetrievalPlugin, tool: str
+    tenants: Storage, retrieval: DocumentRetrievalPlugin, tool: str
 ) -> None:
     # Given two tenants with a note under the same URI
-    tenants.create_tenant("acme")
+    await tenants.create_tenant("acme")
     for tenant_id in ("default", "acme"):
         await save_record(
-            tenants.get_adapter(tenant_id), "note://1", {"owner": tenant_id}
+            await tenants.records_of(tenant_id), "note://1", {"owner": tenant_id}
         )
 
     # When the note is read for a tenant, or for none

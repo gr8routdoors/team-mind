@@ -21,19 +21,18 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage, StorageAdapter
 
 
 @pytest.fixture
 def ingestion(
     registry: PluginRegistry,
-    tenants: TenantStorageManager,
+    tenants: Storage,
     markdown: MarkdownPlugin,
 ) -> IngestionPlugin:
     """The plugin with the ingestion tools, next to the Markdown plugin."""
     del markdown
-    return IngestionPlugin(registry, tenant_manager=tenants)
+    return IngestionPlugin(registry, storage=tenants)
 
 
 def inline(
@@ -63,7 +62,7 @@ async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
     storage: StorageAdapter,
     ingestion: IngestionPlugin,
     registry: PluginRegistry,
-    tenants: TenantStorageManager,
+    tenants: Storage,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """AC-001: Inline content is processed without a fetch"""
