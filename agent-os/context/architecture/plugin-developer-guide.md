@@ -527,7 +527,7 @@ What `write_record` does, in order: **(1) validate** the payload against `spec.s
 | reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays (one out of range is still refused) |
 | `decay_half_life_days` | copied from the spec | copied from the spec again |
 
-> Parents are the one exception: a SPEC-011 parent (via `save_parent`) has no vector and no weight row, so it is not written through `write_record`. Validate the parent payload explicitly with `validate_record(payload, spec.schema)` (as MarkdownPlugin does), then call `save_parent`. Segments go through `write_record` as normal.
+> A parent and its segments are stored with one call of their own, `store_sources` (see [Storing sources with segments](#storing-sources-with-segments)). It checks the parent's payload, and writes each segment through `write_record`.
 
 ## Declaring an Embed Source
 
@@ -553,7 +553,7 @@ RecordTypeSpec(
 
 ### Embedding many records at once
 
-Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile, and inside `storage.transaction()` it also keeps other programs from writing. A plugin that stores many records does it beforehand, in the background, and hands the vectors over:
+Embedding takes a moment for each text. `write_record` does it for you, but it holds up everything else meanwhile. A plugin that stores many records does it beforehand, in the background, and hands the vectors over (`store_sources` does this for segments):
 
 ```python
 from team_mind_mcp.embedding import embed_in_background
@@ -940,7 +940,7 @@ Team Mind plugins support a wide array of integration patterns:
 | **Idempotent ingestion** | Content hashing, plugin versioning, `IngestionContext` per URI |
 | **Relevance weighting** | Decay policy per record type, feedback signals, tombstoning |
 | **Reliability seeding** | Three-layer initial score (ingest hint > plugin default > 0.0), resolved inside `write_record` |
-| **Document updates** | In-place or wipe-and-replace, both through `write_record` (it updates the record with the same identity, or inserts) |
+| **Document updates** | `write_record` updates the record with the same identity in place, or inserts it. `store_sources` replaces a document with its segments. |
 
 ## Relevance Weighting (Platform-Managed)
 
@@ -1045,45 +1045,21 @@ for uri in bundle.uris:
     )
 ```
 
-**Several records per source:** use a parent with segments (see [Working with Segments](#working-with-segments-spec-011)). The parent row sits at the source's own URI, so its context finds it, and it holds a hash of the raw source. That is what lets you skip unchanged sources. For a plugin that reads without `await`:
+If your plugin awaits something between reading and writing, such as `embed_in_background`, two requests for the same URI can overtake each other, and the older text can be stored last. Use `store_sources` where that matters.
 
-```python
-from team_mind_mcp.embedding import content_hash
+**Several records per source:** use a parent with segments, and store them with [`store_sources`](#storing-sources-with-segments). It looks up what is stored, compares the hash of the source and your plugin's version, and replaces the old version as a whole or not at all. You don't need `bundle.contexts` for that.
 
-for uri in bundle.uris:
-    content = bundle.contents[uri] if uri in bundle.contents else _read_file(uri)
-    source_hash = content_hash(content)
+> **Which hash is it?** For a parent, `previous_content_hash` is a hash of the source's text. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the source.
 
-    ctx = bundle.contexts.get(uri)
-    if ctx and ctx.is_update:
-        if ctx.previous_content_hash == source_hash and not ctx.plugin_version_changed:
-            continue  # Nothing changed — skip re-embedding
+**What `store_sources` does with a source:**
 
-    # One step: until the new version is stored whole, the old one stays.
-    with bundle.storage.transaction():
-        # The number of segments may differ, so wipe and start fresh.
-        # Deleting the parent deletes its segments too.
-        bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
-        # Then save_parent(...) and one write_record per segment: see
-        # "Creating parents and segments". To keep the ratings, see
-        # "Keeping feedback when segments are replaced".
-```
-
-> **If your plugin awaits while it reads,** another ingestion of the same source can finish in the meantime, and the context no longer tells the truth. After the last `await`, look up what is stored with `bundle.storage.lookup_existing_docs(uri, self.name, "document_source")` and decide by the `content_hash` and `plugin_version` of those rows. MarkdownPlugin does this, because it waits for web pages. Another program, such as the command line, can store the source at any moment. To avoid replacing it with the same thing, look once more inside the `transaction()`, where nobody else can write.
-
-> **Give others a turn.** While your transaction runs, no other program can write. After each source that you read yourself, `await bundle.storage.let_others_write()`. It pauses only when a large batch has been writing for a while. Handle the texts in `bundle.contents` last and without an `await`, or a newer text that arrives in between is replaced by the older one.
-
-> **Which hash is it?** For a parent, `previous_content_hash` is whatever you stored on it, so a hash of the raw source works. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the raw source.
-
-**Plugin decision matrix** (for a parent with segments):
-
-| `is_update` | Source hash changed | `plugin_version_changed` | Typical action |
+| Stored before | Text changed | Plugin version changed | Action |
 |-----------|----------------|-----------------|----------------|
-| false | N/A | N/A | Fresh insert |
-| true | no | false | Skip (nothing changed) |
-| true | yes | false | Wipe and replace |
-| true | no | true | Wipe and replace (your logic changed) |
-| true | yes | true | Wipe and replace |
+| no | N/A | N/A | Store it |
+| yes | no | no | Skip it, and embed nothing |
+| yes | yes | no | Replace it |
+| yes | no | yes | Replace it (your logic changed) |
+| yes | yes | yes | Replace it |
 
 **Declaring your plugin version:**
 
@@ -1094,7 +1070,7 @@ class MyPlugin(IngestProcessor):
         return "1.0.0"  # Bump when your processing logic changes
 ```
 
-Default is `"0.0.0"`. Pass it as `plugin_version=self.version` to `write_record` and `save_parent`: it is stored with the record, and the next ingestion compares it with your current version. A record written without it is stored as `"0.0.0"`, so a plugin with a real version sees `plugin_version_changed` every time.
+Default is `"0.0.0"`. `store_sources` takes it from your plugin. Pass it as `plugin_version=self.version` to `write_record`: it is stored with the record, and the next ingestion compares it with your current version. A record written without it is stored as `"0.0.0"`, so a plugin with a real version sees `plugin_version_changed` every time.
 
 ### Updating and replacing documents
 
@@ -1110,26 +1086,22 @@ doc_id = write_record(
 )
 ```
 
-**Wipe and re-ingest** when the number of records per source can change. Delete the parent, then write the parent and its segments again as in [Creating parents and segments](#creating-parents-and-segments), all in one `transaction()`:
+**Replace a source** when the number of records per source can change. [`store_sources`](#storing-sources-with-segments) puts the new version in place of the old one, and the segments that are still there keep their feedback.
+
+**Delete a document** with `delete_by_uri`. Its segments go with it:
 ```python
-with bundle.storage.transaction():
-    bundle.storage.delete_by_uri(
-        uri="file:///doc.md",
-        plugin=self.name,
-        record_type="document_source",   # the parent; its segments go with it
-    )
-    ...  # New segments start from the reliability seed, not from the old scores.
+bundle.storage.delete_by_uri(
+    uri="file:///doc.md",
+    plugin=self.name,
+    record_type="document_source",
+)
 ```
-
-This also forgets the ratings, and brings back what a user has hidden. If your users would be surprised by that, see [Keeping feedback when segments are replaced](#keeping-feedback-when-segments-are-replaced).
-
-If anything inside the block raises, or the process stops, none of it happened and the old version is still there. Read, parse and `await` before the block, never inside it: other work would run in the meantime, and its writes would become part of your step.
 
 `delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together. The `feedback_log` entries stay.
 
-**Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use wipe-and-replace.
+**Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use `store_sources`.
 
-> **Prefer `write_record`.** The lower-level `save_payload` / `update_payload` on `StorageAdapter` bypass schema validation, embedding, hashing, and reliability seeding — they are `write_record`'s internals, reserved for framework-internal use. Parent containers use `save_parent` (below). Plugin record writes should always go through `write_record`.
+> **Prefer `write_record`.** The lower-level `save_payload` / `update_payload` on `StorageAdapter` bypass schema validation, embedding, hashing, and reliability seeding — they are `write_record`'s internals, reserved for framework-internal use. Plugins write single records with `write_record`, and sources with segments with `store_sources`.
 
 ### Score averaging (not additive)
 
@@ -1214,7 +1186,7 @@ A tenant whose data can't be read is left out with a warning in the log, if anot
 
 ### Chunks are a plugin concept, not a core concept
 
-How to split a source is your plugin's business. The platform doesn't know or care whether a row in the `documents` table represents a whole file, a paragraph, a sentence, or a function signature. What it does know is which rows belong together: a plugin that splits a source stores a parent row and links the pieces to it as segments. The parent has no vector and no weight, deleting it deletes its segments, and the segments can be read as a group. See [Working with Segments](#working-with-segments-spec-011).
+How to split a source is your plugin's business. The platform doesn't know or care whether a row in the `documents` table represents a whole file, a paragraph, a sentence, or a function signature. What it does know is which rows belong together: a plugin that splits a source gives it to `store_sources`, which stores a parent row and links the pieces to it as segments. The parent has no vector and no weight, deleting it deletes its segments, and the segments can be read as a group. See [Working with Segments](#working-with-segments-spec-011).
 
 ## Working with Segments (SPEC-011)
 
@@ -1244,128 +1216,115 @@ graph TD
 - **Parent document**: Has a URI, record type, and metadata. No vector embedding — it is not searchable in KNN. No `doc_weights` row — its score is derived from its children's aggregate.
 - **Segments (children)**: Each has its own URI, vector embedding, and weight. These are the units of retrieval and rating. `parent_id` links them back to the parent.
 
-### Ingestion flow with segments
+### Storing sources with segments
+
+`store_sources` does what every such plugin needs. You say how a source is read and how its text is parsed. For this plugin, each line of a file is a segment:
+
+```python
+from team_mind_mcp.plugins import (
+    IngestionBundle,
+    IngestionEvent,
+    IngestProcessor,
+    RecordTypeSpec,
+)
+from team_mind_mcp.source_records import ParsedSegment, ParsedSource, store_sources
+from team_mind_mcp.sources import read_source
+
+
+class NotebookPlugin(IngestProcessor):
+    @property
+    def name(self) -> str:
+        return "notebook_plugin"
+
+    @property
+    def record_types(self) -> list[RecordTypeSpec]:
+        return [
+            RecordTypeSpec(
+                name="notebook",
+                description="A file with a note on each line.",
+                schema={
+                    "type": "object",
+                    "properties": {"note_count": {"type": "integer"}},
+                    "required": ["note_count"],
+                },
+            ),
+            RecordTypeSpec(
+                name="note",
+                description="One line of a notebook.",
+                schema={
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                },
+                embed_source=["text"],
+            ),
+        ]
+
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        stored = await store_sources(
+            bundle,
+            self,
+            document_type="notebook",
+            read=read_source,
+            parse=parse_notebook,
+        )
+        return stored.events()
+
+
+def parse_notebook(uri: str, text: str) -> ParsedSource:
+    notes = [line for line in text.splitlines() if line.strip()]
+    return ParsedSource(
+        payload={"note_count": len(notes)},
+        segments=[
+            ParsedSegment(
+                uri=f"{uri}#note-{number}",
+                record_type="note",
+                payload={"text": note},
+            )
+            for number, note in enumerate(notes)
+        ],
+    )
+```
+
+`read` is an async function that returns the text at a URI. `read_source` is the one that MarkdownPlugin uses, for local files and web pages. Pass `partial(read_source, accept_html=False)` if your plugin can't read HTML, so that a sign-in page isn't stored in place of a text. It isn't called for a text that was sent in by value.
+
+`parse` gets the URI and the text, and returns the payload of the parent and the segments in order. Both payloads are checked against the schemas of their record types. Give each segment a URI of its own. `parse` isn't async, so other requests wait while it runs: if parsing is slow, as with large PDFs, do that part in `read` with `asyncio.to_thread`, and return the plain text.
 
 ```mermaid
 sequenceDiagram
     participant Plugin
-    participant Storage as StorageAdapter
+    participant Sources as store_sources
     participant DB as Per-Tenant SQLite
 
-    Note over Plugin: validate_record(parent_payload, spec.schema)
-    Note over Plugin: embed_in_background(chunks)
-    Note over Plugin: transaction() begins
-    Plugin->>Storage: save_parent(uri, record_type, metadata, content_hash=source_hash)
-    Storage->>DB: INSERT into documents (no vector, no weight)
-    DB-->>Storage: parent_id
-    Storage-->>Plugin: parent_id
-
-    loop For each chunk (in order)
-        Plugin->>Storage: write_record(uri#chunk-N, payload, spec, parent_id=...)
-        Note over Storage: validate + hash + seed
-        Storage->>DB: INSERT documents + vec_documents + doc_weights
-        DB-->>Storage: segment_id
-        Storage-->>Plugin: segment_id
+    Plugin->>Sources: bundle, read, parse
+    loop For each URI
+        Sources->>DB: What is stored?
+        Sources->>Plugin: read(uri), unless the text was sent in
+        Note over Sources: Skip it if this text is stored by this plugin version
+        Sources->>Plugin: parse(uri, text)
+        Note over Sources: Check the payloads, and embed the segments
+        Sources->>DB: In one step: remove the old version, add the new one,<br/>and hand over the feedback
     end
-
-    Note over Plugin: transaction() ends, and everything is stored at once
-    Plugin-->>Plugin: Emit IngestionEvent per record_type
+    Sources-->>Plugin: What was stored, with the events for it
 ```
 
-### Creating parents and segments
+**What you can count on:**
 
-```python
-from team_mind_mcp.embedding import embed_in_background
-from team_mind_mcp.toolkit import validate_record, write_record, RecordValidationError
+- **A source is stored as a whole or not at all.** If anything fails, the old version is still there.
+- **One failure doesn't stop the others.** It is noted in `bundle.failures`, and the caller is told why.
+- **The newest version wins.** Requests for the same source take turns. If another program stores a source while you read it, it is read again, after the others, at most five times.
+- **Other programs get a turn.** The database isn't locked while your plugin reads or parses, and a large batch pauses now and then.
+- **Each of your record types gets an event** once anything was stored. One without ids tells observers that the earlier records of that type may be gone.
 
-source_spec = next(rt for rt in self.record_types if rt.name == "document_source")
-chunk_spec = next(rt for rt in self.record_types if rt.name == "document_chunk")
-chunk_spec.plugin = self.name
+### Feedback when segments are replaced
 
-# PARENT — the deliberate exception. A parent has no vector and no weight row,
-# so it is NOT written through write_record (which always creates a weight row).
-# Validate the payload against the schema yourself, then call save_parent.
-parent_payload = {"source_uri": uri, "chunk_count": len(chunks)}
-errors = validate_record(parent_payload, source_spec.schema)
-if errors:
-    raise RecordValidationError("document_source", errors)
+The new segments are new records. Each one takes over the feedback on the old segment that it was: the score, the number of ratings, whether it is hidden, and its entries in the `feedback_log`.
 
-# Embed before the transaction, which would keep other programs from writing.
-vectors = await embed_in_background(chunks)
-
-with bundle.storage.transaction():
-    parent_id = bundle.storage.save_parent(
-        uri=uri,
-        plugin=self.name,
-        record_type="document_source",
-        metadata=parent_payload,
-        content_hash=source_hash,      # of the raw source, for change detection
-        plugin_version=self.version,
-    )
-
-    # SEGMENTS — normal records: go through write_record (validate + store the
-    # vector + hash + reliability + weight row). No raw save_payload.
-    segment_ids = [
-        write_record(
-            bundle.storage, "document_chunk",
-            {"chunk": chunk},
-            f"{uri}#chunk-{i}",
-            spec=chunk_spec,           # declares embed_source=["chunk"]
-            parent_id=parent_id,       # links segment to parent
-            reliability_hint=bundle.reliability_hint,
-            plugin_version=self.version,
-            vector=vector,
-        )
-        for i, (chunk, vector) in enumerate(zip(chunks, vectors))
-    ]
-```
-
-> **Write a source in one `transaction()`.** The parent's hash marks the source as done. If a segment failed after the parent was stored, the next ingestion would see an unchanged source and skip it, so the missing content would never arrive. In one transaction, the parent and all its segments are stored together or not at all.
-
-`save_parent` creates a document row with no vector and no weight entry. It returns the `doc_id` for segments to reference via `parent_id`. **The parent is the one case that legitimately skips `write_record`** — it has no vector or weight to write — but its payload is still schema-validated via `validate_record` first. `save_parent` doesn't check it, so don't leave that call out. Every other write goes through `write_record`.
-
-### Wipe-and-replace with segments
-
-When re-ingesting an existing source, delete by the parent's URI — the platform cascades the deletion to all child segments:
-
-```python
-with bundle.storage.transaction():
-    # Target the parent — cascade delete handles children
-    bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
-    # Then as normal: create a new parent, then new segments.
-```
-
-### Keeping feedback when segments are replaced
-
-The new segments are new records, so they would start without the ratings of the old ones, and hidden text would come back. Read the feedback before you delete the old segments, find each old piece in the new version with `match_pieces`, and give its feedback to the new segment:
-
-```python
-from team_mind_mcp.revisions import match_pieces
-
-with bundle.storage.transaction():
-    old_segments = bundle.storage.read_segment_feedback(
-        uri, plugin=self.name, record_type="document_source"
-    )
-    bundle.storage.delete_by_uri(uri, plugin=self.name, record_type="document_source")
-    # Create the parent and its segments as shown above, one for each of chunks.
-    ...
-
-    old_chunks = [segment["metadata"]["chunk"] for segment in old_segments]
-    for segment_id, match in zip(segment_ids, match_pieces(old_chunks, chunks)):
-        feedback = None if match is None else old_segments[match]["feedback"]
-        if feedback:
-            bundle.storage.restore_feedback(segment_id, feedback)
-```
-
-`match_pieces` finds a piece with the same text wherever it moved to. An edited one is the old piece that it has the most words in common with, if that is at least half of them. A piece that was rewritten further counts as new. When a piece was split, its feedback goes to the part that shares the most words with it.
+Only segments of the same record type are compared. One with the same text is found wherever it moved to. An edited one is the old segment that it has the most words in common with, if that is at least half of them. One that was rewritten further counts as new. When a segment was split, its feedback goes to the part that shares the most words with it. The text is what `embed_source` names. A segment without one is found again only if its whole payload is the same.
 
 Removing a piece and adding a similar one looks the same as an edit, for example when the line about one endpoint gives way to a line about another. The new piece then takes over the feedback, and is hidden if the old one was.
 
-A segment that was never rated or hidden has no feedback to keep, so it takes the starting score of the new ingestion. The age that decay counts from starts again for every new segment.
-
-`restore_feedback` also makes the old segment's `feedback_log` entries point to the new one, also when that belongs to a document with another URI. The entries of a segment without a match keep its old `doc_id`.
-
-MarkdownPlugin does this for its paragraphs.
+A segment that was never rated or hidden has no feedback to keep, so it takes the starting score of the new ingestion. The age that decay counts from starts again for every new segment. The log entries of a segment without a match keep its old `doc_id`.
 
 ### Backward compatibility
 
@@ -1397,9 +1356,9 @@ sequenceDiagram
 
 ### Segment ordering
 
-`documents_at` returns segments in **insertion order** — the order you called `write_record` for each segment is the order they are returned.
+`documents_at` returns segments in **insertion order** — the order in which your `parse` function returned them.
 
-**Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `documents_at` queries with `ORDER BY id`, which maps directly to insertion sequence. Because each `write_record` completes its underlying INSERT before the next begins, ids increase monotonically and preserve call order.
+**Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `documents_at` queries with `ORDER BY id`, which maps directly to insertion sequence. The segments are inserted one after the other, so their ids preserve that order.
 
 **Contrast with searches:** these return segments ranked by relevance or by score — not by their positional order within the parent. Use `documents_at` when positional order matters (e.g., reconstructing a document from ordered paragraph chunks).
 
@@ -1455,7 +1414,7 @@ This makes the knowledge base self-describing. An AI agent can ask "what data ex
 | [ADR-007: Three-Type Model & Semantic Routing](ADRs/ADR-007-semantic-type-routing.md) | Three-type model, semantic type routing, available vs enabled, record type rename |
 | [SPEC-007: Reliability Seeding](../../specs/SPEC-007-reliability-seeding/design.md) | Three-layer reliability model, initial_score seeding, ingest hint propagation |
 | [ADR-008: Multi-Tenancy & Metadata Search](ADRs/ADR-008-multi-tenancy-metadata-search.md) | Required tenancy, metadata search via json_extract, cross-tenant query model, structural vs metadata fields |
-| [ADR-009: Document Segments](ADRs/ADR-009-document-segments.md) | Parent-child hierarchy, segment model, aggregate scoring, `save_parent` |
+| [ADR-009: Document Segments](ADRs/ADR-009-document-segments.md) | Parent-child hierarchy, segment model, aggregate scoring |
 | [ADR-010: Tenant Sharding](ADRs/ADR-010-tenant-sharding.md) | File-level sharding, TenantStorageManager, scatter-gather, KNN correctness rationale |
 | [SPEC-010: Multi-Tenancy & Metadata Search](../../specs/SPEC-010-multi-tenancy-metadata-search/design.md) | Implementation details: TenantStorageManager, per-tenant lifecycle, ingestion routing, metadata filters |
 | [ADR-011: Structured Ingestion Contracts](ADRs/ADR-011-structured-ingestion-contracts.md) | JSON Schema IDL, canonical `write_record`, mandatory schemas, `submit_structured`, `metadata` 1:1, raw content by value |

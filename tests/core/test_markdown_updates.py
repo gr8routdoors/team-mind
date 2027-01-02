@@ -38,7 +38,7 @@ def while_embedding(
     monkeypatch: pytest.MonkeyPatch, meanwhile: Callable[[], Awaitable[object]]
 ) -> None:
     """Let something else happen whenever this program embeds the chunks of a text."""
-    name = "team_mind_mcp.markdown.embed_in_background"
+    name = "team_mind_mcp.source_records.embed_in_background"
 
     async def embed_slowly(chunks: list[str]) -> list[list[float]]:
         with monkeypatch.context() as others:

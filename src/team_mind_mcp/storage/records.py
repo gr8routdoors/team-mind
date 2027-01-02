@@ -174,6 +174,7 @@ class FeedbackEntry:
 class SegmentFeedback(TypedDict):
     """A segment's content, with its feedback if it was ever rated or hidden."""
 
+    record_type: str
     metadata: JsonObject
     feedback: RecordFeedback | None
 

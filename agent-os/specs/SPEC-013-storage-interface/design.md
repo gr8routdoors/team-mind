@@ -140,18 +140,18 @@ class SegmentDraft:
 - A segment whose key belongs to a record of another document takes that record over, as `save` would. The same key twice in one draft is refused.
 - If the revision is no longer `replacing`, nothing happens, and `SourceChangedError` is raised.
 
-**Plugins call `store_sources`,** a function in the toolkit that does what each plugin has to do for itself today. The plugin gives it two functions: one reads the text of a URI, and one turns a text into the document's payload and the segments' payloads. Requests for the same URI, tenant and plugin take turns, in the order they arrived, so an older text never overwrites a newer one. For each URI of the bundle it then does this:
+**Plugins call `store_sources`,** a function in `source_records.py` that does what each plugin has to do for itself today. The plugin names the record type of its documents, since the store is asked about a source before its text is read. It also gives two functions: one reads the text of a URI, and one turns a text into the document's payload and the segments, each with its URI, record type and payload. Requests for the same URI, tenant and plugin take turns, in the order they arrived, so an older text never overwrites a newer one. For each URI of the bundle it then does this:
 
 1. Look up what is stored. This comes before reading, so that a version which another program stores meanwhile isn't overwritten by an older one.
 2. Take the text that was sent in, or read it.
 3. Stop if the same text was stored by the same plugin version. Nothing is embedded in that case.
 4. Parse, check the payloads and embed the segments.
-5. Find each old segment in the new version with `match_pieces`, by the text that it is found by.
+5. Find each old segment in the new version of the same record type with `match_pieces`, by the text that it is found by. One without such a text is found only if its whole payload is the same.
 6. Call `replace_source`. If the source has changed meanwhile, a text that was sent in is the newest, and is tried again from step 1 with the vectors that it has. A text from the source is read again, after the other URIs, at most five times.
 
-An error costs only its own URI, and is noted in `bundle.failures` in the words used today. The function returns what it stored, for the plugin's events.
+An error costs only its own URI, and is noted in `bundle.failures` in the words used today. The function returns what it stored, and makes the plugin's events from it: one for each record type that the plugin declares, also for a type that has no records any more.
 
-All of it is in MarkdownPlugin now, and the plugin guide asks every author to write it again. The store knows nothing about text or matching, and its step stays short.
+All of it was in MarkdownPlugin before, and the plugin guide asked every author to write it again. The store knows nothing about text or matching, and its step stays short.
 
 ### Searching
 
@@ -304,19 +304,30 @@ Checked against the documentation in December 2026 and January 2027, not built.
 class NotesPlugin(IngestProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         stored = await store_sources(
-            bundle, self, read=read_source, parse=self._parse
+            bundle,
+            self,
+            document_type="note_file",
+            read=read_source,
+            parse=parse_notes,
         )
         return stored.events()
 
-    def _parse(self, uri: str, text: str) -> ParsedSource:
-        notes = text.split("\n\n")
-        return ParsedSource(
-            document=Parsed("note_file", {"source_uri": uri}),
-            segments=[Parsed("note", {"text": note}) for note in notes],
-        )
+
+def parse_notes(uri: str, text: str) -> ParsedSource:
+    return ParsedSource(
+        payload={"source_uri": uri},
+        segments=[
+            ParsedSegment(
+                uri=f"{uri}#note-{number}",
+                record_type="note",
+                payload={"text": note},
+            )
+            for number, note in enumerate(text.split("\n\n"))
+        ],
+    )
 ```
 
-Today the same plugin compares hashes, opens a transaction, compares them again inside it, reads the old feedback, deletes, saves the parent, writes each segment, matches the pieces, restores the feedback and lets others write. That takes MarkdownPlugin about 200 lines.
+Before `store_sources`, the same plugin had to compare hashes, open a transaction, compare them again inside it, read the old feedback, delete, save the parent, write each segment, match the pieces, restore the feedback and let others write. That took MarkdownPlugin about 200 lines.
 
 ## Turned down
 

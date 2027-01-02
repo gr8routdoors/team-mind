@@ -76,7 +76,7 @@ def text_to_embed(payload: JsonObject, spec: RecordTypeSpec) -> str | None:
     return " ".join(parts)
 
 
-def _canonical_json(payload: JsonObject) -> str:
+def canonical_json(payload: JsonObject) -> str:
     """The payload as JSON that is the same whatever order its keys are in."""
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
@@ -165,7 +165,7 @@ def write_record(
         vector = embed_text(text)
 
     # 3. content_hash over the payload.
-    payload_hash = content_hash(_canonical_json(payload))
+    payload_hash = content_hash(canonical_json(payload))
 
     # 4. Reliability seeding ladder (SPEC-007).
     if reliability_hint is not None:

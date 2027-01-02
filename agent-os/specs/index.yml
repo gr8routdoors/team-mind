@@ -111,6 +111,6 @@ specs:
     status: in_progress
     created: 2027-01-01
     stories: 7
-    stories_complete: 3
+    stories_complete: 4
 
 # Next spec number: 014

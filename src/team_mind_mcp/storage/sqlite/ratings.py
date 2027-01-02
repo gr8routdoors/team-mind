@@ -113,8 +113,8 @@ def read_of_segments(
     """List a document's segments in order with their feedback, hidden ones included."""
     rows = connection.execute(
         """
-        SELECT s.id, s.metadata, w.usage_score, w.signal_count, w.tombstoned,
-               w.last_accessed
+        SELECT s.id, s.record_type, s.metadata, w.usage_score, w.signal_count,
+               w.tombstoned, w.last_accessed
         FROM documents s
         JOIN documents p ON s.parent_id = p.id
         JOIN doc_weights w ON w.doc_id = s.id
@@ -125,6 +125,7 @@ def read_of_segments(
     )
     return [
         {
+            "record_type": segment_type,
             "metadata": read_metadata(metadata),
             "feedback": {
                 "doc_id": segment_id,
@@ -137,7 +138,15 @@ def read_of_segments(
             if last_accessed
             else None,
         }
-        for segment_id, metadata, score, ratings, hidden, last_accessed in rows
+        for (
+            segment_id,
+            segment_type,
+            metadata,
+            score,
+            ratings,
+            hidden,
+            last_accessed,
+        ) in rows
     ]
 
 

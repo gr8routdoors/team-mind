@@ -32,46 +32,6 @@ class Auditor(AuditPlugin):
             log.write(repr(uris) + "\\n")
 """
 
-# What the guide's examples for segments stand in: a plugin that stores each line.
-SEGMENTS_PLUGIN = """
-from team_mind_mcp.embedding import content_hash
-from team_mind_mcp.file_uris import path_from_uri
-from team_mind_mcp.plugins import IngestionEvent, IngestProcessor, RecordTypeSpec
-
-
-class Notebook(IngestProcessor):
-    name = "notebook"
-    record_types = [
-        RecordTypeSpec(
-            name="document_source",
-            description="A file",
-            schema={"type": "object", "required": ["source_uri", "chunk_count"]},
-        ),
-        RecordTypeSpec(
-            name="document_chunk",
-            description="A line",
-            schema={"type": "object", "required": ["chunk"]},
-            embed_source=["chunk"],
-        ),
-    ]
-
-    async def process_bundle(self, bundle):
-        for uri in bundle.uris:
-            content = path_from_uri(uri).read_text()
-            source_hash = content_hash(content)
-            chunks = content.splitlines()
-"""
-SEGMENTS_EVENTS = """
-        return [
-            IngestionEvent(
-                plugin=self.name,
-                record_type="document_chunk",
-                uris=bundle.uris,
-                doc_ids=segment_ids,
-            )
-        ]
-"""
-
 
 def examples(heading: str) -> list[str]:
     """The Python examples in one section of the guide."""
@@ -302,25 +262,21 @@ async def test_the_filter_example_hears_only_its_events(
     assert ("keys.md" in log.read_text()) == is_heard
 
 
-async def test_the_segment_examples_keep_feedback_through_an_edit(
+async def test_the_segment_example_keeps_feedback_through_an_edit(
     add_example: AddExample, notes: Path
 ) -> None:
-    # Given a plugin put together from the guide's examples for segments
-    [write_source] = examples("Creating parents and segments")
-    [keep_feedback] = examples("Keeping feedback when segments are replaced")
-    before, after = keep_feedback.split("    ...\n")
-    whole_step = before + textwrap.indent(write_source, "    ") + after
-    code = SEGMENTS_PLUGIN + textwrap.indent(whole_step, " " * 12) + SEGMENTS_EVENTS
+    # Given the example of a plugin that stores each line as a segment
+    [code] = examples("Storing sources with segments")
     team_mind = add_example(code)
 
     async with team_mind.server() as client:
-        await register(client, "Notebook", semantic_types=["*"])
+        await register(client, "NotebookPlugin", semantic_types=["*"])
 
         # And a file with a rated line and a hidden one
         (notes / "log.md").write_text("Rotate the keys\nEat the lunch")
         await client.ingest(notes / "log.md")
-        found = await client.search("keys", plugins=["notebook"])
-        records = {each["metadata"]["chunk"]: each for each in found}
+        found = await client.search("keys", plugins=["notebook_plugin"])
+        records = {each["metadata"]["text"]: each for each in found}
         await client.rate(records["Rotate the keys"], 4)
         await client.rate(records["Eat the lunch"], -1, tombstone=True, reason="Old")
 
@@ -329,6 +285,6 @@ async def test_the_segment_examples_keep_feedback_through_an_edit(
         await client.ingest(notes / "log.md")
 
         # Then the rating is kept, and the hidden line stays hidden
-        found = await client.search("keys", plugins=["notebook"])
-        scores = {each["metadata"]["chunk"]: each["usage_score"] for each in found}
+        found = await client.search("keys", plugins=["notebook_plugin"])
+        scores = {each["metadata"]["text"]: each["usage_score"] for each in found}
         assert scores == {"Hello": 0.0, "Rotate the keys": 4.0}
