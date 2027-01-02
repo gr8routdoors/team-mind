@@ -1,8 +1,9 @@
 """The one way to store a record (SPEC-012, STORY-002).
 
-Every record goes through :func:`write_record`, whether a caller sent it with
-``submit_structured`` or a plugin made it from a document. So every record fits the
-schema of its type, can be searched if its type says by what, starts with its
+Every record goes through :func:`prepare_record`, whether a caller sent it with
+``submit_structured`` or a plugin made it from a document. Then :func:`write_record`
+stores it, or ``store_sources`` with the other segments of its source. So every record
+fits the schema of its type, can be searched if its type says by what, starts with its
 reliability, and replaces the one that it is a new version of.
 """
 
@@ -16,7 +17,7 @@ from team_mind_mcp.embedding import content_hash, embed_text
 from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.plugins import IngestionContext, RecordTypeSpec
 from team_mind_mcp.reliability import require_reliability
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordDraft, RecordKey, StorageAdapter
 
 
 class RecordValidationError(ValueError):
@@ -105,6 +106,50 @@ def _resolve_existing_doc_id(
     return matching_ids[0] if matching_ids else None
 
 
+def prepare_record(
+    key: RecordKey,
+    payload: JsonObject,
+    spec: RecordTypeSpec,
+    *,
+    reliability_hint: float | None = None,
+    semantic_type: str | None = None,
+    media_type: str | None = None,
+    plugin_version: str | None = None,
+) -> RecordDraft:
+    """Make a payload ready to be stored, except for its vector, which takes longer.
+
+    A record starts with the reliability that its sender gives it, or else with that of
+    its type, or else with 0. What is None below that stays as it is in a record that is
+    stored already.
+
+    Raises:
+        RecordValidationError: The payload doesn't fit the schema of its type.
+        ValueError: The reliability isn't between 0 and 1.
+    """
+    errors = validate_record(payload, spec.schema)
+    if errors:
+        raise RecordValidationError(key.record_type, errors)
+
+    starting_score = 0.0
+    if reliability_hint is not None:
+        starting_score = require_reliability(reliability_hint, "reliability_hint")
+    elif spec.default_reliability is not None:
+        starting_score = require_reliability(
+            spec.default_reliability, "default_reliability"
+        )
+
+    return RecordDraft(
+        key=key,
+        metadata=payload,
+        content_hash=content_hash(canonical_json(payload)),
+        plugin_version=plugin_version,
+        semantic_type=semantic_type,
+        media_type=media_type,
+        starting_score=starting_score,
+        half_life_days=spec.decay_half_life_days,
+    )
+
+
 def write_record(
     storage: StorageAdapter | None,
     record_type: str,
@@ -122,20 +167,17 @@ def write_record(
 ) -> int:
     """Canonical record write. Owns, in order:
 
-    1. VALIDATION (always): validate ``payload`` against ``spec.schema``; on
-       failure raise :class:`RecordValidationError` and write NOTHING.
+    1. VALIDATION, content_hash and reliability, in :func:`prepare_record`. What it
+       refuses is not written.
     2. Embedding: if ``spec.embed_source`` is set, embed the concatenated text
        from those field paths (768-d); else no vector. That takes a moment, and
        locks out other writers inside a transaction. So a plugin that stores many
        records at once embeds their :func:`text_to_embed` beforehand, and passes
        each one's ``vector``.
-    3. content_hash over the canonical payload.
-    4. Reliability ladder: ``reliability_hint`` → ``spec.default_reliability`` → 0.0.
-       One outside 0.0 to 1.0 raises :class:`ValueError` and writes NOTHING.
-    5. Idempotency: INSERT a new doc, or UPDATE the existing one in place
+    3. Idempotency: INSERT a new doc, or UPDATE the existing one in place
        (preserving doc_id + earned weight), keyed on ``(uri, plugin, record_type)``
        through ``context`` / storage lookup.
-    6. Store the payload 1:1 as ``metadata``. Return the doc_id.
+    4. Store the payload 1:1 as ``metadata``. Return the doc_id.
 
     The record type's ``decay_half_life_days`` is copied onto the weight row on
     INSERT and on UPDATE (ADR-003), so a changed declaration reaches a record when
@@ -152,10 +194,13 @@ def write_record(
     ``storage`` is None in a pipeline that was built without one. Then there is
     nowhere to write to, and that raises :class:`RuntimeError`.
     """
-    # 1. VALIDATION — always, before any write.
-    errors = validate_record(payload, spec.schema)
-    if errors:
-        raise RecordValidationError(record_type, errors)
+    # 1. Before any write, and before the embedding, which takes a while.
+    draft = prepare_record(
+        RecordKey(uri, spec.plugin, record_type),
+        payload,
+        spec,
+        reliability_hint=reliability_hint,
+    )
 
     # 2. Embedding (optional, driven by the declared embed_source).
     text = text_to_embed(payload, spec)
@@ -164,20 +209,7 @@ def write_record(
     elif vector is None:
         vector = embed_text(text)
 
-    # 3. content_hash over the payload.
-    payload_hash = content_hash(canonical_json(payload))
-
-    # 4. Reliability seeding ladder (SPEC-007).
-    if reliability_hint is not None:
-        initial_score = require_reliability(reliability_hint, "reliability_hint")
-    elif spec.default_reliability is not None:
-        initial_score = require_reliability(
-            spec.default_reliability, "default_reliability"
-        )
-    else:
-        initial_score = 0.0
-
-    # 5. Idempotency — update in place when a prior doc exists, else insert.
+    # 3. Idempotency — update in place when a prior doc exists, else insert.
     if storage is None:
         raise RuntimeError("There is no storage to write the record to")
     existing_id = _resolve_existing_doc_id(
@@ -191,7 +223,7 @@ def write_record(
                     existing_id,
                     payload,
                     vector,
-                    content_hash=payload_hash,
+                    content_hash=draft.content_hash,
                     plugin_version=plugin_version,
                     semantic_type=semantic_type,
                     media_type=media_type,
@@ -201,7 +233,7 @@ def write_record(
                 storage.update_metadata(
                     existing_id,
                     payload,
-                    content_hash=payload_hash,
+                    content_hash=draft.content_hash,
                     plugin_version=plugin_version,
                     semantic_type=semantic_type,
                     media_type=media_type,
@@ -211,7 +243,7 @@ def write_record(
             storage.set_decay_half_life(existing_id, spec.decay_half_life_days)
         return existing_id
 
-    # 6. INSERT — payload stored 1:1 as metadata; envelope fields on the row.
+    # 4. INSERT — payload stored 1:1 as metadata; envelope fields on the row.
     if vector is not None:
         return storage.save_payload(
             uri,
@@ -221,11 +253,11 @@ def write_record(
             record_type=record_type,
             parent_id=parent_id,
             decay_half_life_days=spec.decay_half_life_days,
-            content_hash=payload_hash,
+            content_hash=draft.content_hash,
             plugin_version=plugin_version or "0.0.0",
             semantic_type=semantic_type or "",
             media_type=media_type or "",
-            initial_score=initial_score,
+            initial_score=draft.starting_score,
         )
     return storage.save_metadata_record(
         uri,
@@ -234,9 +266,9 @@ def write_record(
         record_type=record_type,
         parent_id=parent_id,
         decay_half_life_days=spec.decay_half_life_days,
-        content_hash=payload_hash,
+        content_hash=draft.content_hash,
         plugin_version=plugin_version or "0.0.0",
         semantic_type=semantic_type or "",
         media_type=media_type or "",
-        initial_score=initial_score,
+        initial_score=draft.starting_score,
     )

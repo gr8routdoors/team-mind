@@ -9,22 +9,28 @@ from contextlib import contextmanager
 
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
+from team_mind_mcp.storage.errors import SourceChangedError
 from team_mind_mcp.storage.interface import RecordStore
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
     SENT_TEXT,
     Document,
+    DocumentDraft,
     Envelope,
     Feedback,
     FeedbackEntry,
     NearRecord,
     RatedRecord,
-    RecordFeedback,
+    RecordDraft,
+    RecordKey,
     RecordScore,
     RecordType,
+    Revision,
+    SavedSource,
     SearchFilters,
-    SegmentFeedback,
+    SourceDraft,
     StoredRecord,
+    StoredSource,
     StoredVersion,
     Vector,
 )
@@ -34,6 +40,7 @@ from team_mind_mcp.storage.sqlite import (
     search,
     sent_texts,
     setup,
+    sources,
     vectors,
     writes,
 )
@@ -44,6 +51,18 @@ _SECONDS_OF_A_PAUSE = 0.12
 
 # How many records are read at once by something that goes through all of them.
 _RECORDS_AT_A_TIME = 64
+
+
+def _envelope_of(
+    draft: DocumentDraft | RecordDraft, parent_id: int | None = None
+) -> Envelope:
+    return Envelope(
+        content_hash=draft.content_hash,
+        plugin_version=draft.plugin_version,
+        semantic_type=draft.semantic_type,
+        media_type=draft.media_type,
+        parent_id=parent_id,
+    )
 
 
 class StorageAdapter(RecordStore):
@@ -140,6 +159,91 @@ class StorageAdapter(RecordStore):
             raise sqlite3.OperationalError("an earlier error undid this whole step")
 
     # --- Saving and deleting ---
+
+    async def find_source(self, key: RecordKey) -> StoredSource:
+        return sources.find(self._connection, key)
+
+    async def replace_source(
+        self, source: SourceDraft, *, replacing: Revision
+    ) -> SavedSource:
+        key = source.document.key
+        with self.transaction():
+            old = sources.find(self._connection, key)
+            if old.revision != replacing:
+                raise SourceChangedError(f"Another version of '{key.uri}' is stored")
+            # It goes with the old segments, so it is read before they do.
+            feedback = {
+                segment.id: ratings.read(self._connection, segment.id)
+                for segment in old.segments
+            }
+            self._delete([version.id for version in old.versions])
+            saved = self._add_source(source)
+            for segment, segment_id in zip(
+                source.segments, saved.segment_ids, strict=True
+            ):
+                if segment.takes_over is None:
+                    continue
+                if given := feedback.get(segment.takes_over):
+                    ratings.hand_over(self._connection, segment_id, given)
+            if source.sent:
+                self.keep_sent_text(
+                    key.uri,
+                    key.plugin,
+                    source.sent.text,
+                    outdated=source.sent.replaces,
+                )
+        await self.let_others_write()
+        return saved
+
+    def _add_source(self, source: SourceDraft) -> SavedSource:
+        """Add a document with its segments, inside the caller's transaction."""
+        key = source.document.key
+        document_id = writes.add_document(
+            self._connection,
+            key.uri,
+            key.plugin,
+            key.record_type,
+            source.document.metadata,
+            _envelope_of(source.document),
+        )
+        note_stored(self, key.uri, key.plugin)
+        segment_ids = [
+            self._save(segment.record, parent_id=document_id)
+            for segment in source.segments
+        ]
+        return SavedSource(document_id, segment_ids)
+
+    def _save(self, record: RecordDraft, parent_id: int | None) -> int:
+        """Add a record or replace the one with its key, in the caller's transaction."""
+        key = record.key
+        stored = self.lookup_existing_docs(key.uri, key.plugin, key.record_type)
+        if stored:
+            record_id = stored[0].id  # Older files can hold more than one.
+            self._change_record(record_id, record, parent_id)
+            return record_id
+        return self._add_record(
+            key.uri,
+            record.metadata,
+            key.plugin,
+            key.record_type,
+            _envelope_of(record, parent_id),
+            vector=record.vector,
+            starting_score=record.starting_score,
+            half_life_days=record.half_life_days,
+        )
+
+    def _change_record(
+        self, record_id: int, record: RecordDraft, parent_id: int | None
+    ) -> None:
+        """Put a new version in place of a record, inside the caller's transaction."""
+        self._change_document(
+            record_id, record.metadata, _envelope_of(record, parent_id)
+        )
+        if record.vector is None:
+            vectors.remove(self._connection, record_id)
+        else:
+            vectors.put(self._connection, record_id, record.vector)
+        writes.change_half_life(self._connection, record_id, record.half_life_days)
 
     def save_parent(
         self,
@@ -425,32 +529,6 @@ class StorageAdapter(RecordStore):
 
     async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
         return ratings.read_log(self._connection, uris, limit)
-
-    def read_segment_feedback(
-        self, uri: str, plugin: str, record_type: str
-    ) -> list[SegmentFeedback]:
-        """List a source's segments with their feedback, hidden ones included.
-
-        For a plugin that is about to replace them; see :meth:`restore_feedback`.
-
-        Args:
-            uri: The URI of the whole document.
-            plugin: The plugin that stored it.
-            record_type: The record type of the whole document.
-        """
-        return ratings.read_of_segments(self._connection, uri, plugin, record_type)
-
-    def restore_feedback(self, doc_id: int, feedback: RecordFeedback) -> None:
-        """Give a record the feedback that :meth:`read_segment_feedback` returned.
-
-        It replaces the record's starting score, which is already part of it. What
-        was logged about the old record is from now on about this one.
-
-        Raises:
-            ValueError: There is no such record, or it only holds its segments.
-        """
-        with self.transaction():
-            ratings.hand_over(self._connection, doc_id, feedback)
 
     # --- Texts that were sent in ---
 

@@ -1,16 +1,24 @@
 """Rates and hides records, and keeps a log of it."""
 
 import sqlite3
+from typing import NamedTuple
 
 from team_mind_mcp.storage.records import (
     Feedback,
     FeedbackEntry,
-    RecordFeedback,
     RecordScore,
-    SegmentFeedback,
 )
 from team_mind_mcp.storage.scoring import score_after
-from team_mind_mcp.storage.sqlite.documents import read_metadata
+
+
+class RecordFeedback(NamedTuple):
+    """What all the feedback on a record came to, for the one that replaces it."""
+
+    record_id: int
+    score: float
+    ratings: int
+    is_hidden: int
+    last_feedback_at: str
 
 
 def add(
@@ -107,47 +115,15 @@ def read_log(
     ]
 
 
-def read_of_segments(
-    connection: sqlite3.Connection, uri: str, plugin: str, record_type: str
-) -> list[SegmentFeedback]:
-    """List a document's segments in order with their feedback, hidden ones included."""
-    rows = connection.execute(
-        """
-        SELECT s.id, s.record_type, s.metadata, w.usage_score, w.signal_count,
-               w.tombstoned, w.last_accessed
-        FROM documents s
-        JOIN documents p ON s.parent_id = p.id
-        JOIN doc_weights w ON w.doc_id = s.id
-        WHERE p.uri = ? AND p.plugin = ? AND p.record_type = ?
-        ORDER BY s.id
-        """,
-        (uri, plugin, record_type),
-    )
-    return [
-        {
-            "record_type": segment_type,
-            "metadata": read_metadata(metadata),
-            "feedback": {
-                "doc_id": segment_id,
-                "usage_score": score,
-                "signal_count": ratings,
-                "tombstoned": bool(hidden),
-                "last_accessed": last_accessed,
-            }
-            # Older versions stored ratings without counting them.
-            if last_accessed
-            else None,
-        }
-        for (
-            segment_id,
-            segment_type,
-            metadata,
-            score,
-            ratings,
-            hidden,
-            last_accessed,
-        ) in rows
-    ]
+def read(connection: sqlite3.Connection, record_id: int) -> RecordFeedback | None:
+    """What all the feedback on a record came to, or None if it never had any."""
+    found = connection.execute(
+        "SELECT usage_score, signal_count, tombstoned, last_accessed FROM doc_weights "
+        # Older versions stored ratings without counting them.
+        "WHERE doc_id = ? AND last_accessed IS NOT NULL",
+        (record_id,),
+    ).fetchone()
+    return None if found is None else RecordFeedback(record_id, *found)
 
 
 def hand_over(
@@ -161,11 +137,16 @@ def hand_over(
     changed = connection.execute(
         """
         UPDATE doc_weights
-        SET usage_score = :usage_score, signal_count = :signal_count,
-            tombstoned = :tombstoned, last_accessed = :last_accessed
-        WHERE doc_id = :doc_id
+        SET usage_score = ?, signal_count = ?, tombstoned = ?, last_accessed = ?
+        WHERE doc_id = ?
         """,
-        {**feedback, "doc_id": doc_id},
+        (
+            feedback.score,
+            feedback.ratings,
+            feedback.is_hidden,
+            feedback.last_feedback_at,
+            doc_id,
+        ),
     )
     if not changed.rowcount:
         raise ValueError(f"No weight entry for doc_id={doc_id}")
@@ -180,5 +161,5 @@ def hand_over(
         )
         WHERE doc_id = ?
         """,
-        (doc_id, feedback["doc_id"]),
+        (doc_id, feedback.record_id),
     )
