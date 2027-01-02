@@ -20,6 +20,7 @@ from stored import (
     StoredRecord,
     count_parts,
     find_uris,
+    rate,
     read_records,
     read_weight,
     run_sql,
@@ -220,7 +221,7 @@ async def test_an_older_database_gets_a_log_and_a_count_of_ratings(
 
     # When it is opened and the record is rated
     storage.initialize()
-    storage.update_weight(record, 3, reason="right")
+    await rate(storage, record, 3, reason="right")
 
     # Then the rating is counted, and its reason is kept
     assert read_weight(storage, record).signal_count == 1

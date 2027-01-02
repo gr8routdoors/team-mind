@@ -15,10 +15,12 @@ from team_mind_mcp.storage.records import (
     SENT_TEXT,
     Document,
     Envelope,
+    Feedback,
     FeedbackEntry,
     NearRecord,
     RatedRecord,
     RecordFeedback,
+    RecordScore,
     RecordType,
     SearchFilters,
     SegmentFeedback,
@@ -417,26 +419,9 @@ class StorageAdapter(RecordStore):
 
     # --- Feedback ---
 
-    def update_weight(
-        self,
-        doc_id: int,
-        signal: int,
-        *,
-        tombstone: bool | None = None,
-        reason: str | None = None,
-    ) -> RecordFeedback:
-        """Rate a record, hide it or show it again, and keep the call in the log.
-
-        A signal of 0 given together with ``tombstone`` is no rating: the record is
-        hidden or shown again, and its score stays as it is.
-
-        Raises:
-            ValueError: There is no such record, or it only holds its segments.
-        """
+    async def add_feedback(self, record_id: int, feedback: Feedback) -> RecordScore:
         with self.transaction():
-            return ratings.add(
-                self._connection, doc_id, signal, tombstone=tombstone, reason=reason
-            )
+            return ratings.add(self._connection, record_id, feedback)
 
     async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
         return ratings.read_log(self._connection, uris, limit)

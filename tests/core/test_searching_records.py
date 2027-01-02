@@ -16,9 +16,12 @@ import pytest
 from stored import (
     ANY_VECTOR,
     find_uris,
+    hide,
     make_older,
+    rate,
     save_parent,
     save_record,
+    show,
     vector,
 )
 
@@ -111,10 +114,10 @@ async def test_the_score_does_not_change_what_is_nearest(
     # Given a record that is rated well, and a nearer one that is hidden
     save_record(storage, "near", near=vector(0.1))
     liked = save_record(storage, "liked", near=vector(0.2), half_life_days=30)
-    storage.update_weight(liked, signal=5)
+    await rate(storage, liked, 5)
     make_older(storage, liked, days=60)
     hidden = save_record(storage, "hidden", near=vector(0.0))
-    storage.update_weight(hidden, signal=0, tombstone=True)
+    await hide(storage, hidden)
 
     # When the store is asked for the nearest
     near, far = await storage.find_nearest(vector(0.0), limit=3)
@@ -181,14 +184,14 @@ async def test_a_record_without_a_vector_is_found_by_its_metadata(
 
 
 @pytest.fixture
-def notes(storage: StorageAdapter) -> int:
+async def notes(storage: StorageAdapter) -> int:
     """Four notes, and a hidden one that is like the first. Returns its id."""
     save_record(storage, "rain", {"topic": "weather", "mood": "sad"})
     save_record(storage, "sun", {"topic": "weather", "mood": "happy"})
     save_record(storage, "election", {"topic": "news"})
     save_record(storage, "empty")
     hidden = save_record(storage, "fog", {"topic": "weather", "mood": "sad"})
-    storage.update_weight(hidden, signal=0, tombstone=True)
+    await hide(storage, hidden)
     return hidden
 
 
@@ -229,7 +232,7 @@ async def test_a_hidden_record_is_not_found_by_its_metadata(
     assert uris(await search(storage, SearchFilters(metadata=sad))) == ["rain"]
 
     # When the hidden one is shown again, then both are found
-    storage.update_weight(notes, signal=0, tombstone=False)
+    await show(storage, notes)
     assert sorted(uris(await search(storage, SearchFilters(metadata=sad)))) == [
         "fog",
         "rain",

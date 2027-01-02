@@ -7,9 +7,11 @@ from collections.abc import AsyncIterator
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
     Document,
+    Feedback,
     FeedbackEntry,
     NearRecord,
     RatedRecord,
+    RecordScore,
     RecordType,
     SearchFilters,
     StoredRecord,
@@ -82,6 +84,16 @@ class RecordStore(ABC):
         """
 
     # --- Feedback ---
+
+    @abstractmethod
+    async def add_feedback(self, record_id: int, feedback: Feedback) -> RecordScore:
+        """Rate a record, hide it or show it again, and keep the call in the log.
+
+        The new score is that of :func:`team_mind_mcp.storage.scoring.score_after`.
+
+        Raises:
+            ValueError: There is no such record, or it only holds its segments.
+        """
 
     @abstractmethod
     async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:

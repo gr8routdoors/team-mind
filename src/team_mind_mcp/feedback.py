@@ -7,7 +7,7 @@ from mcp.types import TextContent, Tool
 from team_mind_mcp.file_uris import addresses_to_try
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.plugins import ToolProvider
-from team_mind_mcp.storage import FeedbackEntry, RecordStore
+from team_mind_mcp.storage import Feedback, FeedbackEntry, RecordStore
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # How many entries list_feedback returns when the caller doesn't say.
@@ -109,12 +109,12 @@ class FeedbackPlugin(ToolProvider):
 
     async def call_tool(self, name: str, arguments: JsonObject) -> list[TextContent]:
         if name == "provide_feedback":
-            return self._provide_feedback(arguments)
+            return await self._provide_feedback(arguments)
         if name == "list_feedback":
             return await self._list_feedback(arguments)
         raise ValueError(f"Unsupported tool: {name}")
 
-    def _provide_feedback(self, arguments: JsonObject) -> list[TextContent]:
+    async def _provide_feedback(self, arguments: JsonObject) -> list[TextContent]:
         """Rate a record, and answer with its new score."""
         doc_id: float | None = arguments.get("doc_id")
         signal: float | None = arguments.get("signal")
@@ -128,11 +128,18 @@ class FeedbackPlugin(ToolProvider):
         if not -5 <= signal <= 5 or signal != int(signal):
             raise ValueError("Signal must be an integer from -5 to +5")
 
-        storage = self.tenant_manager.get_adapter(tenant_id)
-        feedback = storage.update_weight(
-            doc_id=int(doc_id), signal=int(signal), tombstone=tombstone, reason=reason
-        )
-        result: JsonObject = {**feedback}
+        record_id = int(doc_id)
+        feedback = Feedback(signal=int(signal), hidden=tombstone, reason=reason)
+        with self.tenant_manager.keep_open(tenant_id) as records:
+            rated = await records.add_feedback(record_id, feedback)
+
+        result: JsonObject = {
+            "doc_id": record_id,
+            "usage_score": rated.score,
+            "signal_count": rated.ratings,
+            "tombstoned": rated.hidden,
+            "last_accessed": rated.last_feedback_at,
+        }
         if reason:
             result["reason"] = reason
         return [TextContent(type="text", text=json.dumps(result, indent=2))]

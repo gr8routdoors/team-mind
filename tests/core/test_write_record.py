@@ -12,7 +12,9 @@ from stored import (
     Parts,
     count_parts,
     find_uris,
+    hide,
     make_older,
+    rate,
     read_record,
     read_records,
     read_vector,
@@ -235,7 +237,7 @@ def test_what_is_left_out_is_stored_as_empty(storage: StorageAdapter) -> None:
 # --- Writing a record again ---
 
 
-def test_a_changed_payload_updates_the_record(storage: StorageAdapter) -> None:
+async def test_a_changed_payload_updates_the_record(storage: StorageAdapter) -> None:
     """AC-008: Re-write with changed payload updates in place"""
     # Given a record that was rated
     record = write_record(
@@ -246,7 +248,7 @@ def test_a_changed_payload_updates_the_record(storage: StorageAdapter) -> None:
         spec=FACT,
         reliability_hint=0.7,
     )
-    storage.update_weight(record, signal=3)
+    await rate(storage, record, 3)
     earned = read_weight(storage, record)
 
     # When another payload is written for the same URI and record type
@@ -371,13 +373,14 @@ def test_a_record_gets_the_half_life_of_its_type(
 
 @with_and_without_vector
 @pytest.mark.parametrize(("before", "after"), [(30, 7), (None, 7), (30, None)])
-def test_an_update_takes_the_new_half_life_and_keeps_the_rest(
+async def test_an_update_takes_the_new_half_life_and_keeps_the_rest(
     storage: StorageAdapter, before: float | None, after: float | None, *, embeds: bool
 ) -> None:
     # Given an old record with a rating, which is hidden
     spec = record_type(embeds=embeds, half_life_days=before)
     record = write_record(storage, "fact", {"summary": "v1"}, "note://1", spec=spec)
-    storage.update_weight(record, signal=4, tombstone=True)
+    await rate(storage, record, 4)
+    await hide(storage, record)
     make_older(storage, record, days=2000)
     earned = read_weight(storage, record)
     assert earned.decay_half_life_days == before

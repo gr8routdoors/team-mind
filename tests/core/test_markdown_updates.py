@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from files import write_file
 from ingesting import another_program_writing, ingest
-from stored import read_records, read_weight, save_parent
+from stored import rate, read_records, read_weight, save_parent
 
 from team_mind_mcp.embedding import content_hash, embed_in_background
 from team_mind_mcp.ingestion import IngestionPipeline
@@ -58,7 +58,7 @@ async def test_a_chunk_keeps_its_feedback_in_a_new_version(
     # Given a text of which only the second paragraph is rated
     await ingest(pipeline, sent={NOTE: "One.\n\nTwo."})
     _, rated = read_records(storage, "markdown_chunk")
-    storage.update_weight(rated.id, 3, reason="clear")
+    await rate(storage, rated.id, 3, reason="clear")
     rating = read_weight(storage, rated.id)
 
     # When a paragraph is added above it

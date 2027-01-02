@@ -7,7 +7,7 @@ SPEC-011 / STORY-010: Segment Ordering
 from typing import NamedTuple
 
 import pytest
-from stored import save_parent, save_record
+from stored import hide, save_parent, save_record
 
 from team_mind_mcp.storage import Document, Segment, StorageAdapter
 
@@ -23,7 +23,7 @@ class SavedIds(NamedTuple):
 
 
 @pytest.fixture
-def document(storage: StorageAdapter) -> SavedIds:
+async def document(storage: StorageAdapter) -> SavedIds:
     """A document with two segments, and two hidden ones with other scores.
 
     The segments are not in the order of their URIs. Another document has one too.
@@ -38,7 +38,7 @@ def document(storage: StorageAdapter) -> SavedIds:
         hidden = save_record(
             storage, f"{PAGE}#{number}", parent_id=parent, starting_score=score
         )
-        storage.update_weight(hidden, signal=0, tombstone=True)
+        await hide(storage, hidden)
     first = save_record(
         storage, f"{PAGE}#1", {"text": "Start"}, parent_id=parent, starting_score=1.0
     )
@@ -46,14 +46,16 @@ def document(storage: StorageAdapter) -> SavedIds:
 
 
 @pytest.fixture
-def without_segments(storage: StorageAdapter, request: pytest.FixtureRequest) -> int:
+async def without_segments(
+    storage: StorageAdapter, request: pytest.FixtureRequest
+) -> int:
     """A stored record that has no segment to show."""
     if request.param == "standalone record":
         return save_record(storage, PAGE, {"title": "Page"}, record_type="document")
     parent = save_parent(storage, PAGE, {"title": "Page"})
     if request.param == "document with a hidden segment":
         hidden = save_record(storage, parent_id=parent, starting_score=3.0)
-        storage.update_weight(hidden, signal=0, tombstone=True)
+        await hide(storage, hidden)
     return parent
 
 
@@ -127,7 +129,7 @@ async def test_everything_under_a_uri_is_returned_once_and_oldest_first(
 ) -> None:
     # Given a hidden record and a document under one URI, with a segment there too
     note = save_record(storage, PAGE)
-    storage.update_weight(note, signal=0, tombstone=True)
+    await hide(storage, note)
     parent = save_parent(storage, PAGE)
     save_record(storage, PAGE, parent_id=parent)
 
