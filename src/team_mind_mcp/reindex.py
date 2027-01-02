@@ -10,7 +10,7 @@ from team_mind_mcp.storage import RecordStore, RecordType, StoredRecord
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import text_to_embed
 
-_RECORDS_AT_A_TIME = 64
+_TEXTS_AT_A_TIME = 64
 
 
 async def reindex(
@@ -61,7 +61,7 @@ async def _in_groups(
     group: list[StoredRecord] = []
     async for record in records:
         group.append(record)
-        if len(group) == _RECORDS_AT_A_TIME:
+        if len(group) == _TEXTS_AT_A_TIME:
             yield group
             group = []
     if group:

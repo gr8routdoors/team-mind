@@ -160,6 +160,7 @@ async def _find_feedback(
         entries = await records.feedback_at(spellings, limit=limit)
         if entries:
             return entries
+        # Without feedback, this is still the right place if something is stored here.
         for spelling in spellings:
             if await records.documents_at(spelling):
                 return []

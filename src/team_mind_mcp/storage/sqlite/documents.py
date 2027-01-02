@@ -23,8 +23,10 @@ def find_versions(
     connection: sqlite3.Connection, uri: str, plugin: str
 ) -> list[StoredVersion]:
     """Tell which versions of a source a plugin stored under a URI, oldest first."""
+    # Left to itself, SQLite reads every row of the plugin.
     rows = connection.execute(
-        "SELECT id, record_type, content_hash, plugin_version FROM documents "
+        "SELECT id, record_type, content_hash, plugin_version "
+        "FROM documents INDEXED BY idx_documents_uri_plugin_record_type "
         "WHERE uri = ? AND plugin = ? ORDER BY id",
         (uri, plugin),
     )

@@ -126,9 +126,10 @@ def addresses_to_try(uri: str) -> list[list[str]]:
     ``file:///a.md``. Any other address, which only names a text that was sent in, is
     part of nothing.
     """
-    canonical = address = canonical_uri(uri)
+    canonical = canonical_uri(uri)
     whole = source_uri(uri)
     enclosing: list[str] = []
+    address = canonical
     while whole != address and "#" in address:
         address = address.rpartition("#")[0]
         enclosing.append(address)

@@ -59,7 +59,7 @@ async def test_every_record_of_every_tenant_gets_a_new_vector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given two tenants with more old records than are read at a time
-    monkeypatch.setattr("team_mind_mcp.reindex._RECORDS_AT_A_TIME", 2)
+    monkeypatch.setattr("team_mind_mcp.reindex._TEXTS_AT_A_TIME", 2)
     monkeypatch.setattr("team_mind_mcp.storage.sqlite.adapter._RECORDS_AT_A_TIME", 3)
     tenants.create_tenant("second")
     storages = [tenants.get_adapter(tenant) for tenant in ("default", "second")]
@@ -164,7 +164,7 @@ async def test_the_command_names_the_types_that_it_left_as_they_were(
 ) -> None:
     # Given records of two plugins that are gone
     async def leave_some(*_: object) -> tuple[int, Counter[RecordType]]:
-        skipped = {RecordType("notes", "note"): 1, RecordType("facts", "fact"): 2}
+        skipped = {RecordType("notes", "note"): 1, RecordType("notes2", "note"): 2}
         return 5, Counter(skipped)
 
     monkeypatch.setattr("team_mind_mcp.cli.reindex", leave_some)
@@ -173,7 +173,7 @@ async def test_the_command_names_the_types_that_it_left_as_they_were(
     assert await run_reindex(tmp_path / "database.sqlite") == 0
 
     # Then it counts what was rebuilt, and what was not by type
-    *_, rebuilt, facts, notes = capsys.readouterr().err.splitlines()
+    *_, rebuilt, two, one = capsys.readouterr().err.splitlines()
     assert rebuilt == "Records rebuilt: 5."
-    assert facts.startswith("Left as they were: 2 of the type facts:fact, because")
-    assert notes.startswith("Left as they were: 1 of the type notes:note, because")
+    assert two.startswith("Left as they were: 2 of the type notes2:note, because")
+    assert one.startswith("Left as they were: 1 of the type notes:note, because")

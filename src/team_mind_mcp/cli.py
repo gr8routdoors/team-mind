@@ -186,7 +186,9 @@ async def run_reindex(db_path: Path) -> int:
         )
         return 1
     print(f"Records rebuilt: {rebuilt}.", file=sys.stderr)
-    for record_type, count in sorted(skipped.items(), key=str):
+    for record_type, count in sorted(
+        (str(record_type), count) for record_type, count in skipped.items()
+    ):
         print(
             f"Left as they were: {count} of the type {record_type}, because no "
             "registered plugin says which text to search them by.",
