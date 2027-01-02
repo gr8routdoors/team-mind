@@ -17,6 +17,7 @@
 | AC-007 | Tenants and plugins pass the shared tests | Happy path |
 | AC-008 | Look-alike tenants don't both get in | Edge case |
 | AC-009 | A search is fast enough | Integration |
+| AC-010 | A missing test database is never overlooked | Validation |
 
 ---
 
@@ -49,7 +50,7 @@
 
 ### AC-004: What can't be used is refused
 
-**Given** each row of the design's table of errors, from a refused login to tables of a newer Team Mind
+**Given** each row of the design's table of errors from a refused login on, a server without encryption included
 **When** the store opens such a database
 **Then** the error says which of these it is and what to do, without waiting
 **And** the database is as it was
@@ -84,9 +85,9 @@
 
 ### AC-008: Look-alike tenants don't both get in
 
-**Given** two programs that add the tenants "Acme" and "acme" at the same moment, while a third saves records
-**When** all are done
-**Then** one of the two is refused, and the third didn't have to wait.
+**Given** two programs that add the tenants "Acme" and "acme" at the same moment, while a third is in the middle of a write to another tenant
+**When** both are done
+**Then** one of the two is refused, and neither waited for the third.
 
 ---
 
@@ -96,4 +97,12 @@
 **When** they run on GitHub's runner
 **Then** the median of the 40 nearest is at most one second, with and without the filter
 **And** all the numbers are in `design.md`
-**And** if it takes longer after the design's steps, the build stops until Devon has decided.
+**And** if it takes longer after the design's two steps, the build stops until Devon has decided.
+
+---
+
+### AC-010: A missing test database is never overlooked
+
+**Given** no Postgres for the tests
+**When** the tests run
+**Then** those that need it fail with one line that says how to start one, and none is skipped.

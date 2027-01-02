@@ -14,8 +14,9 @@
 | AC-004 | A replacement that fails halfway leaves the old version | Edge case |
 | AC-005 | No call reaches another tenant | Business rule |
 | AC-006 | A source with thousands of segments is replaced quickly | Business rule |
-| AC-007 | A document goes with everything below it | Edge case |
-| AC-008 | Records can be embedded anew while others write | Integration |
+| AC-007 | A document goes with everything below it (Postgres only) | Edge case |
+| AC-008 | A document that becomes a record of its own has a score (Postgres only) | Business rule |
+| AC-009 | Records can be embedded anew while others write | Integration |
 
 ---
 
@@ -72,7 +73,7 @@
 
 ---
 
-### AC-007: A document goes with everything below it
+### AC-007: A document goes with everything below it (Postgres only)
 
 **Given** a document whose segments have segments of their own
 **When** it is deleted
@@ -80,7 +81,15 @@
 
 ---
 
-### AC-008: Records can be embedded anew while others write
+### AC-008: A document that becomes a record of its own has a score (Postgres only)
+
+**Given** a document that only holds its segments
+**When** it is saved again as a record with a vector
+**Then** it has the score of a new record, can be rated, and is found by its score.
+
+---
+
+### AC-009: Records can be embedded anew while others write
 
 **Given** a store that is being reindexed
 **When** another program saves and deletes records

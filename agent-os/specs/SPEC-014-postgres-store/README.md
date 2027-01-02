@@ -10,7 +10,13 @@ Team Mind is an **MCP knowledge engine**. Plugins turn sources into **records**,
 
 Today each tenant's records are in a SQLite file of their own. This spec puts one Postgres database in place of all those files, behind the storage interface of SPEC-013, and removes SQLite completely. The `pgvector` extension keeps and compares the vectors.
 
-**For a person, two things change.** Team Mind needs a running Postgres, which `docker compose up -d` starts from a file in the repo. And `--db-path` becomes `--database`, an address in place of a folder. Searching, ingesting, rating and the MCP tools stay as they are.
+**For a person, three things change:**
+
+- Team Mind needs a running Postgres, which `docker compose up -d` starts from a file in the repo.
+- `--db-path` becomes `--database`, an address in place of a folder.
+- A record or a text of more than 10 MB is refused, with a message that says what to do. So is a number that JSON doesn't have.
+
+Otherwise, searching, ingesting, rating and the MCP tools stay as they are.
 
 Nobody has Team Mind installed yet, so no data is moved.
 
@@ -59,13 +65,13 @@ The reasons in full, and what else was turned down, are in [design.md](design.md
    - *Instead:* an installed or hosted Postgres works just as well, but each system needs its own instructions, and on Windows pgvector has to be compiled. Postgres inside Team Mind would need no Docker, but we would have to build, start, stop and upgrade it on every system.
    - *Changing it later* is cheap. Team Mind only needs an address, so this is one file and a page of the README.
 2. **A known password on that local Postgres.** *Recommended.* It only answers programs on the same computer, and a person types nothing.
-   - *The cost:* on a computer that several people use, each of them can read and change the whole knowledge base. They are also administrators of that database server.
+   - *The cost:* on a computer that several people use, each of them can read and change the whole knowledge base. They can also delete it all, or change the password.
    - *Instead:* everyone chooses a password before the first start, and puts it in Team Mind's address too. That is one more step before the first search.
    - *Changing it later* is cheap for us. A person who wants a password of their own later runs one line in the database and sets the address. The README shows both.
 
 **A yes to this spec is also a yes to the four choices below,** which cost more to change once people have data.
 
-**If a search turns out too slow** in the second story, and the steps in the design don't help, Devon decides how to go on, because it changes what this spec promises.
+**If searching turns out too slow,** Devon decides how to go on. A search looks at every record of a tenant, so it takes longer as the tenant grows, and one that names no tenant asks them all in turn. Before anything is built on this, the second story measures it: in a tenant with 100,000 records, half of all searches have to take a second or less. If they don't, and what changes no answer doesn't help, the remaining ways can miss a record now and then. We don't take one of those without asking.
 
 ## Costly to change later
 

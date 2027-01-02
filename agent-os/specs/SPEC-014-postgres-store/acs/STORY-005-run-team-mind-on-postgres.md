@@ -18,8 +18,7 @@
 | AC-008 | Each command gives its connections back | Business rule |
 | AC-009 | Nothing else has changed | Integration |
 | AC-010 | No test reaches a person's database | Validation |
-| AC-011 | A missing test database is never overlooked | Validation |
-| AC-012 | The local database is only for this computer | Validation |
+| AC-011 | The local database is only for this computer | Validation |
 
 ---
 
@@ -61,7 +60,7 @@
 
 ### AC-005: No database answers
 
-**Given** an address where nothing answers
+**Given** a port of this computer that nobody listens on
 **When** a command runs
 **Then** the reason is printed within 2 seconds
 **And** the command ends after about 20 seconds with exit code 1 and no traceback
@@ -110,15 +109,7 @@
 
 ---
 
-### AC-011: A missing test database is never overlooked
-
-**Given** no Postgres for the tests
-**When** the tests run
-**Then** those that need it fail with one line that says how to start one, and none is skipped.
-
----
-
-### AC-012: The local database is only for this computer
+### AC-011: The local database is only for this computer
 
 **Given** `compose.yaml`
 **When** it is read by a test

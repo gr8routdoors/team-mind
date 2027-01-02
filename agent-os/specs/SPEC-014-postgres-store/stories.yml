@@ -19,7 +19,7 @@ stories:
   STORY-002:
     name: Open a Postgres database
     description: >
-      The checks have a Postgres. Team Mind reads an address, connects, makes
+      The checks and local tests have a Postgres. Team Mind reads an address, connects, makes
       its tables, and keeps tenants and added plugins. The speed of a search
       over 100,000 records is measured before anything is built on it.
     status: failing

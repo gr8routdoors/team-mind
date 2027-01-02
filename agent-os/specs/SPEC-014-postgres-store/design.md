@@ -69,7 +69,7 @@ They are in a Postgres schema named `team_mind`, so that they stay apart from an
 - `(tenant, uri_hash, plugin, record_type)` is unique. So no tenant has two records under one key, whatever two programs do at once. The same index finds everything under a URI.
 - `(tenant, parent_id)` has an index, for reading and deleting a document's segments.
 
-**For speed,** the vectors are in a table of their own, stored uncompressed (`STORAGE PLAIN`), as pgvector's README suggests. A search then reads vectors and short rows, and never the large metadata of records that it won't return.
+**For speed,** the vectors are in a table of their own, stored uncompressed (`STORAGE PLAIN`), as pgvector's README suggests. Metadata of more than about 2 kB is kept apart by Postgres itself. So a search doesn't read the large metadata of records that it won't return.
 
 **Two things that SQLite did by itself:**
 
@@ -123,7 +123,7 @@ Postgres compares the vector with every record of the tenant that passes the fil
 - **The median has to be at most one second, in both cases.**
 - Also written down, without a limit: the first run, the slowest run, the 4,096 nearest, a search right after the records were stored, one with a single processor core, and one over both large tenants.
 
-If it takes longer, these are tried in order: more processor cores than Postgres uses by itself, vectors with half the precision, then an HNSW index with the comparison above as its fallback. **If none is enough, the build stops and Devon decides,** because it changes what this spec promises. The numbers go into this document.
+If it takes longer, two things are tried that change no answer: more processor cores than Postgres uses by itself, and a table of its own for the metadata. **If that isn't enough, the build stops and Devon decides,** because every further step changes what this spec promises. Vectors with half the precision can swap records that are almost equally near. An HNSW index can miss one, and the comparison behind it only notices when too few come back. Or the limit of one second is raised. The numbers go into this document.
 
 **One setting matters for speed.** Postgres keeps one plan for a query that it has seen five times, and that plan fits an average tenant. For a large one among many small ones it took twice as long (*tried*). So each connection asks for a new plan every time (`plan_cache_mode = force_custom_plan`).
 
@@ -157,10 +157,11 @@ Both are in `storage/json_text.py`, which turns metadata into JSON for whichever
 
 **NaN and infinity are refused.** JSON has no form for them, and Postgres refuses them in both types (*tried*). The interface says already what happens then: a `TypeError`, and nothing has changed. Python's own JSON code writes them anyway unless told not to, so today they slip through. `submit_structured` reports such a record by itself and stores the others. Anything else that Python can't write as JSON is a `TypeError` as well, such as a number with thousands of digits or a list that contains itself.
 
-**A record takes at most 10 MB.** That is 10,000,000 bytes of metadata, counted as Python's ordinary JSON text in UTF-8, without escapes for letters outside English. A sent text is stored by itself and may take as much again. Anything larger is a `RecordTooLargeError` that names the size and the limit.
+**A record takes at most 10 MB.** That is 10,000,000 bytes of metadata, counted as Python's ordinary JSON text in UTF-8, without escapes for letters outside English. A sent text is stored by itself and may take as much again, counted as its own bytes in UTF-8. Anything larger is a `RecordTooLargeError` that names the size and the limit.
 
 - *Why a limit:* Postgres could take more, up to 1 GB in a field. But MongoDB stops at 16 MB for a document, and a record that only one store can hold would be stuck there.
-- *Only the record at hand fails.* A batch goes on, and a source keeps its old version. When a sent text is too large, the answer says so for its URI, and the records that the plugin made from it stay.
+- *Only the record at hand fails.* A batch goes on, and a source keeps its old version.
+- *A text that is sent in* goes along with each record that a plugin makes from it, so it would stop them all. Its size is checked before any plugin starts. One that is too large is refused for its URI alone, with the reason, and nothing of it is stored. That also goes for a text that a plugin would have stored in small segments, which works today.
 - *What to do about it:* a plugin can store a large document as segments, or store a pointer to it. A person whose text is too large can save it as a file and ingest that. The error says so.
 
 **For the next milestone:** Postgres's keyword index takes at most 1 MB of words for one record. So a long document has to be indexed by its segments, or in parts.
@@ -173,13 +174,14 @@ Every write is one transaction. Its first statement locks the tenant's row, and 
 SELECT vectors_version FROM tenants WHERE tenant = %s FOR NO KEY UPDATE
 ```
 
-So two writes to one tenant take turns, and each one sees what the last one left. That needs `READ COMMITTED`, which every write asks for by name: with a stricter setting, a write that waited would go on with what it saw before (*tried*). Writes to different tenants don't meet. Reading never waits. This is what SQLite does today with a file, and it is why these rules can carry over as they are:
+So two writes to one tenant take turns, and each one sees what the last one left. That needs `READ COMMITTED`, which every write asks for by name: with a stricter setting, a write that waited would go on with what it saw before (*tried*). Writes to different tenants don't meet. Reading never waits. This is what SQLite does today with a file, and it is why most of its rules can carry over as they are:
 
 - **A source** is replaced only if its revision is still the one that the caller saw. The check comes after the lock, so nothing can slip in between.
-- **Scores** come from `scoring.score_after`, called between reading and writing the row. A document that becomes a record of its own gets the score of a new record.
+- **Scores** come from `scoring.score_after`, called between reading and writing the row.
 - **Sent texts** follow the rules in `sqlite/sent_texts.py`. The text stays with the plugin's oldest document under the URI, moves when that one goes, and isn't kept where the plugin has a `local_payload`. Only the place is different: a table in place of a reserved name in the metadata. `keep_sent_text` looks first, and takes no lock if there is nothing to change.
 - **The version of the vectors** is read with the lock. A tenant without any vectors counts as up to date, and its first one marks it with the current version.
-- **Deleting a document** deletes its segments, theirs, and so on, in one statement, and returns how many records went.
+
+**Two rules are new.** Deleting a document deletes its segments, theirs, and so on, in one statement, and returns how many records went. SQLite stops after the first level, and leaves the rest without a document. And a document that becomes a record of its own gets the score of a new record. In SQLite it has none, so it can't be rated or found by its score.
 
 A source with thousands of segments is written in a few large statements, not one for each segment.
 
@@ -248,7 +250,8 @@ One case needs care: if a password has a `/` or `@` in it that isn't escaped, Po
 
 1. **Connect.** If that fails, ask the server whether it takes connections at all (`PQping`).
    - *It does:* the login, the database's name or something else is wrong, and waiting won't help. Stop at once with the reason.
-   - *It doesn't:* print the reason right away, and ask again for up to 20 seconds. After a computer starts, Docker may take longer than the AI client. Claude Code gives a server 30 seconds to start, unless told otherwise, so the reason comes before the client gives up.
+   - *No answer, but there is one if we ask without encryption:* the encryption is the problem. Stop at once as well. `PQping` alone can't tell this from a server that isn't there (*tried*).
+   - *No answer either way:* print the reason right away, and ask again for up to 20 seconds. After a computer starts, Docker may take longer than the AI client. Claude Code gives a server 30 seconds to start, unless told otherwise, so the reason comes before the client gives up.
 2. **Check** that Postgres is 16 or later and that the database stores text as UTF-8.
 3. **Look at the version of the tables.** If it is the current one, that is all, and nothing was locked. If it is from a newer Team Mind, stop, so that an older one can't damage it.
 4. **Otherwise set up,** in one transaction. It takes a lock first and looks at the version again, in case another program was quicker. Then it switches pgvector on, checks that it is 0.8 or later, and makes the schema, the tables and the tenant "default". Each later version of the tables adds a step.
@@ -264,6 +267,7 @@ Each message says what was wrong, which database it was, and what to do. No trac
 | The login is refused | Check the user, and the three places for the password | 1 |
 | The database doesn't exist | The command that makes it | 1 |
 | The server offers no encryption | Set `sslmode` in the address, if the network can be trusted | 1 |
+| The server's certificate can't be checked | Give the service's own file as `sslrootcert` | 1 |
 | The user may not make the tables | The line that an administrator runs | 1 |
 | pgvector isn't installed | How to get it | 1 |
 | pgvector isn't switched on, and the user may not do it | `CREATE EXTENSION vector;`, run by an administrator | 1 |
@@ -349,7 +353,7 @@ pgvector's own Python package isn't needed. Vectors are written as text and cast
 
 The command line and server tests use a fresh, empty database, because creating the tables is part of what they prove.
 
-**While the Postgres store grows,** a method that isn't written yet raises `NotImplementedError`, and a shared test that hits one counts as expected to fail. STORY-004 removes that rule. So no list of tests has to be kept.
+**While the Postgres store grows,** a method that isn't written yet raises an error made only for that, and a shared test that ends with it counts as expected to fail. STORY-004 removes the error and that rule.
 
 Which test goes, and what takes its place, is in [replaced-tests.md](replaced-tests.md).
 
@@ -390,10 +394,10 @@ Each step is one or more pull requests. Each leaves `main` working and its tests
 | # | Story | Pull requests |
 |---|-------|---------------|
 | 1 | STORY-001 | `json_text.py` with its two rules, and the rule for faded scores, for the SQLite store, with shared tests |
-| 2 | STORY-002 | psycopg and the Postgres service in the checks · address, connection and setup · tenants and plugins · **the speed of a search, measured** |
+| 2 | STORY-002 | psycopg, the Postgres service in the checks, and `compose.yaml` with the test database · address, connection and setup · tenants and plugins · **the speed of a search, measured** |
 | 3 | STORY-003 | Save, read and delete · both searches · feedback |
 | 4 | STORY-004 | Replace a source · sent texts · upkeep of the vectors. All shared tests pass on both stores. |
-| 5 | STORY-005 | The other tests stop depending on SQLite's tables (restructures) · the command line, `compose.yaml` and the README move to Postgres (changes behavior) |
+| 5 | STORY-005 | The other tests stop depending on SQLite's tables (restructures) · the command line and the README move to Postgres, and `compose.yaml` gets a person's database (changes behavior) |
 | 6 | STORY-006 | SQLite goes · `StoredSource` loses its list |
 | 7 | STORY-007 | The remaining documents and decision records |
 

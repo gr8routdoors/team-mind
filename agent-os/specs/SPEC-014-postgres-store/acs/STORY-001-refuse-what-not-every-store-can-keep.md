@@ -59,8 +59,8 @@
 
 **Given** three records for `submit_structured`, the second with NaN and the third too large, and then three texts for an ingestion, the second too large
 **When** they are sent in
-**Then** the others are stored
-**And** the answer says for each refused one why.
+**Then** the others are stored, and nothing of the refused ones
+**And** the answer says for each of them why.
 
 ---
 

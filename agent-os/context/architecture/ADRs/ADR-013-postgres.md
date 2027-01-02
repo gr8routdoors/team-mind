@@ -29,7 +29,7 @@ Nobody has installed Team Mind yet, so nothing has to be moved.
 
 - **A database, schema or partition for each tenant.** Every change to the tables would run once for each tenant, and adding one would need more rights. Nothing in return is needed today.
 - **Postgres's row-level security.** It doesn't hold for administrators of the database server, and the local user is one. It fits once tenants have users of their own (Phase 4).
-- **An approximate index (HNSW) from the start.** It finds most of the nearest vectors without looking at all of them, and filters afterwards. pgvector goes on looking when too few are left, but stops after 20,000 rows unless told otherwise. So a search could still come up short, and needs the comparison behind it anyway. Tenants would also share one index. It is among the steps to try if the measured speed isn't enough.
+- **An approximate index (HNSW) from the start.** It finds most of the nearest vectors without looking at all of them, and filters afterwards. pgvector goes on looking when too few are left, but stops after 20,000 rows unless told otherwise. So a search could still come up short, and needs the comparison behind it anyway. Tenants would also share one index. It is one of the choices that Devon has if the measured speed isn't enough.
 - **Keeping SQLite for small use.** Two databases would each have their own keyword and sound search, which are to behave the same.
 - **Shipping Postgres with Team Mind.** Team Mind would have to build pgvector for every system, and to start, stop and upgrade a server.
 
