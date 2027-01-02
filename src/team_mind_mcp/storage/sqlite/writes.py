@@ -33,9 +33,9 @@ def add_document(
             record_type,
             None if metadata is None else json.dumps(metadata),
             envelope.content_hash,
-            envelope.plugin_version,
-            envelope.semantic_type,
-            envelope.media_type,
+            envelope.plugin_version or "0.0.0",
+            envelope.semantic_type or "",
+            envelope.media_type or "",
             envelope.parent_id,
         ),
     ).fetchone()

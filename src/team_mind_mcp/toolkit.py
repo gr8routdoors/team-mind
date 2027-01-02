@@ -16,7 +16,7 @@ from team_mind_mcp.embedding import content_hash, embed_text
 from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.plugins import IngestionContext, RecordTypeSpec
 from team_mind_mcp.reliability import require_reliability
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordDraft, RecordKey, StorageAdapter
 
 
 class RecordValidationError(ValueError):
@@ -105,6 +105,50 @@ def _resolve_existing_doc_id(
     return matching_ids[0] if matching_ids else None
 
 
+def prepare_record(
+    key: RecordKey,
+    payload: JsonObject,
+    spec: RecordTypeSpec,
+    *,
+    reliability_hint: float | None = None,
+    semantic_type: str | None = None,
+    media_type: str | None = None,
+    plugin_version: str | None = None,
+) -> RecordDraft:
+    """Make a payload ready to be stored, except for its vector, which takes longer.
+
+    A record starts with the reliability that its sender gives it, or else with that of
+    its type, or else with 0. What is None below that stays as it is in a record that is
+    stored already.
+
+    Raises:
+        RecordValidationError: The payload doesn't fit the schema of its type.
+        ValueError: The reliability isn't between 0 and 1.
+    """
+    errors = validate_record(payload, spec.schema)
+    if errors:
+        raise RecordValidationError(key.record_type, errors)
+
+    starting_score = 0.0
+    if reliability_hint is not None:
+        starting_score = require_reliability(reliability_hint, "reliability_hint")
+    elif spec.default_reliability is not None:
+        starting_score = require_reliability(
+            spec.default_reliability, "default_reliability"
+        )
+
+    return RecordDraft(
+        key=key,
+        metadata=payload,
+        content_hash=content_hash(canonical_json(payload)),
+        plugin_version=plugin_version,
+        semantic_type=semantic_type,
+        media_type=media_type,
+        starting_score=starting_score,
+        half_life_days=spec.decay_half_life_days,
+    )
+
+
 def write_record(
     storage: StorageAdapter | None,
     record_type: str,
@@ -152,10 +196,13 @@ def write_record(
     ``storage`` is None in a pipeline that was built without one. Then there is
     nowhere to write to, and that raises :class:`RuntimeError`.
     """
-    # 1. VALIDATION — always, before any write.
-    errors = validate_record(payload, spec.schema)
-    if errors:
-        raise RecordValidationError(record_type, errors)
+    # 1, 3 and 4: before any write, and before the embedding, which takes a while.
+    draft = prepare_record(
+        RecordKey(uri, spec.plugin, record_type),
+        payload,
+        spec,
+        reliability_hint=reliability_hint,
+    )
 
     # 2. Embedding (optional, driven by the declared embed_source).
     text = text_to_embed(payload, spec)
@@ -163,19 +210,6 @@ def write_record(
         vector = None
     elif vector is None:
         vector = embed_text(text)
-
-    # 3. content_hash over the payload.
-    payload_hash = content_hash(canonical_json(payload))
-
-    # 4. Reliability seeding ladder (SPEC-007).
-    if reliability_hint is not None:
-        initial_score = require_reliability(reliability_hint, "reliability_hint")
-    elif spec.default_reliability is not None:
-        initial_score = require_reliability(
-            spec.default_reliability, "default_reliability"
-        )
-    else:
-        initial_score = 0.0
 
     # 5. Idempotency — update in place when a prior doc exists, else insert.
     if storage is None:
@@ -191,7 +225,7 @@ def write_record(
                     existing_id,
                     payload,
                     vector,
-                    content_hash=payload_hash,
+                    content_hash=draft.content_hash,
                     plugin_version=plugin_version,
                     semantic_type=semantic_type,
                     media_type=media_type,
@@ -201,7 +235,7 @@ def write_record(
                 storage.update_metadata(
                     existing_id,
                     payload,
-                    content_hash=payload_hash,
+                    content_hash=draft.content_hash,
                     plugin_version=plugin_version,
                     semantic_type=semantic_type,
                     media_type=media_type,
@@ -221,11 +255,11 @@ def write_record(
             record_type=record_type,
             parent_id=parent_id,
             decay_half_life_days=spec.decay_half_life_days,
-            content_hash=payload_hash,
+            content_hash=draft.content_hash,
             plugin_version=plugin_version or "0.0.0",
             semantic_type=semantic_type or "",
             media_type=media_type or "",
-            initial_score=initial_score,
+            initial_score=draft.starting_score,
         )
     return storage.save_metadata_record(
         uri,
@@ -234,9 +268,9 @@ def write_record(
         record_type=record_type,
         parent_id=parent_id,
         decay_half_life_days=spec.decay_half_life_days,
-        content_hash=payload_hash,
+        content_hash=draft.content_hash,
         plugin_version=plugin_version or "0.0.0",
         semantic_type=semantic_type or "",
         media_type=media_type or "",
-        initial_score=initial_score,
+        initial_score=draft.starting_score,
     )

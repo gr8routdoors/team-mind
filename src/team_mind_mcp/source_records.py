@@ -26,14 +26,24 @@ from team_mind_mcp.plugins import (
     RecordTypeSpec,
 )
 from team_mind_mcp.revisions import Piece, match_pieces
-from team_mind_mcp.storage import SegmentFeedback, StorageAdapter, StoredVersion
-from team_mind_mcp.storage.errors import SourceChangedError
+from team_mind_mcp.storage import (
+    DocumentDraft,
+    RecordDraft,
+    RecordKey,
+    SegmentDraft,
+    SentText,
+    SourceChangedError,
+    SourceDraft,
+    StorageAdapter,
+    StoredSegment,
+    StoredSource,
+)
 from team_mind_mcp.toolkit import (
     RecordValidationError,
     canonical_json,
+    prepare_record,
     text_to_embed,
     validate_record,
-    write_record,
 )
 
 logger = logging.getLogger(__name__)
@@ -193,13 +203,13 @@ class _SourceWriter:
             uri = waiting.popleft()
             try:
                 # Look first, so that what others store from here on is noticed.
-                versions = self._versions_of(uri)
+                old = await self._storage.find_source(self._key_of(uri))
                 text = await self._text_of(uri)
             except Exception as error:
                 failures[uri] = f"it could not be read: {error}"
                 continue
             try:
-                records = await self._replace(uri, text, versions)
+                records = await self._replace(old, uri, text)
             except SourceChangedError:
                 times_overtaken[uri] += 1
                 if times_overtaken[uri] < _MOST_TIMES_OVERTAKEN:
@@ -215,13 +225,10 @@ class _SourceWriter:
             else:
                 if records:
                     stored.add(uri, records)
-                    await self._storage.let_others_write()
         return stored
 
-    def _versions_of(self, uri: str) -> list[StoredVersion]:
-        return self._storage.lookup_existing_docs(
-            uri, self._processor.name, self._document_type
-        )
+    def _key_of(self, uri: str) -> RecordKey:
+        return RecordKey(uri, self._processor.name, self._document_type)
 
     async def _text_of(self, uri: str) -> str:
         """Return the text that was sent in, or read the source if there is none."""
@@ -230,14 +237,14 @@ class _SourceWriter:
         return await self._read(uri)
 
     async def _replace(
-        self, uri: str, text: str, versions: list[StoredVersion]
+        self, old: StoredSource, uri: str, text: str
     ) -> list[tuple[str, int]]:
         """Put a text in place of the earlier versions of its source.
 
         Args:
+            old: What was stored for the source before its text was read.
             uri: The source.
             text: Its text now.
-            versions: What was stored for it before the text was read.
 
         Returns:
             The type and the id of each new record, or nothing if this version was
@@ -248,44 +255,44 @@ class _SourceWriter:
                 may be newer than what was read here.
         """
         source_hash = content_hash(text)
-        if self._is_stored(uri, source_hash):
+        if self._is_version_of(old, source_hash):
             return []
         source = self._parse(uri, text)
-        self._check_document(source)
-        vectors = await self._embed(source.segments)
+        document = self._draft_document(uri, source.payload, source_hash)
+        records = await self._draft_records(uri, source.segments)
 
-        # Until the new version is stored as a whole, the old one stays.
-        with self._storage.transaction():
-            if self._is_stored(uri, source_hash):
-                return []
-            was_sent_in = uri in self._bundle.contents
-            if not was_sent_in and self._versions_of(uri) != versions:
-                raise SourceChangedError(uri)
-
-            of_source = (uri, self._processor.name, self._document_type)
-            old_segments = self._storage.read_segment_feedback(*of_source)
-            self._storage.delete_by_uri(*of_source)
-            document_id = self._add_document(uri, source, source_hash)
-            segment_ids = self._add_segments(uri, document_id, source.segments, vectors)
-            self._hand_over_feedback(old_segments, source.segments, segment_ids)
-            if not was_sent_in:
-                # The pipeline does this too, but only after the last source.
-                self._storage.keep_sent_text(
-                    uri, self._processor.name, None, outdated={}
+        was_sent_in = uri in self._bundle.contents
+        # The pipeline drops the old text of a source that was read too, but only after
+        # the last source. What was sent in is for the pipeline to keep.
+        sent = None if was_sent_in else SentText(None, replaces={})
+        while True:
+            segments = self._find_predecessors(old.segments, records)
+            draft = SourceDraft(document, segments, sent)
+            try:
+                saved = await self._storage.replace_source(
+                    draft, replacing=old.revision
                 )
+                break
+            except SourceChangedError:
+                old = await self._storage.find_source(document.key)
+                if self._is_version_of(old, source_hash):
+                    return []
+                if not was_sent_in:
+                    raise
+                # Nothing is newer than a text that was sent in, so try again.
 
-        segment_types = [segment.record_type for segment in source.segments]
+        record_types = [record.key.record_type for record in records]
         return [
-            (self._document_type, document_id),
-            *zip(segment_types, segment_ids, strict=True),
+            (self._document_type, saved.document_id),
+            *zip(record_types, saved.segment_ids, strict=True),
         ]
 
-    def _is_stored(self, uri: str, source_hash: str) -> bool:
+    def _is_version_of(self, stored: StoredSource, source_hash: str) -> bool:
         """Whether this version of a source is stored, by this version of the plugin."""
         return any(
             version.content_hash == source_hash
             and version.plugin_version == self._processor.version
-            for version in self._versions_of(uri)
+            for version in stored.versions
         )
 
     def _spec_of(self, record_type: str) -> RecordTypeSpec:
@@ -296,16 +303,37 @@ class _SourceWriter:
             )
         return self._specs[record_type]
 
-    def _check_document(self, source: ParsedSource) -> None:
-        schema = self._spec_of(self._document_type).schema
-        errors = validate_record(source.payload, schema)
+    def _draft_document(
+        self, uri: str, payload: JsonObject, source_hash: str
+    ) -> DocumentDraft:
+        errors = validate_record(payload, self._spec_of(self._document_type).schema)
         if errors:
             raise RecordValidationError(self._document_type, errors)
+        return DocumentDraft(
+            key=self._key_of(uri),
+            metadata=payload,
+            content_hash=source_hash,
+            plugin_version=self._processor.version,
+            semantic_type=self._semantic_type,
+            media_type=self._media_type_of(uri),
+        )
 
-    async def _embed(
-        self, segments: Sequence[ParsedSegment]
-    ) -> list[list[float] | None]:
-        """Return the vector of each segment, or None for one without a text."""
+    async def _draft_records(
+        self, uri: str, segments: Sequence[ParsedSegment]
+    ) -> list[RecordDraft]:
+        """Make a source's segments ready to be stored, with their vectors."""
+        records = [
+            prepare_record(
+                RecordKey(segment.uri, self._processor.name, segment.record_type),
+                segment.payload,
+                self._spec_of(segment.record_type),
+                reliability_hint=self._bundle.reliability_hint,
+                plugin_version=self._processor.version,
+                semantic_type=self._semantic_type,
+                media_type=self._media_type_of(uri),
+            )
+            for segment in segments
+        ]
         texts = [
             text_to_embed(segment.payload, self._spec_of(segment.record_type))
             for segment in segments
@@ -313,43 +341,9 @@ class _SourceWriter:
         vectors = iter(
             await embed_in_background([text for text in texts if text is not None])
         )
-        return [None if text is None else next(vectors) for text in texts]
-
-    def _add_document(self, uri: str, source: ParsedSource, source_hash: str) -> int:
-        # Without a vector and a score, so write_record is not for it.
-        return self._storage.save_parent(
-            uri=uri,
-            plugin=self._processor.name,
-            record_type=self._document_type,
-            metadata=source.payload,
-            content_hash=source_hash,
-            plugin_version=self._processor.version,
-            semantic_type=self._semantic_type,
-            media_type=self._media_type_of(uri),
-        )
-
-    def _add_segments(
-        self,
-        uri: str,
-        document_id: int,
-        segments: Sequence[ParsedSegment],
-        vectors: Sequence[list[float] | None],
-    ) -> list[int]:
         return [
-            write_record(
-                self._storage,
-                segment.record_type,
-                segment.payload,
-                segment.uri,
-                spec=self._spec_of(segment.record_type),
-                reliability_hint=self._bundle.reliability_hint,
-                parent_id=document_id,
-                semantic_type=self._semantic_type,
-                media_type=self._media_type_of(uri),
-                plugin_version=self._processor.version,
-                vector=vector,
-            )
-            for segment, vector in zip(segments, vectors, strict=True)
+            record if text is None else replace(record, vector=next(vectors))
+            for record, text in zip(records, texts, strict=True)
         ]
 
     @property
@@ -360,23 +354,18 @@ class _SourceWriter:
         """Return what the sender says it is, or else what the URI's extension says."""
         return self._bundle.declared_media_types.get(uri) or get_media_type(uri)
 
-    def _hand_over_feedback(
-        self,
-        old: Sequence[SegmentFeedback],
-        new: Sequence[ParsedSegment],
-        new_ids: Sequence[int],
-    ) -> None:
-        """Give each new segment the feedback on the old one that it was."""
-        if not any(segment["feedback"] for segment in old):
-            return
+    def _find_predecessors(
+        self, old: Sequence[StoredSegment], new: Sequence[RecordDraft]
+    ) -> list[SegmentDraft]:
+        """Tell for each new segment which old one it was, to take over its feedback."""
         matches = match_pieces(
-            [self._piece_of(each["record_type"], each["metadata"]) for each in old],
-            [self._piece_of(segment.record_type, segment.payload) for segment in new],
+            [self._piece_of(each.record_type, each.metadata) for each in old],
+            [self._piece_of(each.key.record_type, each.metadata) for each in new],
         )
-        for segment_id, match in zip(new_ids, matches, strict=True):
-            feedback = None if match is None else old[match]["feedback"]
-            if feedback:
-                self._storage.restore_feedback(segment_id, feedback)
+        return [
+            SegmentDraft(record, takes_over=None if match is None else old[match].id)
+            for record, match in zip(new, matches, strict=True)
+        ]
 
     def _piece_of(self, record_type: str, payload: JsonObject) -> Piece:
         """Return what a segment is recognized by: its text, or else all of it."""

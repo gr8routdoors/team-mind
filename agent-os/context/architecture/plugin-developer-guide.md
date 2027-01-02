@@ -1214,7 +1214,7 @@ graph TD
 ```
 
 - **Parent document**: Has a URI, record type, and metadata. No vector embedding — it is not searchable in KNN. No `doc_weights` row — its score is derived from its children's aggregate.
-- **Segments (children)**: Each has its own URI, vector embedding, and weight. These are the units of retrieval and rating. `parent_id` links them back to the parent.
+- **Segments (children)**: Each has its own URI, vector embedding, and weight. A source in which two segments of one type have the same URI is refused. These are the units of retrieval and rating. `parent_id` links them back to the parent.
 
 ### Storing sources with segments
 

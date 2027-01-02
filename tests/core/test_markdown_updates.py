@@ -20,7 +20,14 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
+from team_mind_mcp.storage import (
+    SENT_TEXT,
+    Revision,
+    SavedSource,
+    SourceDraft,
+    StorageAdapter,
+)
+from team_mind_mcp.storage.sqlite import writes
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 NOTE = "note://1"
@@ -104,21 +111,18 @@ async def test_a_newer_text_waits_for_the_older_one(
 # --- Storing fails ---
 
 
-def fail_at(
-    monkeypatch: pytest.MonkeyPatch,
-    storage: StorageAdapter,
-    uri: str,
-    failure: BaseException,
-) -> None:
+def fail_at(monkeypatch: pytest.MonkeyPatch, uri: str, failure: BaseException) -> None:
     """Let the storage fail when a record with this URI is saved."""
-    save_payload = storage.save_payload
+    add_document = writes.add_document
 
-    def save_or_fail(uri_to_save: str, *args: Any, **options: Any) -> int:
-        if uri_to_save == uri:
+    def add_or_fail(
+        connection: sqlite3.Connection, uri_to_add: str, *args: Any, **options: Any
+    ) -> int:
+        if uri_to_add == uri:
             raise failure
-        return save_payload(uri_to_save, *args, **options)
+        return add_document(connection, uri_to_add, *args, **options)
 
-    monkeypatch.setattr(storage, "save_payload", save_or_fail)
+    monkeypatch.setattr(writes, "add_document", add_or_fail)
 
 
 async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
@@ -136,7 +140,7 @@ async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     # When both are ingested, and the disk is full at the second chunk of the first
     with monkeypatch.context() as full_disk:
         error = sqlite3.OperationalError("disk is full")
-        fail_at(full_disk, storage, f"{uri}#chunk-1", error)
+        fail_at(full_disk, f"{uri}#chunk-1", error)
         bundle = await ingest(pipeline, uri, new_uri)
 
     # Then the failure is named, the old version is whole, and the new page is stored
@@ -165,7 +169,7 @@ async def test_an_interruption_leaves_the_old_version(
     # directly, since an interruption of a pipeline would also stop the test.
     bundle = IngestionBundle(uris=[uri], storage=storage)
     with monkeypatch.context() as stop:
-        fail_at(stop, storage, f"{uri}#chunk-1", KeyboardInterrupt())
+        fail_at(stop, f"{uri}#chunk-1", KeyboardInterrupt())
         with pytest.raises(KeyboardInterrupt):
             await markdown.process_bundle(bundle)
 
@@ -186,7 +190,7 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
     # Given a text that was sent in, and a disk that is full by now
     await ingest(pipeline, sent={NOTE: "Old."})
     error = sqlite3.OperationalError("disk is full")
-    fail_at(monkeypatch, storage, f"{NOTE}#chunk-0", error)
+    fail_at(monkeypatch, f"{NOTE}#chunk-0", error)
 
     # When a new version is sent in
     bundle = await ingest(pipeline, sent={NOTE: "New."})
@@ -225,11 +229,13 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given another program that stores the same text just before this one does
-    begin = storage.transaction
+    replace_source = storage.replace_source
     its_records: list[int] = []
 
-    def begin_too_late() -> object:
-        monkeypatch.setattr(storage, "transaction", begin)
+    async def replace_too_late(
+        source: SourceDraft, *, replacing: Revision
+    ) -> SavedSource:
+        monkeypatch.setattr(storage, "replace_source", replace_source)
         its_records.append(
             save_parent(
                 other_tenants.get_adapter("default"),
@@ -240,9 +246,9 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
                 plugin_version=markdown.version,
             )
         )
-        return begin()
+        return await storage.replace_source(source, replacing=replacing)
 
-    monkeypatch.setattr(storage, "transaction", begin_too_late)
+    monkeypatch.setattr(storage, "replace_source", replace_too_late)
 
     # When it is ingested
     bundle = await ingest(pipeline, sent={NOTE: "Same."})

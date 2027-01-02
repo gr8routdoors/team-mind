@@ -11,10 +11,15 @@ from team_mind_mcp.storage.records import (
     FeedbackEntry,
     NearRecord,
     RatedRecord,
+    RecordKey,
     RecordScore,
     RecordType,
+    Revision,
+    SavedSource,
     SearchFilters,
+    SourceDraft,
     StoredRecord,
+    StoredSource,
     StoredVersion,
     Vector,
 )
@@ -28,6 +33,33 @@ class RecordStore(ABC):
 
     Each call is awaited, and may let other work run.
     """
+
+    # --- Saving and deleting ---
+
+    @abstractmethod
+    async def find_source(self, key: RecordKey) -> StoredSource:
+        """Tell what is stored under a key, which may be nothing."""
+
+    @abstractmethod
+    async def replace_source(
+        self, source: SourceDraft, *, replacing: Revision
+    ) -> SavedSource:
+        """Put a document with its segments in place of everything under its key.
+
+        That happens as a whole or not at all. A segment that takes over an old one
+        gets the feedback on it: the score, the count of ratings, whether it is hidden,
+        and its entries in the log. If the old one was never rated or hidden, the new
+        one starts with its own score.
+
+        Args:
+            source: The document and its segments. A segment whose key is that of a
+                record of another document takes that record over.
+            replacing: What :meth:`find_source` told when the source was prepared.
+
+        Raises:
+            SourceChangedError: Something else has been stored or deleted under the key
+                since then.
+        """
 
     # --- Reading ---
 

@@ -1,13 +1,21 @@
 """What goes into a store, and what comes out of it."""
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple, TypeAlias, TypedDict
+from typing import NamedTuple, NewType, TypeAlias
 
 from team_mind_mcp.json_types import JsonObject
 
 # The numbers that stand for what a text means.
 Vector: TypeAlias = Sequence[float]
+
+# Tells a record from all others of its tenant. It is never used again.
+RecordId: TypeAlias = int
+
+# Changes whenever something else is stored or deleted under a key. Only the store
+# knows what it means.
+Revision = NewType("Revision", str)
 
 # The metadata key for a text that was sent in with its document. Reserved for
 # the pipeline; a plugin that keeps a text itself uses ``local_payload``.
@@ -53,6 +61,97 @@ class Envelope:
     parent_id: int | None = None
 
 
+@dataclass(frozen=True)
+class RecordKey:
+    """What a new version of a record has in common with the old one."""
+
+    uri: str
+    plugin: str
+    record_type: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class DocumentDraft:
+    """A document that only holds its segments, ready to be stored.
+
+    It has no vector and no score, so no search finds it.
+    """
+
+    key: RecordKey
+    metadata: JsonObject
+    content_hash: str
+    plugin_version: str | None = None
+    semantic_type: str | None = None
+    media_type: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordDraft(DocumentDraft):
+    """A record that is ready to be stored.
+
+    Without a vector it is only found by its metadata and its score. The score halves
+    with every half-life, and doesn't fade if there is none.
+    """
+
+    vector: Vector | None = None
+    starting_score: float = 0.0
+    half_life_days: float | None = None
+
+
+@dataclass(frozen=True)
+class SegmentDraft:
+    """A part of a document that is found and rated by itself, ready to be stored.
+
+    ``takes_over`` is the old segment that it is a new version of, if there is one.
+    """
+
+    record: RecordDraft
+    takes_over: RecordId | None = None
+
+
+@dataclass(frozen=True)
+class SentText:
+    """What a write says about the text that was sent in for its source.
+
+    ``text`` is the one to keep from now on, or None if the source was read. What other
+    plugins keep of an earlier text goes too, if it is the one in ``replaces``, which
+    has them by plugin.
+    """
+
+    text: str | None
+    replaces: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class SourceDraft:
+    """A document and its segments, in order, ready to be stored.
+
+    Raises:
+        ValueError: Two of the segments have the same key.
+    """
+
+    document: DocumentDraft
+    segments: Sequence[SegmentDraft]
+    sent: SentText | None = None
+
+    def __post_init__(self) -> None:
+        keys = Counter(segment.record.key for segment in self.segments)
+        for key, count in keys.items():
+            if count > 1:
+                raise ValueError(
+                    f"{count} segments of type '{key.record_type}' have the same "
+                    f"URI '{key.uri}'"
+                )
+
+
+@dataclass(frozen=True)
+class SavedSource:
+    """The ids of a document and its segments, in the order of the segments."""
+
+    document_id: RecordId
+    segment_ids: list[RecordId]
+
+
 @dataclass(frozen=True, kw_only=True)
 class StoredVersion:
     """Which version of its source a record was made from, and by what."""
@@ -79,6 +178,26 @@ class StoredRecord:
 
     id: int
     metadata: JsonObject
+
+
+@dataclass(frozen=True, kw_only=True)
+class StoredSegment(StoredRecord):
+    """A segment as its plugin wrote it."""
+
+    record_type: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class StoredSource:
+    """What is stored under a key, for a plugin that may have to replace it.
+
+    Older files can hold more than one version. The segments are those of all of them,
+    in order, and include the hidden ones.
+    """
+
+    revision: Revision
+    versions: list[StoredVersion]
+    segments: list[StoredSegment]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -143,16 +262,6 @@ class RecordScore:
     last_feedback_at: str
 
 
-class RecordFeedback(TypedDict):
-    """What all the feedback on a record came to, for the record that replaces it."""
-
-    doc_id: int
-    usage_score: float
-    signal_count: int
-    tombstoned: bool
-    last_accessed: str | None
-
-
 @dataclass(frozen=True, kw_only=True)
 class FeedbackEntry:
     """One call that rated a record, hid it or showed it again.
@@ -169,14 +278,6 @@ class FeedbackEntry:
     hidden: bool | None
     reason: str | None
     created_at: str
-
-
-class SegmentFeedback(TypedDict):
-    """A segment's content, with its feedback if it was ever rated or hidden."""
-
-    record_type: str
-    metadata: JsonObject
-    feedback: RecordFeedback | None
 
 
 @dataclass(frozen=True, kw_only=True)
