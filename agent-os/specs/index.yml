@@ -113,4 +113,12 @@ specs:
     stories: 7
     stories_complete: 7
 
-# Next spec number: 014
+  SPEC-014:
+    name: Postgres Store
+    slug: postgres-store
+    status: in_design
+    created: 2027-01-02
+    stories: 7
+    stories_complete: 0
+
+# Next spec number: 015

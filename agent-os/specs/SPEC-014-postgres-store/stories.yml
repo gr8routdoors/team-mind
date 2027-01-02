@@ -1,0 +1,76 @@
+# Stories for SPEC-014: Postgres Store
+# Agents may only modify 'status' and 'verified_by' fields.
+# status: failing | passing
+#
+# SQLite stays the store that people get until STORY-005, and both stores pass
+# the shared tests until STORY-006 removes it.
+
+stories:
+  STORY-001:
+    name: Refuse what not every store can keep
+    description: >
+      Metadata becomes JSON in one place for every store. NaN and infinity are
+      refused, and so is a record over 10 MB. The SQLite store follows both
+      rules at once, and the shared tests check them.
+    status: failing
+    verified_by: null
+
+  STORY-002:
+    name: Open a Postgres database
+    description: >
+      The checks have a Postgres. Team Mind reads an address, connects, makes
+      its tables, and keeps tenants and added plugins. The speed of a search
+      over 100,000 records is measured before anything is built on it.
+    status: failing
+    verified_by: null
+
+  STORY-003:
+    name: Save, replace, read and delete records
+    description: >
+      Records, documents with segments, vectors and sent texts are kept in
+      Postgres. Writes to one tenant take turns, and happen whole or not at all.
+    status: failing
+    verified_by: null
+
+  STORY-004:
+    name: Search, rate and look after the vectors
+    description: >
+      Both searches, filters, feedback and the upkeep of vectors work on
+      Postgres, and every shared storage test passes on it.
+    status: failing
+    verified_by: null
+
+  STORY-005:
+    name: Run Team Mind on Postgres
+    description: >
+      --database replaces --db-path. compose.yaml gives a person a Postgres,
+      and a check follows the README to a first search. Every other test runs
+      on Postgres.
+    status: failing
+    verified_by: null
+
+  STORY-006:
+    name: Remove SQLite
+    description: >
+      The SQLite store, its tests, its dependency and its type stubs go, and
+      so does what the interface only needed for older SQLite files.
+    status: failing
+    verified_by: null
+
+  STORY-007:
+    name: Bring the documents up to date
+    description: >
+      The system overview, plugin guide, standards, roadmap and decision
+      records describe Postgres, and ADR-013 is accepted.
+    status: failing
+    verified_by: null
+
+verification:
+  criteria:
+    - Each story's criteria pass, in acs/
+    - The checks pass on GitHub with the oldest and newest Postgres that Team Mind supports
+    - A check follows the README from nothing to a first search
+    - Every test in replaced-tests.md has its successor, or the reason why it needs none
+    - No SQLite code or dependency is left
+  completed: false
+  completed_date: null

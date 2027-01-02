@@ -6,6 +6,8 @@
 **See also:** [ADR-008: Multi-Tenancy & Metadata Search](ADR-008-multi-tenancy-metadata-search.md), [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md)
 
 > **Since SPEC-013:** tenants are still files of their own, but the calls in the examples below have changed. `query_across_tenants` is now `ask_tenants` in `search.py`, and `retrieve_by_vector_similarity` is `find_nearest`. See [ADR-012](ADR-012-storage-interface.md).
+>
+> **Proposed in SPEC-014:** one Postgres database in place of these files. [ADR-013](ADR-013-postgres.md) replaces this decision once it is accepted.
 
 ## Context
 

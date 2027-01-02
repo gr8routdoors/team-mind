@@ -93,14 +93,13 @@
 
 **Decided:** Postgres is the only database for now, and MongoDB isn't built here. Nobody has Team Mind installed yet, so no data has to be moved.
 
-*The detail below is **PROPOSED**, to be confirmed when the spec is shaped:*
+*The detail is **PROPOSED**, in [SPEC-014](../specs/SPEC-014-postgres-store/README.md) and [ADR-013](../context/architecture/ADRs/ADR-013-postgres.md). In short:*
 
-- **Vectors** are stored and searched with the `pgvector` extension, which is installed separately from Postgres.
+- **Tenants share the tables,** and the keys make a link between two of them impossible.
+- **Vectors** are kept with the `pgvector` extension. A search compares all of a tenant's records that pass the filters, as it does today.
 - **SQLite goes completely,** along with the code that upgrades older SQLite databases. The `reindex` command stays, for a change of search model.
-- **To settle in the spec:**
-  - How tenants are kept apart. Today each one has its own SQLite file (ADR-010).
-  - How a person tells Team Mind which Postgres to use, how its password is kept, and what replaces `--db-path`.
-  - How a person gets a Postgres on their own computer, since Team Mind needs no server today, and how the tests get one.
+- **`--database` and an address replace `--db-path`.** The password goes into Postgres's own password file.
+- **`docker compose up -d` starts a Postgres** on a person's own computer. The tests use the same image.
 - **The documents change with it:** the tech stack, the system overview and the decision records that assume SQLite or MongoDB. Until then, this roadmap is the current decision.
 
 - *Done when:*
