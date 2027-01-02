@@ -35,7 +35,7 @@ One set of tests describes all of this, and every store has to pass it.
 
 **Positive**
 
-- A new store is one package and no change elsewhere. The shared tests say when it is done.
+- A new store is one package, and a line or two where the store is chosen and where its tests are listed. The shared tests say when it is done.
 - A plugin that stores a source with segments needs a parser, and no longer a careful order of a dozen calls.
 - The rules of SQLite's files stay in the SQLite store.
 

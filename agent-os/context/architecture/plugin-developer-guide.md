@@ -391,14 +391,14 @@ The `documents` table is shared, but your data is yours:
 
 ### What a `RecordStore` does
 
-`bundle.records` and `records_of(tenant_id)` both give you a `RecordStore`. It is an interface ([ADR-012](ADRs/ADR-012-storage-interface.md)), so your plugin works the same whichever database is behind it. SQLite is today. Every method is described in `team_mind_mcp/storage/interface.py`. These are the ones that plugins need:
+`bundle.records` and `records_of(tenant_id)` both give you a `RecordStore`. It is an interface ([ADR-012](ADRs/ADR-012-storage-interface.md)), so your plugin works the same whichever database is behind it. Today that is SQLite. Every method is described in `team_mind_mcp/storage/interface.py`. These are the ones that plugins need:
 
 | To do this | Use |
 |---|---|
 | Store a record | `write_record`, which checks it and then calls `save` |
 | Store a source with its segments | `store_sources`, which calls `find_source` and `replace_source` |
 | Delete a record, or a document with its segments | `delete(key)` |
-| Read a whole document | `documents_at(uri)` |
+| Read the whole documents under a URI | `documents_at(uri)` |
 | Search by meaning | `find_by_meaning`, which ranks what `find_nearest` finds |
 | Find the best rated | `find_best_rated(limit=..., filters=...)` |
 | Rate a record, hide it or show it again | `add_feedback(record_id, Feedback(...))` |
@@ -408,7 +408,7 @@ The `documents` table is shared, but your data is yours:
 
 - **You `await` it,** and other work may go on meanwhile. So two calls are never one step. If something has to happen as a whole, it is one call, such as `replace_source`.
 - **It happens completely or not at all.** A call that raises an error has changed nothing.
-- **What you save comes back the same,** including the order of the fields. A record may be up to 10 MB in every store. Beyond that, a store may refuse it.
+- **What you save comes back the same,** including the order of the fields. A record may be up to 10 MB in every store. Beyond that, a store may refuse it. If a text was sent in for the record, the metadata that a search returns can also have that, under `_sent_text`. Leave it out when you save the metadata again.
 - **An id is a whole number,** unique within its tenant and never used again. It says nothing about the order. A source that is replaced gets new ids.
 - **What was hidden, deleted or replaced never turns up in a search again.** What was just saved may take a moment to turn up in some databases, though not in SQLite. If your code saves and then searches for it, call `await records.wait_until_findable()` in between.
 
@@ -416,12 +416,13 @@ The `documents` table is shared, but your data is yours:
 
 | Error | When |
 |---|---|
-| `RecordNotFoundError` | There is no record with the id, or no document with the `parent_id`. It is a `ValueError` too. |
+| `TenantNotFoundError`, `InvalidTenantIdError` | `records_of` was asked for a tenant that doesn't exist, or for an id that no tenant can have. Both are a `ValueError` too. |
+| `RecordNotFoundError` | There is no record with the id, or no document with the `parent_id`. A document that only holds its segments can't be rated, so that raises it too. It is a `ValueError`. |
 | `SourceChangedError` | Another program stored the source since `find_source` looked. `store_sources` deals with that for you. |
 | `RecordTooLargeError` | The record is larger than the store takes. It is a `StorageError` too. |
 | `StorageError` | The database failed. Its own error is the `__cause__`. |
 
-A call that is used wrongly raises a plain Python error: a `TypeError` if the metadata holds something that JSON has no form for, such as a set, and a `RuntimeError` once the storage is closed.
+A call that is used wrongly raises a plain Python error: a `ValueError` for a metadata filter with a name that isn't allowed, or for a limit over 4,096 in `find_by_meaning`, a `TypeError` if the metadata holds something that JSON has no form for, such as a set, and a `RuntimeError` once the storage is closed.
 
 ## Querying Data (Yours or Other Plugins')
 

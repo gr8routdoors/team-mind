@@ -141,7 +141,7 @@ class SegmentDraft:
     takes_over: RecordId | None = None  # The old segment that it is a new version of.
 ```
 
-`find_source` tells what is stored under a key: the hash and plugin version, the segments with the hidden ones, and a `Revision`. That is a text which only the store understands. It changes whenever something is stored or deleted under the key, and "nothing is stored" has one too.
+`find_source` tells what is stored under a key: the hash and plugin version, the segments with the hidden ones, and a `Revision`. That is a text which only the store understands. It changes whenever another version is stored under the key, or what is there is deleted, and "nothing is stored" has one too.
 
 `replace_source` puts the new version in place of everything under the key. It happens completely or not at all:
 
@@ -157,9 +157,9 @@ class SegmentDraft:
 3. Stop if the same text was stored by the same plugin version. Nothing is embedded in that case.
 4. Parse, check the payloads and embed the segments.
 5. Find each old segment in the new version of the same record type with `match_pieces`, by the text that it is found by. One without such a text is found only if its whole payload is the same.
-6. Call `replace_source`. If the source has changed meanwhile, a text that was sent in is the newest, and is tried again from step 1 with the vectors that it has. A text from the source is read again, after the other URIs, at most five times.
+6. Call `replace_source`. If the source has changed meanwhile, a text that was sent in is the newest, and is tried again from step 1 with the vectors that it has. A text from the source is read again after the other URIs, unless the other program stored the same text. After five reads in all, it counts as failed.
 
-An error costs only its own URI, and is noted in `bundle.failures` with the reason. The function returns what it stored, and makes the plugin's events from it: one for each record type that the plugin declares, also for a type that has no records any more.
+An error costs only its own URI, and is noted in `bundle.failures` with the reason. The function returns a `StoredSources`. If anything was stored, its `events()` makes one event for each record type that the plugin declares, also for a type that has no records any more.
 
 All of it was in MarkdownPlugin before, and the plugin guide asked every other author to write it again. The store knows nothing about text or matching, and its step stays short.
 
@@ -221,8 +221,8 @@ class SentText:
 - **A save, replacement or deletion can carry one,** and the store applies it in the same step. When a whole document is saved or replaced, the plugin's own copy becomes `text`, whatever it was, because it has to match the record. When a record is deleted or becomes a segment, no new one matches the text, so a newer copy of its own stays. The store then applies it only if the earlier text was kept with that record, or if the record had a `local_payload`, which left a new text no place. Another plugin's copy goes if it is still the one in `replaces` and differs from `text`. A newer copy stays.
 - **A `SourceDraft` without one was read from its source,** so the plugin's copy goes. A plain save or deletion without one leaves all copies as they are.
 - **`keep_sent_text` does it without a write,** at the end of an ingest. There the plugin's own copy, too, is only changed if it is still the one in `replaces`. That makes it one step. If there is nothing to change, it doesn't wait for other programs.
-- **A `local_payload` comes first.** A text isn't added where one of the plugin's documents under the URI has one. When a document that is there gets one, the plugin's copy of the text goes.
-- **`Document.sent_text`** has it when a document is read. It isn't in the metadata.
+- **A `local_payload` comes first.** A text isn't added where one of the plugin's documents under the URI has one. When the record that SQLite keeps the text with gets one, the text goes.
+- **`Document.sent_text`** has it when a document is read, and the document's metadata doesn't. The metadata of a record that a search or `each_record` returns can still have it, as `_sent_text`. `without_full_text` in `search.py` takes it out.
 
 **When** a text is kept or dropped stays in `sent_texts.py`, and the store isn't aware of it:
 
@@ -270,12 +270,12 @@ class Storage(ABC):
 - **Steps are whole.** A call that fails has changed nothing.
 - **Steps don't wait for the plugin.** No lock is held between two calls.
 - **Calls are awaited, and may let other work run.** SQLite's don't: each one blocks for a moment. Only `replace_source` pauses after its step, so that other programs can write. Plugins no longer have to see to that.
-- **Ids are whole numbers,** unique within a tenant, and never used again. Nothing is promised about their order, and a replaced source gets new ones.
-- **Order is promised where it matters:** segments as in the source, documents under a URI oldest first, feedback newest first.
+- **Ids are whole numbers,** unique within a tenant, and never used again. Nothing is promised about their order, and a replaced source gets new ones. Only a segment that takes over a record of another document keeps that record's id.
+- **Order is promised where it matters:** segments as in the source (in SQLite, one that kept its id comes before the new ones), documents under a URI oldest first, feedback newest first.
 - **A record may be up to 10 MB** in every store. Above that a store may raise `RecordTooLargeError`, which is reported for that item alone. SQLite takes more, up to its own limit of about 1 GB.
 - **What is saved comes back the same:** the order of the metadata's fields, 3 apart from 3.0, and any character in a text. Clients see all of it.
 - **Times** are in UTC.
-- **Errors** are Team Mind's own: `TenantNotFoundError` and `RecordNotFoundError`, which are also `ValueError`s, then `SourceChangedError`, `RecordTooLargeError`, and `StorageError` for all else, with the database's error as its cause. Where Team Mind names the kind of an error ("Not written: OperationalError: database is locked", and the list of plugin errors), it names that of the cause. `describe_error` does that.
+- **Errors** are Team Mind's own: `TenantNotFoundError`, `InvalidTenantIdError` and `RecordNotFoundError`, which are also `ValueError`s, then `SourceChangedError`, `RecordTooLargeError`, and `StorageError` whenever else the database fails, with the database's error as its cause. Where Team Mind names the kind of an error ("Not written: OperationalError: database is locked", and the list of plugin errors), it names that of the cause. `describe_error` does that.
 - **Metadata has to be JSON.** Something that JSON has no form for, such as a set, is a `TypeError`.
 - **A store is used while it is open.** Before `open` and after `close`, a call is a `RuntimeError`.
 
@@ -362,4 +362,4 @@ Before `store_sources`, the same plugin had to compare hashes, open a transactio
 
 The stories went in order, and after each pull request the server worked as before. None of them changed behavior. Tests moved to the interface together with the calls that they cover.
 
-The tests in `tests/core/storage/` are the shared ones. They run on each store in `STORES`, in `tests/stores.py`, and know it by its interface only. A `StoreUnderTest` adds the two things that a test needs besides: a second way to the same data, as another program has it, and a way to make a record older. The checks that look at tables and files are in `tests/core/sqlite/`. `tests/core/test_store_boundary.py` makes sure that only the SQLite store and its tests know SQLite, apart from two helpers.
+The tests in `tests/core/storage/` are the shared ones. They run on each store in `STORES`, in `tests/stores.py`, and know it by its interface only. A `StoreUnderTest` adds the two things that a test needs besides: a second way to the same data, as another program has it, and a way to make a record older. The checks that look at tables and files are in `tests/core/sqlite/`. `tests/core/test_store_boundary.py` makes sure that only the SQLite store, its tests and two helpers import `sqlite3`, and that only the command line chooses the store.

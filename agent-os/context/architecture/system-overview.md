@@ -138,9 +138,9 @@ graph LR
 - What was saved comes back the same, up to 10 MB for each record.
 - What was hidden, deleted or replaced never turns up in a search again. A new record may take a moment to turn up, and `wait_until_findable` waits for that. SQLite finds it at once.
 - Ids are whole numbers, unique within a tenant and never used again. Their order means nothing.
-- Errors are Team Mind's own (`storage/errors.py`). A `StorageError` has that of the database as its cause.
+- Errors are Team Mind's own (`storage/errors.py` and `tenant_ids.py`). A `StorageError` has that of the database as its cause.
 
-**To add a store,** write a package next to `storage/sqlite/` that implements `Storage` and `RecordStore`, and name its class in `cli.py`. Then add it to `STORES` in `tests/stores.py`, and all of the tests in `tests/core/storage/` run on it too. `tests/core/test_store_boundary.py` makes sure that nothing else gets to know SQLite.
+**To add a store,** write a package next to `storage/sqlite/` that implements `Storage` and `RecordStore`, and name its class in `cli.py`. Then add a `StoreUnderTest` for it to `STORES` in `tests/stores.py`, and all of the tests in `tests/core/storage/` run on it too. `tests/core/test_store_boundary.py` makes sure that only the SQLite store, its tests and two helpers import `sqlite3`, and that in the source only `cli.py` names the store.
 
 ### Writing
 

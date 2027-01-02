@@ -139,6 +139,7 @@ Want to extend Team Mind with a new plugin? See the **[Plugin Developer Guide](a
   - SPEC-010: Multi-tenancy & metadata search — per-tenant SQLite sharding, scatter-gather cross-tenant queries, metadata filters via `json_extract`, optional vector query — **COMPLETE**
   - SPEC-011: Document segments — explicit parent-child hierarchy via `parent_id`, cascade deletes, aggregate scoring from children — **COMPLETE**
   - SPEC-012: Structured ingestion contracts — `submit_structured`, mandatory JSON Schemas enforced by `write_record`, inline content for `ingest_documents` — **COMPLETE**
+  - SPEC-013: Storage interface — plugins and tools store and search through `Storage` and `RecordStore`, with SQLite as the first store behind them — **COMPLETE**
 
 ---
 
