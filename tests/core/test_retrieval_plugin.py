@@ -281,7 +281,7 @@ class StoresThenFails(StandInProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> NoReturn:
         assert bundle.storage
         for uri in bundle.uris:
-            if not bundle.storage.find_root_documents(uri):
+            if not await bundle.storage.documents_at(uri):
                 save_document(bundle.storage, uri, plugin=self.name)
         raise RuntimeError("broken")
 
@@ -309,8 +309,8 @@ class UpdatesThenFails(StandInProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> NoReturn:
         assert bundle.storage
         for uri, text in bundle.contents.items():
-            [doc_id] = bundle.storage.find_root_documents(uri)
-            bundle.storage.update_metadata(doc_id, {"size": len(text)})
+            [document] = await bundle.storage.documents_at(uri)
+            bundle.storage.update_metadata(document.id, {"size": len(text)})
         raise RuntimeError("broken")
 
 
@@ -331,6 +331,52 @@ async def test_a_plugin_that_fails_after_an_update_leaves_the_new_text(
 
 
 # --- Reading a segment ---
+
+
+async def test_segments_are_listed_with_their_scores(
+    storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
+) -> None:
+    # Given a document with two rated segments and a hidden one
+    parent = save_parent(storage, "note://1", {"title": "A"})
+    scores = [4.0, 1.0, -5.0]
+    segments = [
+        save_record(
+            storage,
+            f"note://1#{number}",
+            {"n": number},
+            parent_id=parent,
+            starting_score=score,
+        )
+        for number, score in enumerate(scores)
+    ]
+    retract(storage, segments.pop())
+
+    # When the segments are listed
+    listed = await ask(retrieval, "get_document_segments", uri="note://1")
+
+    # Then the document comes with those that aren't hidden, and their average score
+    assert listed == {
+        "parent": {
+            "id": parent,
+            "uri": "note://1",
+            "plugin": "notes",
+            "record_type": "document",
+            "metadata": {"title": "A"},
+            "aggregate_score": 2.5,
+            "segment_count": 2,
+            "tombstoned": False,
+        },
+        "segments": [
+            {
+                "id": segment,
+                "uri": f"note://1#{number}",
+                "record_type": "note",
+                "metadata": {"n": number},
+                "usage_score": scores[number],
+            }
+            for number, segment in enumerate(segments)
+        ],
+    }
 
 
 async def test_segments_come_from_the_oldest_document_that_has_some(

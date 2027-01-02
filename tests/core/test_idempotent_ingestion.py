@@ -18,18 +18,18 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionContext, IngestProcessor
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import StorageAdapter, StoredVersion
 
 # --- STORY-001: Content Hash & Plugin Version Columns ---
 
 
-def test_records_are_looked_up_with_their_hash_and_version(
+async def test_records_are_looked_up_with_their_hash_and_version(
     storage: StorageAdapter,
 ) -> None:
     """
     AC-001: Columns Exist on Fresh DB
     AC-002: save_payload Stores Hash and Version
-    AC-003: lookup_existing_docs Returns Matches
+    AC-003: Looking Up a Source Returns Matches
     """
     # Given two records under one URI, and one under another
     address = "file:///doc.md"
@@ -38,21 +38,25 @@ def test_records_are_looked_up_with_their_hash_and_version(
     save_record(storage, "file:///other.md", content_hash="h3")
 
     # When the first URI is looked up
-    found = storage.lookup_existing_docs(address, "notes", "note")
+    found = await storage.versions_at(address, "notes")
 
     # Then both of its records are returned, each with its own hash and version
     assert found == [
-        {"id": first, "content_hash": "h1", "plugin_version": "1.0.0"},
-        {"id": second, "content_hash": "h2", "plugin_version": "2.0.0"},
+        StoredVersion(
+            id=first, record_type="note", content_hash="h1", plugin_version="1.0.0"
+        ),
+        StoredVersion(
+            id=second, record_type="note", content_hash="h2", plugin_version="2.0.0"
+        ),
     ]
 
 
-def test_looking_up_an_unknown_uri_finds_nothing(storage: StorageAdapter) -> None:
-    """AC-004: lookup_existing_docs Returns Empty for No Match"""
-    assert storage.lookup_existing_docs("file:///nope.md", "notes", "note") == []
+async def test_looking_up_an_unknown_uri_finds_nothing(storage: StorageAdapter) -> None:
+    """AC-004: Looking Up a Source Returns Empty for No Match"""
+    assert await storage.versions_at("file:///nope.md", "notes") == []
 
 
-def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) -> None:
+async def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) -> None:
     """AC-005: Migration Adds Columns to Existing DB"""
     # Given a database from before both columns, with a record
     database = tmp_path / "old.sqlite"
@@ -75,12 +79,12 @@ def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) -> Non
     storage = StorageAdapter(str(database))
     storage.initialize()
     save_record(storage, content_hash="h1", plugin_version="1.0.0")
-    old, new = storage.lookup_existing_docs("note://1", "notes", "note")
+    old, new = await storage.versions_at("note://1", "notes")
     storage.close()
 
     # Then that one has them, and the old one has none yet
-    assert (new["content_hash"], new["plugin_version"]) == ("h1", "1.0.0")
-    assert (old["content_hash"], old["plugin_version"]) == (None, "0.0.0")
+    assert (new.content_hash, new.plugin_version) == ("h1", "1.0.0")
+    assert (old.content_hash, old.plugin_version) == (None, "0.0.0")
 
 
 # --- STORY-002: Plugin Version Property ---

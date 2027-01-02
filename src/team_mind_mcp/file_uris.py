@@ -117,18 +117,23 @@ def source_uri(uri: str) -> str:
     return address
 
 
-def enclosing_uris(uri: str) -> list[str]:
-    """Return a URI, and then the addresses of what it can be a part of.
+def addresses_to_try(uri: str) -> list[list[str]]:
+    """Return where to look for what a URI names, in groups of spellings of one address.
 
-    The nearest comes first, and the whole file or page last. A segment of a text
-    that was sent in for a part, such as ``file:///a.md#part#chunk-1``, belongs to
-    ``file:///a.md#part``, and that to ``file:///a.md``. Any other address, which only
-    names a text that was sent in, is part of nothing.
+    The URI itself comes first. What it can be a part of follows, from the nearest to
+    the whole file or page. A segment of a text that was sent in for a part, such as
+    ``file:///a.md#part#chunk-1``, belongs to ``file:///a.md#part``, and that to
+    ``file:///a.md``. Any other address, which only names a text that was sent in, is
+    part of nothing.
     """
-    address = canonical_uri(uri)
+    canonical = canonical_uri(uri)
     whole = source_uri(uri)
-    addresses = [address]
+    enclosing: list[str] = []
+    address = canonical
     while whole != address and "#" in address:
         address = address.rpartition("#")[0]
-        addresses.append(address)
-    return list(dict.fromkeys([*addresses, whole]))
+        enclosing.append(address)
+    if whole != address:
+        enclosing.append(whole)
+    spellings = [uri] if uri == canonical else [canonical, uri]
+    return [spellings, *([address] for address in enclosing)]

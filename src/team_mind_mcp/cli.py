@@ -168,13 +168,13 @@ def _register_ingesting_plugins(tenant_manager: TenantStorageManager) -> PluginR
     return registry
 
 
-def run_reindex(db_path: Path) -> int:
+async def run_reindex(db_path: Path) -> int:
     """Rebuild what search uses, from the records that are stored."""
     tenant_manager = _open_database(db_path)
     registry = _register_ingesting_plugins(tenant_manager)
     print("Rebuilding the search index...", file=sys.stderr)
     try:
-        rebuilt, skipped = reindex(tenant_manager, registry)
+        rebuilt, skipped = await reindex(tenant_manager, registry)
     except ModelNotAvailableError as error:
         print(error, file=sys.stderr)
         return 1
@@ -186,7 +186,9 @@ def run_reindex(db_path: Path) -> int:
         )
         return 1
     print(f"Records rebuilt: {rebuilt}.", file=sys.stderr)
-    for record_type, count in sorted(skipped.items()):
+    for record_type, count in sorted(
+        (str(record_type), count) for record_type, count in skipped.items()
+    ):
         print(
             f"Left as they were: {count} of the type {record_type}, because no "
             "registered plugin says which text to search them by.",
@@ -414,7 +416,7 @@ def main() -> int:
         return anyio.run(run_server, db_path)
     if args.command == "ingest":
         return anyio.run(run_ingest, db_path, args)
-    return run_reindex(db_path)
+    return anyio.run(run_reindex, db_path)
 
 
 if __name__ == "__main__":

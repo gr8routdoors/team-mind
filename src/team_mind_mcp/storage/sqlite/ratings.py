@@ -3,7 +3,7 @@
 import sqlite3
 
 from team_mind_mcp.storage.records import (
-    FeedbackLogEntry,
+    FeedbackEntry,
     RecordFeedback,
     SegmentFeedback,
 )
@@ -82,7 +82,7 @@ def _log(
 
 def read_log(
     connection: sqlite3.Connection, uris: list[str], limit: int
-) -> list[FeedbackLogEntry]:
+) -> list[FeedbackEntry]:
     """List the feedback under URIs of documents, or of segments that they have now."""
     places = ", ".join("?" for _ in uris)
     rows = connection.execute(
@@ -101,16 +101,16 @@ def read_log(
         (*uris, *uris, limit),
     )
     return [
-        {
-            "doc_id": doc_id,
-            "uri": uri,
-            "plugin": plugin,
-            "record_type": record_type,
-            "signal": signal,
-            "tombstone": None if tombstone is None else bool(tombstone),
-            "reason": reason,
-            "created_at": created_at,
-        }
+        FeedbackEntry(
+            record_id=doc_id,
+            uri=uri,
+            plugin=plugin,
+            record_type=record_type,
+            signal=signal,
+            hidden=None if tombstone is None else bool(tombstone),
+            reason=reason,
+            created_at=created_at,
+        )
         for (
             doc_id,
             uri,

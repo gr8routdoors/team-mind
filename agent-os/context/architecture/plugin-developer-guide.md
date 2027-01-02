@@ -1373,7 +1373,7 @@ MarkdownPlugin does this for its paragraphs.
 
 ### Segment navigation
 
-Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. `StorageAdapter.get_document_with_segments(doc_id)` retrieves the parent's metadata and its segments for broader context, without the tombstoned ones. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
+Search results include a `parent_id` field. When `parent_id` is non-null, the client knows the result is a segment. A plugin reads the parent and its segments with `await storage.documents_at(uri)`, where the URI is that of the document or of any of its segments. Each `Document` has its `segments`, without the tombstoned ones, and their `average_score`. Clients reach the same view through the bundled `get_document_segments` tool, which takes the `uri` of a document or of any of its segments.
 
 ```mermaid
 sequenceDiagram
@@ -1388,19 +1388,20 @@ sequenceDiagram
     Note over Client: parent_id is non-null — this is a segment
 
     Client->>Tool: get_document_segments(uri="...#chunk-2", tenant_id="user-123")
-    Tool->>Storage: get_document_with_segments(42)
-    Storage-->>Client: {parent: {id: 42, uri, metadata, aggregate_score}, segments: [{id: 55, ...}, {id: 56, ...}, {id: 57, ...}]}
+    Tool->>Storage: documents_at("...#chunk-2")
+    Storage-->>Tool: [Document(id=42, segments=[...])]
+    Tool-->>Client: {parent: {id: 42, uri, metadata, aggregate_score}, segments: [{id: 55, ...}, {id: 56, ...}, {id: 57, ...}]}
 
     Note over Client: Full context: parent metadata + all siblings in insertion order
 ```
 
 ### Segment ordering
 
-`get_document_with_segments` returns segments in **insertion order** — the order you called `write_record` for each segment is the order they are returned.
+`documents_at` returns segments in **insertion order** — the order you called `write_record` for each segment is the order they are returned.
 
-**Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `get_document_with_segments` queries with `ORDER BY id`, which maps directly to insertion sequence. Because each `write_record` completes its underlying INSERT before the next begins, ids increase monotonically and preserve call order.
+**Mechanism:** Each segment row gets an `INTEGER PRIMARY KEY AUTOINCREMENT` id. `documents_at` queries with `ORDER BY id`, which maps directly to insertion sequence. Because each `write_record` completes its underlying INSERT before the next begins, ids increase monotonically and preserve call order.
 
-**Contrast with searches:** these return segments ranked by relevance or by score — not by their positional order within the parent. Use `get_document_with_segments` when positional order matters (e.g., reconstructing a document from ordered paragraph chunks).
+**Contrast with searches:** these return segments ranked by relevance or by score — not by their positional order within the parent. Use `documents_at` when positional order matters (e.g., reconstructing a document from ordered paragraph chunks).
 
 ## Discovery: How Others Find Your Data
 

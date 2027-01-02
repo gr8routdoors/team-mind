@@ -1,12 +1,19 @@
 """What Team Mind asks of a store, whatever database is behind it."""
 
 from abc import ABC, abstractmethod
+from collections import Counter
+from collections.abc import AsyncIterator
 
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
+    Document,
+    FeedbackEntry,
     NearRecord,
     RatedRecord,
+    RecordType,
     SearchFilters,
+    StoredRecord,
+    StoredVersion,
     Vector,
 )
 
@@ -19,6 +26,20 @@ class RecordStore(ABC):
 
     Each call is awaited, and may let other work run.
     """
+
+    # --- Reading ---
+
+    @abstractmethod
+    async def versions_at(self, uri: str, plugin: str) -> list[StoredVersion]:
+        """Tell which versions of a source a plugin stored under a URI, oldest first."""
+
+    @abstractmethod
+    async def documents_at(self, uri: str) -> list[Document]:
+        """Read the whole documents that are stored under a URI, oldest first.
+
+        A segment's URI finds the document that the segment belongs to. A hidden
+        document is read too, and says so.
+        """
 
     # --- Searching ---
 
@@ -60,8 +81,42 @@ class RecordStore(ABC):
                 digits and underscores.
         """
 
+    # --- Feedback ---
+
+    @abstractmethod
+    async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
+        """List the feedback given on a document and its segments, newest first.
+
+        Feedback on a record that has been removed since is listed too.
+
+        Args:
+            uris: The URI of a document, or of a segment that it has now, in each
+                spelling that it may be stored under.
+            limit: The most entries to return.
+        """
+
     # --- Upkeep of the vectors ---
 
     @abstractmethod
     async def has_outdated_vectors(self) -> bool:
         """Whether vectors may be from an older version, which can't be searched."""
+
+    @abstractmethod
+    async def count_vectors(self) -> Counter[RecordType]:
+        """Count the records that have a vector, by their type."""
+
+    @abstractmethod
+    def each_record(self, record_type: RecordType) -> AsyncIterator[StoredRecord]:
+        """Go through the records of a type, in the order in which they were added.
+
+        Documents that only hold their segments aren't among them. The store can be
+        written to on the way.
+        """
+
+    @abstractmethod
+    async def replace_vector(self, record: StoredRecord, vector: Vector) -> None:
+        """Give a record a new vector, unless it has changed since it was read."""
+
+    @abstractmethod
+    async def mark_vectors_current(self) -> None:
+        """Note that every vector is of the current version."""

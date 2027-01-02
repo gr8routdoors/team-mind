@@ -5,7 +5,7 @@ import urllib.parse
 
 from mcp.types import TextContent, Tool
 
-from team_mind_mcp.file_uris import canonical_uri, enclosing_uris
+from team_mind_mcp.file_uris import addresses_to_try, canonical_uri
 from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.registry import PluginRegistry
@@ -16,13 +16,7 @@ from team_mind_mcp.search import (
     without_full_text,
 )
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import (
-    SENT_TEXT,
-    DocumentWithSegments,
-    ParentDocument,
-    SearchFilters,
-    Segment,
-)
+from team_mind_mcp.storage import Document, SearchFilters, Segment
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 _LIVE_SCHEMES = ("file", "http", "https")
@@ -164,16 +158,16 @@ class DocumentRetrievalPlugin(ToolProvider):
 
         uri: str | None = arguments.get("uri")
         tenant_id: str = arguments.get("tenant_id", "default")
-        address, documents = self._find_stored(uri, tenant_id)
+        address, documents = await self._find_stored(uri, tenant_id)
         if name == "get_document_segments":
             document = _pick_segments(documents)
             return [TextContent(type="text", text=json.dumps(document))]
         texts = await self._read(address, documents)
         return [TextContent(type="text", text=text) for text in texts]
 
-    def _find_stored(
+    async def _find_stored(
         self, uri: str | None, tenant_id: str
-    ) -> tuple[str, list[DocumentWithSegments]]:
+    ) -> tuple[str, list[Document]]:
         """Return the documents that a tenant has stored under a URI, oldest first.
 
         A segment's URI finds the document that the segment belongs to. A file URI
@@ -187,22 +181,20 @@ class DocumentRetrievalPlugin(ToolProvider):
         """
         if not uri:
             raise ValueError("The uri argument is required")
-        storage = self.tenant_manager.get_adapter(tenant_id)
-        find = storage.find_root_documents
-        canonical, *enclosing = enclosing_uris(uri)
-        found = {uri: [*find(canonical), *find(uri)]}
-        found.update((address, find(address)) for address in enclosing)
-        for address, doc_ids in found.items():
-            if doc_ids:
-                return address, [
-                    storage.get_document_with_segments(doc_id)
-                    for doc_id in dict.fromkeys(doc_ids)
-                ]
+        with self.tenant_manager.keep_open(tenant_id) as records:
+            for spellings in addresses_to_try(uri):
+                found = {
+                    document.id: document
+                    for spelling in spellings
+                    for document in await records.documents_at(spelling)
+                }
+                if found:
+                    return spellings[0], list(found.values())
         raise ValueError(
             f"Nothing has been ingested under {uri} in the tenant {tenant_id!r}"
         )
 
-    async def _read(self, uri: str, documents: list[DocumentWithSegments]) -> list[str]:
+    async def _read(self, uri: str, documents: list[Document]) -> list[str]:
         """Return the full text of everything stored under a URI.
 
         What was retracted is left out while anything else is stored there.
@@ -211,12 +203,12 @@ class DocumentRetrievalPlugin(ToolProvider):
             ValueError: All that is left is a source that can't be read any more.
         """
         kept = [
-            document for document in documents if not document["parent"]["tombstoned"]
+            document for document in documents if not document.is_hidden
         ] or documents
         answers: list[str] = []
         failures: list[ValueError] = []
         for stored in _by_address(uri, documents):
-            records: list[DocumentWithSegments] = []
+            records: list[Document] = []
             for document in stored:
                 if document not in kept:
                     continue
@@ -240,45 +232,70 @@ class DocumentRetrievalPlugin(ToolProvider):
         return list(dict.fromkeys(answers))
 
     def _find_pointers(
-        self, records: list[DocumentWithSegments], stored: list[DocumentWithSegments]
-    ) -> list[DocumentWithSegments]:
+        self, records: list[Document], stored: list[Document]
+    ) -> list[Document]:
         """Return the records that only point to the text they were ingested from.
 
         A plugin that keeps a text of its own under the address doesn't need the
         source, even if that text was retracted.
         """
         keepers = {
-            document["parent"]["plugin"]
+            document.plugin
             for document in stored
-            if self._was_ingested(document["parent"])
-            and _own_text(document["parent"]) is not None
+            if self._was_ingested(document) and _own_text(document) is not None
         }
         return [
             record
             for record in records
-            if self._was_ingested(record["parent"])
-            and record["parent"]["plugin"] not in keepers
+            if self._was_ingested(record) and record.plugin not in keepers
         ]
 
-    def _was_ingested(self, parent: ParentDocument) -> bool:
+    def _was_ingested(self, document: Document) -> bool:
         """Whether a plugin stored the document from what its URI stands for.
 
         Only an ``IngestProcessor`` does. A record type that callers can submit
         never counts, because its URI is whatever the caller chose.
         """
         return any(
-            record_type.name == parent["record_type"] and not record_type.submittable
+            record_type.name == document.record_type and not record_type.submittable
             for processor in self.registry.get_ingest_processors()
-            if processor.name == parent["plugin"]
+            if processor.name == document.plugin
             for record_type in processor.record_types
         )
 
 
-def _pick_segments(documents: list[DocumentWithSegments]) -> JsonObject:
+def _pick_segments(documents: list[Document]) -> JsonObject:
     """Return the oldest document that has segments, or else the oldest one."""
-    document = next((each for each in documents if each["segments"]), documents[0])
-    [parent, *segments] = without_full_text([document["parent"], *document["segments"]])
+    document = next((each for each in documents if each.segments), documents[0])
+    shown = _show(document)
+    [parent, *segments] = without_full_text([shown["parent"], *shown["segments"]])
     return {"parent": parent, "segments": segments}
+
+
+def _show(document: Document) -> JsonObject:
+    """A document with its segments, as clients see it."""
+    return {
+        "parent": {
+            "id": document.id,
+            "uri": document.uri,
+            "plugin": document.plugin,
+            "record_type": document.record_type,
+            "metadata": document.metadata,
+            "aggregate_score": document.average_score,
+            "segment_count": len(document.segments),
+            "tombstoned": document.is_hidden,
+        },
+        "segments": [
+            {
+                "id": segment.id,
+                "uri": segment.uri,
+                "record_type": segment.record_type,
+                "metadata": segment.metadata,
+                "usage_score": segment.score,
+            }
+            for segment in document.segments
+        ],
+    }
 
 
 def _is_live(uri: str) -> bool:
@@ -292,16 +309,14 @@ def _is_live(uri: str) -> bool:
     return address.scheme in _LIVE_SCHEMES
 
 
-def _by_address(
-    uri: str, documents: list[DocumentWithSegments]
-) -> list[list[DocumentWithSegments]]:
+def _by_address(uri: str, documents: list[Document]) -> list[list[Document]]:
     """Group documents by their address, with what is stored at the URI first.
 
     A document at another address is there because one of its segments has the URI.
     """
-    groups: dict[str, list[DocumentWithSegments]] = {}
+    groups: dict[str, list[Document]] = {}
     for document in documents:
-        address = canonical_uri(document["parent"]["uri"])
+        address = canonical_uri(document.uri)
         groups.setdefault(address, []).append(document)
     asked = canonical_uri(uri)
     first = groups.pop(asked, None)
@@ -309,9 +324,9 @@ def _by_address(
 
 
 async def _read_source_text(
-    pointers: list[DocumentWithSegments],
-    records: list[DocumentWithSegments],
-    stored: list[DocumentWithSegments],
+    pointers: list[Document],
+    records: list[Document],
+    stored: list[Document],
 ) -> str | None:
     """Return the text that documents at one address were ingested from, or None.
 
@@ -325,47 +340,39 @@ async def _read_source_text(
         ValueError: The live source can no longer be read.
     """
     for document in stored:
-        sent = document["parent"]["metadata"].get(SENT_TEXT)
-        if isinstance(sent, str) and (pointers or document in records):
-            return sent
-    if pointers and _is_live(pointers[0]["parent"]["uri"]):
-        return await _read_live(pointers[0]["parent"]["uri"])
+        if document.sent_text is not None and (pointers or document in records):
+            return document.sent_text
+    if pointers and _is_live(pointers[0].uri):
+        return await _read_live(pointers[0].uri)
     return None
 
 
-def _read_record(document: DocumentWithSegments) -> str:
+def _read_record(document: Document) -> str:
     """Return the text that a record keeps, or else all of it, as JSON."""
-    parent = document["parent"]
-    text = _own_text(parent)
-    if text is not None:
-        return text
-    # A text that was sent in is answered by itself.
-    metadata = {
-        key: value for key, value in parent["metadata"].items() if key != SENT_TEXT
-    }
-    return json.dumps({**document, "parent": {**parent, "metadata": metadata}})
+    text = _own_text(document)
+    return json.dumps(_show(document)) if text is None else text
 
 
-def _segment_texts(uri: str, document: DocumentWithSegments) -> list[str]:
+def _segment_texts(uri: str, document: Document) -> list[str]:
     """Return the texts that a document's segments keep under a URI.
 
     A segment with its document's own URI holds a part of what the URI names, so
     it doesn't count.
     """
     asked = canonical_uri(uri)
-    if canonical_uri(document["parent"]["uri"]) == asked:
+    if canonical_uri(document.uri) == asked:
         return []
     texts = [
         _own_text(segment)
-        for segment in document["segments"]
-        if canonical_uri(segment["uri"]) == asked
+        for segment in document.segments
+        if canonical_uri(segment.uri) == asked
     ]
     return [text for text in texts if text is not None]
 
 
-def _own_text(record: ParentDocument | Segment) -> str | None:
+def _own_text(record: Document | Segment) -> str | None:
     """Return the whole text that a plugin keeps in a record, or None."""
-    text = record["metadata"].get("local_payload")
+    text = record.metadata.get("local_payload")
     return text if isinstance(text, str) else None
 
 

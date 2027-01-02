@@ -77,7 +77,7 @@ def update(storage: StorageAdapter, uri: str, text: str) -> None:
     """Make the note with this URI from a text, whether it is there yet or not."""
     stored = storage.lookup_existing_docs(uri, "notes", "note")
     if stored:
-        storage.update_metadata(stored[0]["id"], {"made_from": text})
+        storage.update_metadata(stored[0].id, {"made_from": text})
     else:
         save(storage, uri, text)
 
@@ -87,7 +87,7 @@ def add_and_remove(storage: StorageAdapter, uri: str, text: str) -> None:
     stored = storage.lookup_existing_docs(uri, "notes", "note")
     save(storage, uri, text)
     for old in stored:
-        storage.delete_by_id(old["id"])
+        storage.delete_by_id(old.id)
 
 
 def remove_and_add(storage: StorageAdapter, uri: str, text: str) -> None:
@@ -587,11 +587,11 @@ async def test_each_plugin_has_its_own_copy_of_the_text(
     # When the record of one is deleted or gets a text of its own
     [record] = storage.lookup_existing_docs(NOTE, "others", "note")
     if way == "by id":
-        storage.delete_by_id(record["id"])
+        storage.delete_by_id(record.id)
     elif way == "by uri":
         storage.delete_by_uri(NOTE, "others", "note")
     else:
-        storage.update_metadata(record["id"], {"local_payload": "Own"})
+        storage.update_metadata(record.id, {"local_payload": "Own"})
 
     # Then the other still has the text
     assert storage.read_sent_texts(NOTE) == {"notes": "Sent"}

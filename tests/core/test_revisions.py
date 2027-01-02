@@ -148,7 +148,7 @@ def test_feedback_can_be_read_and_given_to_the_new_segment(
     assert storage.update_weight(new, 0)["usage_score"] == 2.25
 
 
-def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
+async def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
     storage: StorageAdapter,
 ) -> None:
     # Given a rated segment, and the document that replaces its document elsewhere
@@ -161,9 +161,9 @@ def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
     storage.restore_feedback(new, feedback_on(one))
 
     # Then the reason is listed for the new document, and no more for the old one
-    [entry] = storage.read_feedback_log(["file:///renamed"], limit=5)
-    assert (entry["doc_id"], entry["reason"]) == (new, "right")
-    assert storage.read_feedback_log(["file:///a"], limit=5) == []
+    [entry] = await storage.feedback_at(["file:///renamed"], limit=5)
+    assert (entry.record_id, entry.reason) == (new, "right")
+    assert await storage.feedback_at(["file:///a"], limit=5) == []
 
 
 def test_feedback_from_before_ratings_were_counted_is_read(
