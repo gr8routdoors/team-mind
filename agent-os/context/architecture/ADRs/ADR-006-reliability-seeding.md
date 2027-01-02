@@ -6,6 +6,8 @@
 **Supersedes:** Original Librarian concept from system-overview.md and roadmap.md
 **See also:** [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md), [Plugin Developer Guide](../plugin-developer-guide.md)
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../../../specs/SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Context
 
 The original roadmap envisioned a "Librarian" as an inline LLM-as-a-judge validation gate that sits between ingestion and commit, evaluating new content against existing "Golden" documents for conflicts and quality.

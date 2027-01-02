@@ -1,5 +1,7 @@
 # SPEC-002: Plugin Data Schema & Record Type System — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 This spec introduces a **record type** layer (renamed from doctype in SPEC-009) into Team Mind's plugin architecture. Record types are plugin-scoped document type declarations that serve as data contracts between plugins. Each plugin declares what types of documents it produces and what schema those documents follow. This enables cross-plugin data discovery, scoped queries, and a self-describing knowledge base that AI agents can introspect at runtime.

@@ -28,11 +28,11 @@ caller → submit_structured(records=[{record_type, payload, uri, reliability_hi
     → IngestionPipeline.ingest_structured
        for each record (independently — best-effort across the batch):
          1. spec = registry.get_submittable_spec(record_type)       # or per-record error
-         2. doc_id = toolkit.write_record(                          # VALIDATES then writes (single choke point)
-               storage, record_type, payload, uri, spec=spec,
+         2. doc_id = await toolkit.write_record(                    # VALIDATES then writes (single choke point)
+               records, record_type, payload, uri, spec=spec,
                reliability_hint=reliability_hint)
                #  -> validate_record(payload, spec.schema)  # ALWAYS; per-record REJECT on failure, nothing written
-               #  -> embed (from embed_source) + content_hash + reliability ladder + idempotent save_payload
+               #  -> embed (from embed_source) + content_hash + reliability ladder + idempotent save
          3. collect IngestionEvent(record_type=..., doc_ids=[doc_id], semantic_types=[])   # pushed records carry no input semantic_type
        4. existing observer Phase 2 fires subscribers (EventFilter.record_types)  # a raising observer is logged
        → return per-record results (written doc_id | errors)
@@ -46,13 +46,13 @@ To prevent write-sprawl (the framework writing one way, plugins another), record
 
 ```python
 # team_mind_mcp.toolkit
-def write_record(
-    storage, record_type: str, payload: dict, uri: str,
+async def write_record(
+    records: RecordStore, record_type: str, payload: JsonObject, uri: str,
     *, spec: RecordTypeSpec, reliability_hint: float | None = None,
-    context: IngestionContext | None = None, parent_id: int | None = None,
+    parent_id: RecordId | None = None,
     semantic_type: str | None = None, media_type: str | None = None,
-    plugin_version: str | None = None, vector: list[float] | None = None,
-) -> int:
+    plugin_version: str | None = None, vector: Vector | None = None,
+) -> RecordId:
     """Canonical record write. Owns, in order:
        - VALIDATION: validate_record(payload, spec.schema) ALWAYS; REJECT on failure (nothing written).
                      The single validation choke point — every record type declares a schema.
@@ -62,10 +62,8 @@ def write_record(
        - reliability seeding ladder: reliability_hint -> spec.default_reliability -> 0.0  (SPEC-007)
          (one outside 0.0 to 1.0 is refused and nothing is written)
        - idempotency: update the row with the same (uri, plugin, record_type), else insert.
-         `context` only picks among matching rows. An update keeps doc_id, and the score, age and
-         tombstone in the weight row.
-       - store the payload 1:1 as the metadata sub-document: save_payload / update_payload
-         with a vector, save_metadata_record / update_metadata without one
+         An update keeps doc_id, and the score, age and tombstone in the weight row.
+       - store the payload 1:1 as the metadata sub-document, with RecordStore.save
        - envelope fields: given ones are written; omitted ones get defaults on insert and
          are left unchanged on update
        - decay: spec.decay_half_life_days is copied to the weight row on insert and
@@ -73,7 +71,7 @@ def write_record(
     """
 ```
 
-**Validation is universal, for free.** Because everything that ships writes through `write_record`, *every* record — pushed externally via `submit_structured` **or** written by a plugin refining raw input — is validated against its record type's published schema. Every record type has a schema, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no weight row: the plugin validates its payload with `validate_record` and stores it with `save_parent`. The storage methods below `write_record` validate nothing, so a plugin that calls `save_payload` itself bypasses the check. Both the framework (push) and any plugin (raw/meta) call `write_record` — a single, evolvable, self-validating write contract.
+**Validation is universal, for free.** Because everything that ships writes through `write_record`, *every* record — pushed externally via `submit_structured` **or** written by a plugin refining raw input — is validated against its record type's published schema. Every record type has a schema, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no weight row: `store_sources` validates its payload and stores it together with its segments. The store below `write_record` validates nothing, so a plugin that calls its `save` itself bypasses the check. Both the framework (push) and any plugin (raw/meta) call `write_record` — a single, evolvable, self-validating write contract.
 
 **Enforcement is mandatory — no opt-out.** Every record type declares a JSON Schema and every `write_record` call validates against it. We are pre-release with no published plugins, so there is no legacy to grandfather; and MongoDB's `$jsonSchema` will enforce at the store anyway, so enforcing at the framework now avoids a jarring change for future adopters. Registration **rejects a record type whose schema is missing, empty, invalid, or not `"type": "object"` at its root** (a bare property map is legal JSON Schema that validates nothing). The existing MarkdownPlugin is brought into compliance as part of this spec (real schemas; `metadata` aligned to payload-only). `submittable` is a *separate* axis — it controls only external push exposure, not whether validation happens.
 

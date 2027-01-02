@@ -1,5 +1,7 @@
 # SPEC-004: Relevance Weighting System — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Platform-managed relevance weighting that combines usage feedback signals with time-based decay to rank retrieval results beyond pure vector similarity. The spike (STORY-001) validates the technical approach before production implementation.

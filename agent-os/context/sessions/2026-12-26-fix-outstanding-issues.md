@@ -42,9 +42,9 @@ An audit compared the items marked as completed with the code. This session clos
 
 - `PRAGMA user_version` in a tenant's database says which vectors it holds. Raise `VECTORS_VERSION` in `embedding.py` whenever the vectors change.
 - Most tests use a tiny stand-in for the model (`tests/small_model.py`). It only knows equal texts. The tests in `tests/e2e/test_search_by_meaning.py` that check meaning need the real model from huggingface.co.
-- Don't `await` or embed inside `storage.transaction()`.
+- Don't `await` or embed inside `storage.transaction()`. (Since SPEC-013 there is no such call. Each call to the store is a whole step.)
 - Each plugin has its own copy of a text that was sent in, written together with its record (`sent_texts.py`). Change that code only with tests for two ingests at once.
-- SQLite can undo a whole transaction by itself, for example when the disk is full. `transaction()` notices that and raises.
+- SQLite can undo a whole transaction by itself, for example when the disk is full. `transaction()` notices that and raises. (It is in `storage/sqlite/data_file.py` since SPEC-013.)
 
 ---
 
@@ -60,7 +60,7 @@ Known and left as they are:
 - [x] SPEC-005 STORY-003 was marked `failing`, because AC-003 and AC-004 asked the platform to set `content_changed`. They now follow ADR-004, which leaves the comparison to each plugin, so the story passes.
 - [ ] Some test docstrings still have the old titles of criteria.
 - [x] Without the model, a bulk ingestion tried the download again for every file. A failed download now counts for a minute.
-- [ ] `get_parent_aggregate_score` and `delete_by_id` are only called by tests.
+- [x] `get_parent_aggregate_score` and `delete_by_id` were only called by tests. They went with SPEC-013.
 - [x] A built-in Markdown plugin that was removed, or added again with other settings, was back with its original ones after a restart. What was done with the plugin tools now lasts.
 - [ ] With a Python whose `sqlite3` can't load extensions, the error is a bare `AttributeError` that doesn't name the cause. This goes away with the move to Postgres.
 - [ ] A database from before the weighting feature has records without a weight row. `reindex` skips them, and they can't be rated. Nobody has such a database.

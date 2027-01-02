@@ -1,5 +1,7 @@
 # SPEC-009: Record Type Rename (doctype → record_type)
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Phase B of ADR-007. A purely mechanical rename — `doctype` becomes `record_type` throughout the codebase, completing the three-type model introduced in SPEC-008 Phase A. No new functionality; the concept is unchanged. This rename clarifies the role of this type: it is what the plugin *produced and stored*, not the input type or encoding.

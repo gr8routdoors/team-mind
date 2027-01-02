@@ -1,5 +1,7 @@
 # SPEC-005: Idempotent Ingestion — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 This spec makes ingestion context-aware by providing processors with information about previously-ingested content for each URI. The platform looks up what is stored under each URI, and passes it to processors as a structured `IngestionContext`, so they can make intelligent re-ingestion decisions. It never reads the content. The processor does, so finding out whether it changed is the job of the processor.

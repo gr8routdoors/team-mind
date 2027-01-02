@@ -1,5 +1,7 @@
 # SPEC-005: Idempotent Ingestion with Content Hashing
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Makes ingestion aware of previously-ingested content by providing plugins with structured context about each URI: whether it's been seen before, the content hash and plugin version stored last time, and the IDs of existing rows. Plugins compare the hash with the content they read, and make intelligent decisions — skip unchanged content, re-process with a new plugin version, or wipe and replace stale data.

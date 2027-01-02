@@ -1,5 +1,7 @@
 # SPEC-011: Document Segments
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Introduces a formal parent-child relationship on the `documents` table via a `parent_id` column. Parent documents serve as logical containers with metadata but no vector embedding. Segments (children) are the searchable, independently-weighted atoms. This formalizes the micro-document pattern already used by MarkdownPlugin and needed by the travel plugin.

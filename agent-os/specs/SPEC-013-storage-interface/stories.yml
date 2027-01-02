@@ -3,7 +3,7 @@
 # status: failing | passing
 #
 # Every story keeps the tests that drive the real server and command line
-# passing with the results they expect today.
+# passing with the results they expected before.
 
 stories:
   STORY-001:
@@ -95,5 +95,16 @@ stories:
       passes. A test makes sure that only storage/sqlite and its own tests import
       sqlite3. The plugin guide and system overview describe the interface, and
       ADR-012 is accepted.
-    status: failing
+    status: passing
     verified_by:
+      - tests/core/test_store_boundary.py
+      - tests/core/storage/test_delete_operations.py
+      - tests/core/storage/test_get_document_with_segments.py
+      - tests/core/storage/test_keeping_sent_texts.py
+      - tests/core/storage/test_rating_records.py
+      - tests/core/storage/test_replacing_sources.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/storage/test_scoped_queries.py
+      - tests/core/storage/test_searching_records.py
+      - tests/core/storage/test_tenants_and_plugins.py
+      - tests/core/storage/test_upkeep_of_vectors.py

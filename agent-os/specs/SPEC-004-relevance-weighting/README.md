@@ -1,5 +1,7 @@
 # SPEC-004: Relevance Weighting System
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Adds platform-managed relevance weighting to Team Mind's retrieval system. Documents gain or lose value based on usage feedback and time-based decay. The platform handles all scoring math; plugins influence it by declaring decay policies on their record types and receiving weighted results automatically.

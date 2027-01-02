@@ -1,5 +1,7 @@
 # SPEC-006: Plugin Lifecycle Management — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 This spec adds runtime plugin management: dynamic registration/unregistration, filtered event subscriptions, and persistent plugin state. The system transitions from a compile-time plugin roster to a managed lifecycle.

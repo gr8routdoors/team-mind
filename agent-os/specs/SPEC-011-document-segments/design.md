@@ -1,5 +1,7 @@
 # SPEC-011: Document Segments — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Adds a `parent_id` column to the `documents` table, enabling formal parent-child relationships. Parent documents are metadata containers with no vector or weight. Segments are searchable, ratable children. MarkdownPlugin is updated to use this pattern. Documentation is updated across the project.

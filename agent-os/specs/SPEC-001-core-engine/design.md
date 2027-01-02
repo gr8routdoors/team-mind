@@ -1,5 +1,7 @@
 # SPEC-001: Core Information Architecture (MVP) — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 This MVP establishes the "Core Engine" backend in Python. It centers around a pluggable architecture where the MCP server handles external connectivity, the Ingestion Engine hands files/urls to the plugins as "Bundles", the Storage Layer manages SQLite connections, and individual Plugins register specialized tools and handle domain-specific data extraction.

@@ -1,5 +1,7 @@
 # SPEC-007: Reliability Seeding
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Enables documents to be seeded with an initial reliability score at ingestion time. Three layers contribute: an ingest hint from the caller (always present on the bundle), a plugin default (declared on RecordTypeSpec), and a plugin override (decided at process time). The plugin has the last word, because it chooses which hint it passes to `write_record`, and it always has the ingest hint available to inform its decision.
