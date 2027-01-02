@@ -16,6 +16,7 @@ from stored import rate, read_records, read_weight, save_parent
 
 from team_mind_mcp.embedding import content_hash, embed_in_background
 from team_mind_mcp.ingestion import IngestionPipeline
+from team_mind_mcp.ingestion_report import IngestionOutcome
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.registry import PluginRegistry
@@ -92,7 +93,7 @@ async def test_a_newer_text_waits_for_the_older_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given a text that takes long to embed
-    newer: list[asyncio.Task[IngestionBundle]] = []
+    newer: list[asyncio.Task[IngestionOutcome]] = []
 
     async def send_newer_text() -> None:
         task = asyncio.create_task(ingest(pipeline, sent={NOTE: "Newer."}))
@@ -144,11 +145,11 @@ async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     with monkeypatch.context() as full_disk:
         error = sqlite3.OperationalError("disk is full")
         fail_at(full_disk, f"{uri}#chunk-1", error)
-        bundle = await ingest(pipeline, uri, new_uri)
+        outcome = await ingest(pipeline, uri, new_uri)
 
     # Then the failure is named, the old version is whole, and the new page is stored
-    assert bundle.failures == {uri: "it could not be stored: disk is full"}
-    assert bundle.stored_uris == [new_uri]
+    assert outcome.failures == {uri: "it could not be stored: disk is full"}
+    assert outcome.stored_uris == [new_uri]
     assert read_chunks(storage) == ["Old.", "New."]
 
     # And when they are ingested without the failure, then both are stored once
@@ -170,7 +171,7 @@ async def test_an_interruption_leaves_the_old_version(
 
     # When someone stops the program at the second chunk. The plugin is called
     # directly, since an interruption of a pipeline would also stop the test.
-    bundle = IngestionBundle(uris=[uri], storage=storage)
+    bundle = IngestionBundle(uris=[uri], records=storage)
     with monkeypatch.context() as stop:
         fail_at(stop, f"{uri}#chunk-1", KeyboardInterrupt())
         with pytest.raises(KeyboardInterrupt):
@@ -196,10 +197,10 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
     fail_at(monkeypatch, f"{NOTE}#chunk-0", error)
 
     # When a new version is sent in
-    bundle = await ingest(pipeline, sent={NOTE: "New."})
+    outcome = await ingest(pipeline, sent={NOTE: "New."})
 
     # Then the sender hears of it, and the old text and its chunk still agree
-    assert bundle.failures == {NOTE: "it could not be stored: disk is full"}
+    assert outcome.failures == {NOTE: "it could not be stored: disk is full"}
     assert read_chunks(storage) == ["Old."]
     assert storage.read_sent_texts(NOTE) == {markdown.name: "Old."}
 
@@ -254,10 +255,10 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     monkeypatch.setattr(storage, "replace_source", replace_too_late)
 
     # When it is ingested
-    bundle = await ingest(pipeline, sent={NOTE: "Same."})
+    outcome = await ingest(pipeline, sent={NOTE: "Same."})
 
     # Then the other program's record is the only one
-    assert bundle.unchanged_uris == [NOTE]
+    assert outcome.unchanged_uris == [NOTE]
     assert [record.id for record in read_records(storage)] == its_records
 
 
@@ -277,10 +278,10 @@ async def test_a_text_that_was_sent_in_goes_on_top_of_another_programs(
     while_embedding(monkeypatch, store_and_rate)
 
     # When a text is sent in
-    bundle = await ingest(pipeline, sent={NOTE: "Two.\n\nThree."})
+    outcome = await ingest(pipeline, sent={NOTE: "Two.\n\nThree."})
 
     # Then it is stored in place of the other one, and has the rating
-    assert bundle.stored_uris == [NOTE]
+    assert outcome.stored_uris == [NOTE]
     assert read_chunks(storage) == ["Two.", "Three."]
     assert storage.read_sent_texts(NOTE) == {markdown.name: "Two.\n\nThree."}
     two, three = read_records(storage, "markdown_chunk")
@@ -335,11 +336,11 @@ async def test_an_older_version_does_not_replace_a_newer_one(
         await ingest(other_program, uri)
 
     while_embedding(monkeypatch, store_third_version)
-    bundle = await ingest(pipeline, uri)
+    outcome = await ingest(pipeline, uri)
 
     # Then the version that was read before the change is not stored over it
     assert read_chunks(storage) == ["Third."]
-    assert bundle.failures == {}
+    assert outcome.failures == {}
 
 
 async def test_a_file_that_others_keep_storing_is_given_up(
@@ -360,10 +361,10 @@ async def test_a_file_that_others_keep_storing_is_given_up(
     while_embedding(monkeypatch, send_another_text)
 
     # When the file is ingested
-    bundle = await ingest(pipeline, uri)
+    outcome = await ingest(pipeline, uri)
 
     # Then it ends, names the file, and leaves the newest text in place
-    assert "other programs keep storing it" in bundle.failures[uri]
+    assert "other programs keep storing it" in outcome.failures[uri]
     assert read_chunks(storage) == [texts[-1]]
 
 
@@ -375,10 +376,10 @@ async def test_an_unchanged_text_does_not_wait_for_other_writers(
 
     # When it is ingested again while another program is writing
     with another_program_writing(storage):
-        bundle = await ingest(pipeline, sent={NOTE: "Same."})
+        outcome = await ingest(pipeline, sent={NOTE: "Same."})
 
     # Then it is skipped, with nothing to wait for
-    assert bundle.unchanged_uris == [NOTE]
+    assert outcome.unchanged_uris == [NOTE]
 
 
 async def test_other_work_goes_on_during_a_batch(

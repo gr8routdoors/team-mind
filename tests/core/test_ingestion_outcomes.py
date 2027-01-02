@@ -1,7 +1,6 @@
 """What an ingestion says became of each item."""
 
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
 
@@ -10,7 +9,7 @@ from files import write_file
 from stand_ins import StandInObserver, StandInProcessor
 
 from team_mind_mcp.ingestion import IngestionPipeline
-from team_mind_mcp.ingestion_report import describe_ingestion
+from team_mind_mcp.ingestion_report import IngestionOutcome, describe_ingestion
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 
 
@@ -49,17 +48,15 @@ async def ingest(
     pipeline: IngestionPipeline,
     uris: list[str],
     *plugins: StandInProcessor | StandInObserver,
-) -> IngestionBundle:
+) -> IngestionOutcome:
     """Ingest a text under each URI, with these plugins."""
     for plugin in plugins:
         pipeline.registry.register(plugin, semantic_types=["*"])
-    bundle = await pipeline.ingest(
+    return await pipeline.ingest(
         uris,
         contents=dict.fromkeys(uris, "text"),
         declared_media_types=dict.fromkeys(uris, "text/plain"),
     )
-    assert bundle is not None
-    return bundle
 
 
 async def test_each_item_gets_one_outcome(pipeline: IngestionPipeline) -> None:
@@ -67,13 +64,13 @@ async def test_each_item_gets_one_outcome(pipeline: IngestionPipeline) -> None:
     processor = UnevenProcessor("notes", stores=["n:1"], cannot_read=["n:2"])
 
     # When both are ingested, and one that it has no use for
-    bundle = await ingest(pipeline, ["n:1", "n:2", "n:3"], processor)
+    outcome = await ingest(pipeline, ["n:1", "n:2", "n:3"], processor)
 
     # Then each has its own outcome
-    assert bundle.stored_uris == ["n:1"]
-    assert bundle.failures == {"n:2": "it is locked"}
-    assert bundle.unchanged_uris == ["n:3"]
-    assert describe_ingestion(bundle) == (
+    assert outcome.stored_uris == ["n:1"]
+    assert outcome.failures == {"n:2": "it is locked"}
+    assert outcome.unchanged_uris == ["n:3"]
+    assert describe_ingestion(outcome) == (
         "Stored 1 item. 1 item had nothing new to store. "
         "Not stored: n:2 (it is locked)."
     )
@@ -87,9 +84,9 @@ async def test_an_item_that_one_processor_stored_is_stored(
     second = UnevenProcessor("second", stores=["n:1"])
 
     # When it is ingested, then it counts as stored
-    bundle = await ingest(pipeline, ["n:1"], first, second)
-    assert bundle.stored_uris == ["n:1"]
-    assert bundle.failures == {}
+    outcome = await ingest(pipeline, ["n:1"], first, second)
+    assert outcome.stored_uris == ["n:1"]
+    assert outcome.failures == {}
 
 
 async def test_a_processor_that_skips_an_item_hides_no_failure(
@@ -100,9 +97,9 @@ async def test_a_processor_that_skips_an_item_hides_no_failure(
     second = UnevenProcessor("second")
 
     # When it is ingested, then the caller still hears that it could not be read
-    bundle = await ingest(pipeline, ["n:1"], first, second)
-    assert bundle.failures == {"n:1": "it is locked"}
-    assert bundle.unchanged_uris == []
+    outcome = await ingest(pipeline, ["n:1"], first, second)
+    assert outcome.failures == {"n:1": "it is locked"}
+    assert outcome.unchanged_uris == []
 
 
 @pytest.mark.parametrize(
@@ -119,12 +116,12 @@ async def test_what_a_failing_processor_did_is_reported_as_uncertain(
     broken = BrokenProcessor("broken")
 
     # When an item is ingested, then it counts neither as stored nor as skipped
-    bundle = await ingest(pipeline, ["n:1"], broken, *others)
-    assert bundle.stored_uris == bundle.unchanged_uris == []
-    assert bundle.uncertain_uris == ["n:1"]
+    outcome = await ingest(pipeline, ["n:1"], broken, *others)
+    assert outcome.stored_uris == outcome.unchanged_uris == []
+    assert outcome.uncertain_uris == ["n:1"]
 
     # And the report claims neither a store nor that there was none
-    assert describe_ingestion(bundle) == (
+    assert describe_ingestion(outcome) == (
         "The plugin 'broken' failed and may have stored only part: "
         "RuntimeError: out of paper. Perhaps not stored: n:1."
     )
@@ -138,19 +135,19 @@ async def test_a_failing_processor_does_not_silence_the_others(
     observer = StandInObserver()
 
     # When the item is ingested
-    bundle = await ingest(
+    outcome = await ingest(
         pipeline, ["n:1"], BrokenProcessor("broken"), working, observer
     )
 
     # Then it counts as stored, and the observer hears of it
-    assert bundle.stored_uris == ["n:1"]
-    assert bundle.uncertain_uris == []
-    assert observer.calls == [bundle.events]
-    assert [event.plugin for event in bundle.events] == ["working"]
+    assert outcome.stored_uris == ["n:1"]
+    assert outcome.uncertain_uris == []
+    assert observer.calls == [outcome.events]
+    assert [event.plugin for event in outcome.events] == ["working"]
 
     # And the failure is named
-    assert bundle.plugin_errors == {"broken": "RuntimeError: out of paper"}
-    assert describe_ingestion(bundle) == (
+    assert outcome.plugin_errors == {"broken": "RuntimeError: out of paper"}
+    assert describe_ingestion(outcome) == (
         "Stored 1 item. The plugin 'broken' failed and may have stored only part: "
         "RuntimeError: out of paper."
     )
@@ -164,13 +161,13 @@ async def test_a_failing_observer_does_not_silence_the_others(
     observer = StandInObserver()
 
     # When an item is ingested
-    bundle = await ingest(
+    outcome = await ingest(
         pipeline, ["n:1"], processor, BrokenObserver("broken"), observer
     )
 
     # Then it counts as stored, the second one hears of it, and the log names the first
-    assert bundle.stored_uris == ["n:1"]
-    assert observer.calls == [bundle.events]
+    assert outcome.stored_uris == ["n:1"]
+    assert observer.calls == [outcome.events]
     assert caplog.messages == ["Observer 'broken' failed on completed ingestion"]
 
 
@@ -185,48 +182,48 @@ async def test_unchanged_and_unreadable_files_are_told_apart(
     await pipeline.ingest([stored])
 
     # When all of them are ingested
-    bundle = await pipeline.ingest([stored, new, binary.as_uri()])
+    outcome = await pipeline.ingest([stored, new, binary.as_uri()])
 
     # Then each has its own outcome
-    assert bundle is not None
-    assert bundle.unchanged_uris == [stored]
-    assert bundle.stored_uris == [new]
-    assert list(bundle.failures) == [binary.as_uri()]
+    assert outcome.unchanged_uris == [stored]
+    assert outcome.stored_uris == [new]
+    assert list(outcome.failures) == [binary.as_uri()]
 
 
 FILES = [f"file:///{number}.py" for number in range(12)]
-WITH_A_TEXT = IngestionBundle(uris=[*FILES, "n:1"], contents={"n:1": "text"})
+ITEMS = [*FILES, "n:1"]
 
 
 @pytest.mark.parametrize(
-    "bundle",
+    "outcome",
     [
         pytest.param(
-            replace(WITH_A_TEXT, unaccepted=dict.fromkeys(WITH_A_TEXT.uris, "a/b")),
+            IngestionOutcome(sent_uris={"n:1"}, unaccepted=dict.fromkeys(ITEMS, "a/b")),
             id="nobody takes them",
         ),
         pytest.param(
-            replace(WITH_A_TEXT, uncertain_uris=WITH_A_TEXT.uris),
+            IngestionOutcome(sent_uris={"n:1"}, uncertain_uris=ITEMS),
             id="a plugin failed on them",
         ),
     ],
 )
-def test_a_long_list_of_files_is_cut_short(bundle: IngestionBundle) -> None:
+def test_a_long_list_of_files_is_cut_short(outcome: IngestionOutcome) -> None:
     # Given more files than anyone wants to read about, and a text that was sent in
     # When what became of them is described
-    report = describe_ingestion(bundle)
+    report = describe_ingestion(outcome)
 
     # Then the text and the first ten files are named, and the rest are counted
-    assert [uri for uri in bundle.uris if uri in report] == [*FILES[:10], "n:1"]
+    assert [uri for uri in ITEMS if uri in report] == [*FILES[:10], "n:1"]
     assert "; and 2 more." in report
 
 
 def test_every_rejected_or_failed_item_is_named() -> None:
     # Given many items that were rejected, or that could not be read
     items = {f"n:{number}": "no" for number in range(12)}
-    failed = IngestionBundle(uris=[], failures=items)
 
     # When they are described, then each of them is named
     named = "; ".join(f"{uri} (no)" for uri in items)
-    for report in (describe_ingestion(None, items), describe_ingestion(failed)):
+    rejected = describe_ingestion(IngestionOutcome(), items)
+    failed = describe_ingestion(IngestionOutcome(failures=items))
+    for report in (rejected, failed):
         assert report == f"Nothing was stored. Not stored: {named}."

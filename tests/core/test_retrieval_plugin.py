@@ -272,23 +272,22 @@ async def test_a_text_that_a_plugin_keeps_itself_is_left_alone(
 
 async def send(pipeline: IngestionPipeline, text: str) -> dict[str, str]:
     """Send a text in as ``note://1``, and return the errors of the plugins."""
-    bundle = await pipeline.ingest(
+    outcome = await pipeline.ingest(
         ["note://1"],
         contents={"note://1": text},
         declared_media_types={"note://1": "text/plain"},
     )
-    assert bundle
-    return bundle.plugin_errors
+    assert outcome
+    return outcome.plugin_errors
 
 
 class StoresThenFails(StandInProcessor):
     """Stores the first text it is given and then breaks, every time."""
 
     async def process_bundle(self, bundle: IngestionBundle) -> NoReturn:
-        assert bundle.storage
         for uri in bundle.uris:
-            if not await bundle.storage.documents_at(uri):
-                await save_document(bundle.storage, uri, plugin=self.name)
+            if not await bundle.records.documents_at(uri):
+                await save_document(bundle.records, uri, plugin=self.name)
         raise RuntimeError("broken")
 
 
@@ -313,10 +312,9 @@ class UpdatesThenFails(StandInProcessor):
     """Updates its record in place, and then can't go on."""
 
     async def process_bundle(self, bundle: IngestionBundle) -> NoReturn:
-        assert bundle.storage
         for uri, text in bundle.contents.items():
             size = {"size": len(text)}
-            await save_document(bundle.storage, uri, size, plugin=self.name)
+            await save_document(bundle.records, uri, size, plugin=self.name)
         raise RuntimeError("broken")
 
 

@@ -46,7 +46,7 @@ graph TD
 
     IngestPlugin -->|Triggers| Pipeline
     Pipeline -->|routes by tenant_id| TSM
-    TSM -->|injects bundle.storage| MarkdownPlugin
+    TSM -->|injects bundle.records| MarkdownPlugin
     TSM --- SYS
     TSM --- DB1
     TSM --- DB2

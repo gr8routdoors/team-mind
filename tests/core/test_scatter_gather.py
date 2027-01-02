@@ -189,8 +189,7 @@ class SlowProcessor(StandInProcessor):
         await find_best(self._tenants)
         self._tenants.create_tenant("new")
         self._tenants.get_adapter("new")
-        assert bundle.storage
-        await save_record(bundle.storage, bundle.uris[0], plugin=self.name)
+        await save_record(bundle.records, bundle.uris[0], plugin=self.name)
         return []
 
 
@@ -204,13 +203,12 @@ async def test_a_search_during_an_ingestion_does_not_break_it(
     registry.register(SlowProcessor(ranked_notes), semantic_types=["*"])
 
     # When a search visits the other tenants in the meantime
-    bundle = await pipeline.ingest(
+    outcome = await pipeline.ingest(
         ["note://slow"], tenant_id="acme", contents={"note://slow": "text"}
     )
 
     # Then the ingestion still stores its note
-    assert bundle
-    assert bundle.plugin_errors == {}
+    assert outcome.plugin_errors == {}
     stored = await find_uris(
         ranked_notes.get_adapter("acme"), ANY_VECTOR, plugins=["slow"]
     )

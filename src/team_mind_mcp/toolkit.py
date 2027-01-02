@@ -133,7 +133,7 @@ def prepare_record(
 
 
 async def write_record(
-    records: RecordStore | None,
+    records: RecordStore,
     record_type: str,
     payload: JsonObject,
     uri: str,
@@ -153,7 +153,7 @@ async def write_record(
     half-life the record type declares now is taken over each time (ADR-003).
 
     Args:
-        records: Where to store it. That is None in a pipeline without a store.
+        records: Where to store it.
         record_type: The name of its type.
         payload: What the record says. It is stored as it is.
         uri: What the record is about, or where it is from.
@@ -175,7 +175,6 @@ async def write_record(
     Raises:
         RecordValidationError: The payload doesn't fit the schema of its type.
         ValueError: The reliability isn't between 0 and 1, or the parent isn't there.
-        RuntimeError: There is no store.
     """
     draft = prepare_record(
         RecordKey(uri, spec.plugin, record_type),
@@ -191,7 +190,4 @@ async def write_record(
         vector = None
     elif vector is None:
         vector = embed_text(text)
-
-    if records is None:
-        raise RuntimeError("There is no storage to write the record to")
     return await records.save(replace(draft, vector=vector, parent_id=parent_id))

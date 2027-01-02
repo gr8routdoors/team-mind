@@ -72,12 +72,11 @@ async def test_a_processor_with_only_a_name_takes_any_file_and_stores_nothing(
 
     # When files of a known and an unknown type are ingested
     files = [write_file(tmp_path / name, "Text.") for name in ("a.md", "b.unknown")]
-    bundle = await pipeline.ingest(files)
+    outcome = await pipeline.ingest(files)
 
     # Then it accepted both, and had nothing to store for them
-    assert bundle is not None
-    assert bundle.unchanged_uris == files
-    assert bundle.events == []
+    assert outcome.unchanged_uris == files
+    assert outcome.events == []
 
 
 async def test_an_observer_with_only_a_name_lets_everything_pass(
@@ -120,11 +119,10 @@ async def test_the_markdown_plugin_reports_what_it_stored(
     ]
 
     # When they are ingested
-    bundle = await pipeline.ingest(files, semantic_types=["recipes"])
+    outcome = await pipeline.ingest(files, semantic_types=["recipes"])
 
     # Then there is an event for each record type, with the ids of all its records
-    assert bundle is not None
-    reported = json.loads(json.dumps([asdict(event) for event in bundle.events]))
+    reported = json.loads(json.dumps([asdict(event) for event in outcome.events]))
     sources, chunks = (
         [record.id for record in read_records(storage, record_type)]
         for record_type in ("markdown_source", "markdown_chunk")

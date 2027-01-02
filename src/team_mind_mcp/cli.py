@@ -212,7 +212,7 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
         return 1
 
     try:
-        bundle = await pipeline.ingest(
+        outcome = await pipeline.ingest(
             uris,
             semantic_types=args.semantic_types,
             reliability_hint=args.reliability_hint,
@@ -221,10 +221,10 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     except InvalidTenantIdError as error:
         print(error, file=sys.stderr)
         return 2
-    print(describe_ingestion(bundle), file=sys.stderr)
-    if not all_found or bundle is None or bundle.failures or bundle.plugin_errors:
+    print(describe_ingestion(outcome), file=sys.stderr)
+    if not all_found or outcome.failures or outcome.plugin_errors:
         return 1
-    return 0 if bundle.stored_uris or bundle.unchanged_uris else 1
+    return 0 if outcome.stored_uris or outcome.unchanged_uris else 1
 
 
 def _resolve_targets(args: argparse.Namespace) -> tuple[list[str], bool]:

@@ -38,12 +38,11 @@ async def test_the_events_of_all_processors_are_returned_in_one_list(
     registry.register(StandInProcessor("first", events=two), semantic_types=["*"])
     registry.register(StandInProcessor("second", events=three), semantic_types=["*"])
 
-    # When the pipeline ingests a bundle
-    bundle = await pipeline.ingest([page.as_uri()])
+    # When the pipeline ingests a page
+    outcome = await pipeline.ingest([page.as_uri()])
 
-    # Then the returned bundle has all five in a single flat list
-    assert bundle is not None
-    assert bundle.events == [*two, *three]
+    # Then the outcome has all five in a single flat list
+    assert outcome.events == [*two, *three]
 
 
 async def test_observers_are_called_once_all_processors_have_finished(

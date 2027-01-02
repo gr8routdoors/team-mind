@@ -254,10 +254,10 @@ async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
 
     # When the same is ingested again while another program is writing
     with another_program_writing(storage):
-        bundle = await ingest(pipeline, sent={file_uri: text})
+        outcome = await ingest(pipeline, sent={file_uri: text})
 
     # Then there is nothing to change, so nothing to wait for
-    assert bundle.plugin_errors == {}
+    assert outcome.plugin_errors == {}
 
 
 # --- Helper records ---

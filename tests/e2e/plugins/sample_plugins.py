@@ -143,7 +143,7 @@ class FileNames(IngestProcessor):
         events: list[IngestionEvent] = []
         for uri in bundle.uris:
             doc_id = await write_record(
-                bundle.storage,
+                bundle.records,
                 spec.name,
                 {"name": uri.rsplit("/", 1)[-1]},
                 uri,
