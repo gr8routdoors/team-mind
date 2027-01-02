@@ -891,6 +891,40 @@ async def test_a_text_gets_its_place_when_another_ingest_has_dropped_it(
     assert read_notes(storage, NOTE) == [("Sent", "Sent")]
 
 
+async def test_a_text_that_comes_back_meanwhile_outlives_an_older_record(
+    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+) -> None:
+    # Given a text with a kind of record that a plugin has given up
+    await save_record(storage, NOTE, {"made_from": "First"}, record_type="memo")
+    await keep_text(storage, NOTE, "notes", "First")
+    second_is_saved, first_is_back, second_is_done = (asyncio.Event() for _ in "123")
+
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        raw = {"local_payload": text}
+        await save_record(records, uri, raw, record_type="raw")
+        await save(records, uri, text)
+        if text == "Second":
+            second_is_saved.set()
+            await first_is_back.wait()
+        await records.delete(RecordKey(uri, "notes", "raw"))
+        if text == "First":
+            first_is_back.set()
+            await second_is_done.wait()
+        await records.delete(RecordKey(uri, "notes", "memo"))
+        second_is_done.set()
+
+    register(registry, store)
+
+    # When the text comes once more, before the ingest of a second one has deleted
+    # what the plugin stored before
+    second = asyncio.create_task(ingest(pipeline, sent={NOTE: "Second"}))
+    await second_is_saved.wait()
+    await asyncio.gather(second, ingest(pipeline, sent={NOTE: "First"}))
+
+    # Then the note has the text that it is made from
+    assert read_notes(storage, NOTE) == [("First", "First")]
+
+
 async def test_a_deletion_leaves_the_text_of_another_plugin(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:

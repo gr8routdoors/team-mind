@@ -67,7 +67,9 @@ class _Item:
     def note_saved(self, kept_text: str | None) -> None:
         """Take in that a record is saved, and which text the store keeps with it."""
         self.has_saved = True
-        if kept_text is not None:
+        if kept_text is None:
+            self.earlier.pop(self.plugin, None)
+        else:
             self.earlier[self.plugin] = kept_text
 
 
