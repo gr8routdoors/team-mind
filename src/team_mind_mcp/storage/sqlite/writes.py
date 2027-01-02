@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections.abc import Iterable
 
+from team_mind_mcp.storage.errors import RecordNotFoundError
 from team_mind_mcp.storage.records import DocumentDraft, RecordDraft, RecordId
 
 
@@ -15,7 +16,7 @@ def add_document(
     """Add a document, without a vector or a weight, and return its id.
 
     Raises:
-        ValueError: The document that it should be a part of isn't there.
+        RecordNotFoundError: The document that it should be a part of isn't there.
     """
     if parent_id is not None:
         _require(connection, parent_id)
@@ -61,7 +62,9 @@ def change_document(
     Its vector and its weight are not part of that.
 
     Raises:
-        ValueError: The document isn't there, or the one that it should be a part of.
+        RecordNotFoundError: The document isn't there, or the one that it should be a
+            part of.
+        ValueError: It should be a part of itself.
     """
     if record.parent_id == doc_id:
         raise ValueError(f"Document id={doc_id} cannot be its own parent")
@@ -117,8 +120,8 @@ def _require(connection: sqlite3.Connection, doc_id: int) -> None:
     """Make sure that a document is there.
 
     Raises:
-        ValueError: It isn't.
+        RecordNotFoundError: It isn't.
     """
     found = connection.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,))
     if found.fetchone() is None:
-        raise ValueError(f"No document with id={doc_id}")
+        raise RecordNotFoundError(f"No document with id={doc_id}")

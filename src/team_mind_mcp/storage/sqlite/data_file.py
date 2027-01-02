@@ -7,6 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 
 from team_mind_mcp.storage.sqlite import setup
+from team_mind_mcp.storage.sqlite.failures import as_storage_errors
 
 # A program that waits to write looks every 0.1 seconds whether it can.
 _SECONDS_BEFORE_A_PAUSE = 0.2
@@ -26,13 +27,15 @@ class DataFile:
 
         Raises:
             RuntimeError: The extension for vectors can't be loaded.
+            StorageError: SQLite can't open the file or update its tables.
         """
-        self._open_connection = setup.connect(self.path)
-        try:
-            setup.create_tables(self._open_connection)
-        except Exception:
-            self.close()
-            raise
+        with as_storage_errors():
+            self._open_connection = setup.connect(self.path)
+            try:
+                setup.create_tables(self._open_connection)
+            except Exception:
+                self.close()
+                raise
 
     def close(self) -> None:
         """Close the file, if it is open."""
@@ -52,6 +55,16 @@ class DataFile:
         return self._open_connection
 
     @contextmanager
+    def connected(self) -> Generator[sqlite3.Connection]:
+        """Use the connection, for what is a single step by itself.
+
+        Raises:
+            StorageError: SQLite failed.
+        """
+        with as_storage_errors():
+            yield self.connection
+
+    @contextmanager
     def transaction(self) -> Generator[None]:
         """Make the writes inside the block one step: all of them, or none.
 
@@ -59,8 +72,11 @@ class DataFile:
 
         Don't ``await`` inside the block. Other work would run in the meantime,
         and its writes would become part of this step.
+
+        Raises:
+            StorageError: SQLite failed, so none of them were made.
         """
-        with self.connection as connection:
+        with as_storage_errors(), self.connection as connection:
             # Taking the write lock at once makes another program's write wait its
             # turn, where a later upgrade of the lock could fail.
             connection.execute("BEGIN IMMEDIATE")

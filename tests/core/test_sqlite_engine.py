@@ -13,9 +13,18 @@ from contextlib import closing
 from typing import Any
 
 import pytest
-from stored import find_uris, keep_text, open_file, read_records, run_sql, save_record
+from stored import (
+    find_uris,
+    keep_text,
+    open_file,
+    rate,
+    read_records,
+    run_sql,
+    save_record,
+)
 
-from team_mind_mcp.storage import RecordKey, RecordStore
+from team_mind_mcp.storage import RecordKey, RecordStore, StorageError
+from team_mind_mcp.storage.errors import RecordTooLargeError, describe_error
 from team_mind_mcp.storage.sqlite.data_file import DataFile
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
@@ -147,7 +156,7 @@ async def test_a_source_with_no_sent_text_needs_no_turn_to_write(
     # Given a stored source, and another program that is writing
     await save_record(records, "note://1")
     other_program.execute("BEGIN IMMEDIATE")
-    with pytest.raises(sqlite3.OperationalError, match="locked"):
+    with pytest.raises(StorageError, match="locked"):
         await save_record(records, "note://2")
 
     # When the pipeline drops the text that might have been sent in for the source
@@ -205,7 +214,7 @@ async def test_a_deletion_that_fails_halfway_deletes_nothing(
     )
 
     # When it is to be deleted, then that fails
-    with pytest.raises(sqlite3.Error, match="disk is full"):
+    with pytest.raises(StorageError, match="disk is full"):
         await records.delete(RecordKey("note://1", "notes", "note"))
 
     # And it is still there, with its vector
@@ -224,12 +233,49 @@ async def test_saving_goes_on_after_sqlite_undid_a_step_by_itself(
     )
 
     # When that record is saved, then the error tells of it
-    with pytest.raises(sqlite3.Error, match="disk is full"):
+    with pytest.raises(StorageError, match="disk is full"):
         await save_record(records, "note://too-large")
 
     # And another record is stored as usual
     await save_record(records, "note://later")
     assert [record.uri for record in read_records(records)] == ["note://later"]
+
+
+# --- What SQLite says went wrong ---
+
+
+async def test_an_error_goes_by_the_name_that_sqlite_has_for_it(
+    records: SqliteRecordStore,
+) -> None:
+    # Given a file whose records are gone
+    run_sql(records, "DROP TABLE documents")
+
+    # When they are read
+    with pytest.raises(StorageError) as raised:
+        await records.documents_at("note://1")
+
+    # Then the error is that of any store, but tells what SQLite's own one was
+    assert isinstance(raised.value.__cause__, sqlite3.OperationalError)
+    assert describe_error(raised.value) == (
+        "OperationalError: no such table: documents"
+    )
+
+
+async def test_a_record_that_is_too_large_is_refused(file: DataFile) -> None:
+    # Given a file that takes less than usual in one place
+    file.connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000)
+    records = SqliteRecordStore(file.path, lambda: file)
+
+    # When more is saved, then it is refused
+    with pytest.raises(RecordTooLargeError, match="too big"):
+        await save_record(records, metadata={"text": "x" * 20_000})
+
+
+async def test_an_id_that_is_too_large_for_sqlite_is_an_error_of_the_store(
+    records: SqliteRecordStore,
+) -> None:
+    with pytest.raises(StorageError, match="int too large"):
+        await rate(records, 2**70, 1)
 
 
 # --- Giving other programs a turn ---

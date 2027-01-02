@@ -1,6 +1,12 @@
 """What Team Mind stores, and the interfaces of the store that keeps it."""
 
-from team_mind_mcp.storage.errors import SourceChangedError, TenantNotFoundError
+from team_mind_mcp.storage.errors import (
+    RecordNotFoundError,
+    RecordTooLargeError,
+    SourceChangedError,
+    StorageError,
+    TenantNotFoundError,
+)
 from team_mind_mcp.storage.interface import RecordStore, Storage
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
@@ -53,9 +59,11 @@ __all__ = [
     "RecordDraft",
     "RecordId",
     "RecordKey",
+    "RecordNotFoundError",
     "RecordScore",
     "RecordStore",
     "RecordStoreWrapper",
+    "RecordTooLargeError",
     "RecordType",
     "Revision",
     "SavedRecord",
@@ -67,6 +75,7 @@ __all__ = [
     "SourceChangedError",
     "SourceDraft",
     "Storage",
+    "StorageError",
     "StoredRecord",
     "StoredSegment",
     "StoredSource",

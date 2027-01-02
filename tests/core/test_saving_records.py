@@ -37,6 +37,7 @@ from team_mind_mcp.storage import (
     DocumentDraft,
     RecordDraft,
     RecordKey,
+    RecordNotFoundError,
     RecordStore,
     SourceDraft,
 )
@@ -192,7 +193,7 @@ async def test_a_segment_of_an_unknown_document_is_refused(
 ) -> None:
     """SPEC-011 / STORY-003 / AC-002: An Unknown Parent Is an Error"""
     # When a record is saved as a segment of a document that isn't there
-    with pytest.raises(ValueError, match="No document with id=9999"):
+    with pytest.raises(RecordNotFoundError, match="No document with id=9999"):
         await save(records, KEY, metadata={}, content_hash="", parent_id=9999)
 
     # Then nothing is stored

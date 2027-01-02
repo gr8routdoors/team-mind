@@ -106,6 +106,41 @@ def test_a_folder_is_ingested_with_its_subfolders(
     assert status == 0
 
 
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[SqliteRecordStore]:
+    """The records that someone waited for until a search finds them."""
+    waited_for: list[SqliteRecordStore] = []
+
+    async def note(records: SqliteRecordStore) -> None:
+        waited_for.append(records)
+
+    monkeypatch.setattr(SqliteRecordStore, "wait_until_findable", note)
+    return waited_for
+
+
+@pytest.mark.parametrize("command", ["ingest", "reindex"])
+def test_a_command_ends_once_a_search_finds_what_it_stored(
+    command: str, page: Path, storage: SqliteStorage, waits: list[SqliteRecordStore]
+) -> None:
+    # Given a database, and a page
+    # When a command stores something, then it waits for what it stored
+    targets = [str(page)] if command == "ingest" else []
+    assert run_command("--db-path", storage.folder, command, *targets) == 0
+    assert len(waits) == 1
+
+
+def test_nothing_to_read_for_a_new_tenant_is_named(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Given an address that isn't one, and a tenant that isn't there yet
+    # When it is ingested for that tenant
+    status = run_command("ingest", "http://[bad/page.md", "--tenant-id", "new")
+
+    # Then the command says so
+    assert "Not stored: http://[bad/page.md" in capsys.readouterr().err
+    assert status == 1
+
+
 def test_a_web_address_that_does_not_answer_is_named(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

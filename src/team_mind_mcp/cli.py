@@ -3,7 +3,6 @@
 import argparse
 import os
 import shlex
-import sqlite3
 import sys
 import tomllib
 from pathlib import Path, PurePath
@@ -28,7 +27,7 @@ from team_mind_mcp.reindex import reindex
 from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import MCPGateway
-from team_mind_mcp.storage import InvalidTenantIdError, Storage
+from team_mind_mcp.storage import InvalidTenantIdError, Storage, StorageError
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
@@ -176,7 +175,7 @@ async def run_reindex(db_path: Path) -> int:
     except ModelNotAvailableError as error:
         print(error, file=sys.stderr)
         return 1
-    except sqlite3.OperationalError as error:
+    except StorageError as error:
         print(
             f"The rebuild stopped: {error}. If another program uses the database, "
             "close it. Then run this again.",
@@ -220,6 +219,9 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
         print(error, file=sys.stderr)
         return 2
     print(describe_ingestion(outcome), file=sys.stderr)
+    if outcome.stored_uris:
+        records = await storage.records_of(tenant_id)
+        await records.wait_until_findable()
     if not all_found or outcome.failures or outcome.plugin_errors:
         return 1
     return 0 if outcome.stored_uris or outcome.unchanged_uris else 1

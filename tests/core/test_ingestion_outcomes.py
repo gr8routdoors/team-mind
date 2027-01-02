@@ -11,6 +11,7 @@ from stand_ins import StandInObserver, StandInProcessor
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_report import IngestionOutcome, describe_ingestion
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
+from team_mind_mcp.storage import StorageError
 
 
 class UnevenProcessor(StandInProcessor):
@@ -31,9 +32,13 @@ class UnevenProcessor(StandInProcessor):
 class BrokenProcessor(StandInProcessor):
     """Raises, perhaps after it has stored something."""
 
+    def __init__(self, name: str, error: Exception | None = None) -> None:
+        super().__init__(name)
+        self._error = error or RuntimeError("out of paper")
+
     async def process_bundle(self, bundle: IngestionBundle) -> NoReturn:
         del bundle
-        raise RuntimeError("out of paper")
+        raise self._error
 
 
 class BrokenObserver(StandInObserver):
@@ -169,6 +174,18 @@ async def test_a_failing_processor_does_not_silence_the_others(
         "Stored 1 item. The plugin 'broken' failed and may have stored only part: "
         "RuntimeError: out of paper."
     )
+
+
+async def test_a_failing_database_is_named_in_its_own_words(
+    pipeline: IngestionPipeline,
+) -> None:
+    # Given a processor that the database stops, which has its own kind of error
+    error = StorageError("database is locked")
+    error.__cause__ = TimeoutError()
+
+    # When an item is ingested, then that is the kind that is named
+    outcome = await ingest(pipeline, ["n:1"], BrokenProcessor("broken", error))
+    assert outcome.plugin_errors == {"broken": "TimeoutError: database is locked"}
 
 
 async def test_a_failing_observer_does_not_silence_the_others(
