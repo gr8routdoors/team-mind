@@ -326,3 +326,53 @@ async def test_a_question_to_a_tenant_may_wait_for_other_work(
 
     # Then the records can still be read
     assert len(found) == 2
+
+
+@pytest.mark.parametrize("how", [{"query": "question"}, {}])
+async def test_a_search_can_be_kept_to_a_record_type(
+    ranked_notes: SqliteStorage, how: dict[str, str]
+) -> None:
+    # Given two late notes, behind two early ones
+    # When late ones are asked for, with a limit as JSON may write it
+    options = {"record_types": ["late"], "limit": 2.0}
+    found = await search(ranked_notes, "semantic_search", **how, **options)
+
+    # Then the early ones take no places
+    assert found == [3, 4]
+
+
+@pytest.mark.parametrize("how", [{"query": "question"}, {}])
+@pytest.mark.parametrize(
+    ("value", "found"),
+    [(1, [1, 2]), (1.0, [1, 2]), (True, [3]), (False, []), ("1", [4]), ("[1]", [])],
+)
+async def test_a_filter_tells_types_apart(
+    tenants: SqliteStorage,
+    storage: RecordStore,
+    how: dict[str, str],
+    value: str | float,
+    found: list[int],
+) -> None:
+    # Given notes with a field whose values look alike but differ in type
+    for number, stored in enumerate([1, 1.0, True, "1", [1], 0], start=1):
+        await save_record(storage, f"note://{number}", {"value": stored})
+
+    # When a search asks for a value, then only the same type matches
+    numbers = await search(
+        tenants, "semantic_search", **how, metadata_filters={"value": value}
+    )
+    assert sorted(numbers) == found
+
+
+@pytest.mark.parametrize(
+    ("tool", "query", "error"),
+    [
+        ("semantic_search", {"query": " "}, "query is empty"),
+        ("retrieve_documents", {"query_text": " "}, "query_text is required"),
+    ],
+)
+async def test_an_empty_query_is_an_error(
+    ranked_notes: SqliteStorage, tool: str, query: dict[str, str], error: str
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        await search(ranked_notes, tool, **query)

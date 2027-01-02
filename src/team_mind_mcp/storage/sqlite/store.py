@@ -77,7 +77,7 @@ class SqliteStorage(Storage):
 
         Raises:
             InvalidTenantIdError: The id names no folder.
-            RuntimeError: The storage is closed.
+            RuntimeError: The storage isn't open.
         """
         file = self._open_files.get(tenant_id) or self._open_file(tenant_id)
         self._open_files[tenant_id] = file

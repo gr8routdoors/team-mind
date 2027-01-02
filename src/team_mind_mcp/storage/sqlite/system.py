@@ -40,11 +40,20 @@ _TENANTS = """
 def connect(path: str) -> sqlite3.Connection:
     """Open the database, create it if it doesn't exist, and bring it up to date."""
     connection = sqlite3.connect(path)
+    try:
+        _create_tables(connection)
+    except Exception:
+        connection.close()
+        raise
+    return connection
+
+
+def _create_tables(connection: sqlite3.Connection) -> None:
+    """Create the tables, or bring those of an older version up to date."""
     with connection:
         connection.execute(_PLUGINS)
         setup.add_columns(connection, "registered_plugins", _LATER_PLUGIN_COLUMNS)
         connection.execute(_TENANTS)
-    return connection
 
 
 # --- Tenants ---

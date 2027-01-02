@@ -139,14 +139,25 @@ async def test_creating_a_tenant_again_changes_nothing(tenants: SqliteStorage) -
 @pytest.fixture
 def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The tenants whose files are opened during the test, in that order."""
+    return remember_tenants(monkeypatch, "open")
+
+
+@pytest.fixture
+def closed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The tenants whose files are closed during the test, in that order."""
+    return remember_tenants(monkeypatch, "close")
+
+
+def remember_tenants(monkeypatch: pytest.MonkeyPatch, call: str) -> list[str]:
+    """The tenants for whose files a method of ``DataFile`` is called from now on."""
     tenant_ids: list[str] = []
-    open_file = DataFile.open
+    method = getattr(DataFile, call)
 
-    def open_and_remember(file: DataFile) -> None:
+    def call_and_remember(file: DataFile) -> None:
         tenant_ids.append(Path(file.path).parent.name)
-        open_file(file)
+        method(file)
 
-    monkeypatch.setattr(DataFile, "open", open_and_remember)
+    monkeypatch.setattr(DataFile, call, call_and_remember)
     return tenant_ids
 
 
@@ -160,7 +171,7 @@ async def test_an_opened_tenant_is_kept_for_the_next_use(
 
 
 async def test_the_tenant_unused_for_longest_makes_room(
-    tenants: SqliteStorage, opened: list[str]
+    tenants: SqliteStorage, opened: list[str], closed: list[str]
 ) -> None:
     """AC-6: LRU eviction"""
     # Given 64 open tenants, as many as there can be at once
@@ -169,12 +180,14 @@ async def test_the_tenant_unused_for_longest_makes_room(
         await tenants.create_tenant(name)
         await tenants.records_of(name)
     assert opened == names
+    assert closed == []
 
     # When the first is used again, and then one more is opened
     first = await tenants.records_of("tenant-0")
     await tenants.records_of("default")
 
     # Then the second is closed, because all others were used after it
+    assert closed == ["tenant-1"]
     opened.clear()
     assert await is_open(first)
     for name in names[2:]:
@@ -199,17 +212,18 @@ async def test_an_unknown_plugin_cannot_be_disabled(tenants: SqliteStorage) -> N
 
 
 async def test_closing_closes_every_tenant_and_the_system_database(
-    tenants: SqliteStorage, storage: StorageAdapter
+    tenants: SqliteStorage, closed: list[str]
 ) -> None:
     """AC-8: close()"""
     # Given two open tenants
     await tenants.create_tenant("acme")
-    opened = [storage, await tenants.records_of("acme")]
-    assert all([await is_open(each) for each in opened])
+    records = [await tenants.records_of(name) for name in ("default", "acme")]
+    assert all([await is_open(each) for each in records])
 
     # When the storage is closed, then so are both of them
     await tenants.close()
-    assert not any([await is_open(each) for each in opened])
+    assert closed == ["default", "acme"]
+    assert not any([await is_open(each) for each in records])
 
     # And the storage can't be used any more
     with pytest.raises(RuntimeError, match="not open"):
