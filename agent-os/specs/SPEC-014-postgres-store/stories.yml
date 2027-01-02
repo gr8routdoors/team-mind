@@ -10,8 +10,9 @@ stories:
     name: Refuse what not every store can keep
     description: >
       Metadata becomes JSON in one place for every store. NaN and infinity are
-      refused, and so is a record over 10 MB. The SQLite store follows both
-      rules at once, and the shared tests check them.
+      refused, and so is a record over 10 MB. A score counts as nothing after
+      100 half-lives. The SQLite store follows these rules at once, and the
+      shared tests check them.
     status: failing
     verified_by: null
 
@@ -25,18 +26,19 @@ stories:
     verified_by: null
 
   STORY-003:
-    name: Save, replace, read and delete records
+    name: Save, find, rate and delete records
     description: >
-      Records, documents with segments, vectors and sent texts are kept in
-      Postgres. Writes to one tenant take turns, and happen whole or not at all.
+      Records, documents with segments, vectors and feedback are kept in
+      Postgres, and both searches with their filters find them. Writes to one
+      tenant take turns, and happen whole or not at all.
     status: failing
     verified_by: null
 
   STORY-004:
-    name: Search, rate and look after the vectors
+    name: Replace sources and look after the vectors
     description: >
-      Both searches, filters, feedback and the upkeep of vectors work on
-      Postgres, and every shared storage test passes on it.
+      Whole sources are replaced, sent texts are kept, and records can be
+      embedded anew. Every shared storage test passes on Postgres.
     status: failing
     verified_by: null
 

@@ -98,7 +98,7 @@
 - **Tenants share the tables,** and the keys make a link between two of them impossible.
 - **Vectors** are kept with the `pgvector` extension. A search compares all of a tenant's records that pass the filters, as it does today.
 - **SQLite goes completely,** along with the code that upgrades older SQLite databases. The `reindex` command stays, for a change of search model.
-- **`--database` and an address replace `--db-path`.** The password goes into Postgres's own password file.
+- **`--database` and an address replace `--db-path`.** The password goes into Postgres's own password file or a variable, never into the option.
 - **`docker compose up -d` starts a Postgres** on a person's own computer. The tests use the same image.
 - **The documents change with it:** the tech stack, the system overview and the decision records that assume SQLite or MongoDB. Until then, this roadmap is the current decision.
 

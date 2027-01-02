@@ -17,8 +17,9 @@
 | AC-007 | The database restarts while the server runs | Edge case |
 | AC-008 | Each command gives its connections back | Business rule |
 | AC-009 | Nothing else has changed | Integration |
-| AC-010 | A missing test database is never overlooked | Validation |
-| AC-011 | The local database is only for this computer | Validation |
+| AC-010 | No test reaches a person's database | Validation |
+| AC-011 | A missing test database is never overlooked | Validation |
+| AC-012 | The local database is only for this computer | Validation |
 
 ---
 
@@ -27,26 +28,26 @@
 ### AC-001: From nothing to a first search
 
 **Given** a computer with Docker, uv and a copy of the repo
-**When** the README's commands are run one after the other, by a check in GitHub Actions
-**Then** the last one finds what an earlier one stored.
+**When** a check in GitHub Actions follows the README: it starts the database, ingests, starts the server with exactly the client settings that the README shows, and searches through it
+**Then** the search finds what was ingested.
 
 ---
 
 ### AC-002: The option goes before the variable, and that before the local database
 
 **Given** each mix of `--database` and `TEAM_MIND_DATABASE_URL`
-**When** a command runs
-**Then** it uses the first of the option, the variable and `127.0.0.1:15432`
-**And** it names the user, host, port and database, without the password.
+**When** the address is worked out
+**Then** it is the first of the option, the variable and `127.0.0.1:15432`
+**And** a command names the user, host, port and database that it uses, without the password.
 
 ---
 
 ### AC-003: A password in the option is refused
 
-**Given** `--database` with a password in it, in either form of address that Postgres takes
+**Given** `--database` with a password in it, in either form of address that Postgres takes, or any other secret that Postgres's library knows
 **When** a command runs
-**Then** it ends with exit code 2 and points to the password file and the variable
-**And** it doesn't repeat the password.
+**Then** it ends with exit code 2 and points to the password file and the variables
+**And** it doesn't repeat the secret.
 
 ---
 
@@ -63,14 +64,14 @@
 **Given** an address where nothing answers
 **When** a command runs
 **Then** the reason is printed within 2 seconds
-**And** the command ends after about 30 seconds with exit code 1 and no traceback
-**And** for the local address, it says to run `docker compose up -d`.
+**And** the command ends after about 20 seconds with exit code 1 and no traceback
+**And** for the local address, it says to run `docker compose up -d` in Team Mind's folder.
 
 ---
 
 ### AC-006: The database comes up late
 
-**Given** a database that starts 5 seconds after the server
+**Given** a database that answers 5 seconds after the server was started
 **When** an AI client starts the server
 **Then** the server waits for it and then works.
 
@@ -79,8 +80,9 @@
 ### AC-007: The database restarts while the server runs
 
 **Given** a running server
-**When** Postgres is restarted
-**Then** calls fail with a clear message meanwhile, and work again afterwards without a restart of the server.
+**When** its connections are cut, and nothing answers for a while
+**Then** calls fail meanwhile with a message that has the reason
+**And** they work again within 10 seconds of the database's return, without a restart of the server.
 
 ---
 
@@ -88,7 +90,7 @@
 
 **Given** each command
 **When** it ends, also with an error
-**Then** it has closed every connection, and Postgres's log names none that was cut.
+**Then** Postgres has no connection of it left, and no pool is open.
 
 ---
 
@@ -100,7 +102,15 @@
 
 ---
 
-### AC-010: A missing test database is never overlooked
+### AC-010: No test reaches a person's database
+
+**Given** a computer with a database on the local address and `PGHOST` set
+**When** the tests run
+**Then** no test connects to either.
+
+---
+
+### AC-011: A missing test database is never overlooked
 
 **Given** no Postgres for the tests
 **When** the tests run
@@ -108,8 +118,9 @@
 
 ---
 
-### AC-011: The local database is only for this computer
+### AC-012: The local database is only for this computer
 
 **Given** `compose.yaml`
 **When** it is read by a test
-**Then** the port is open on 127.0.0.1 alone, and both servers use the version of pgvector that the checks use.
+**Then** the port is open on 127.0.0.1 alone
+**And** both servers use the image that the newer of the two checks uses.

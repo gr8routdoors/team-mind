@@ -19,17 +19,17 @@
 
 ### AC-001: No trace of SQLite is left
 
-**Given** the code, tests, dependencies, type stubs and lock file
+**Given** the code, its docstrings, the tests, dependencies, type stubs, lock file and README
 **When** they are searched for `sqlite`
-**Then** nothing is found, outside of old specs, decision records and release notes.
+**Then** nothing is found.
 
 ---
 
 ### AC-002: Only the Postgres store knows about Postgres
 
 **Given** every module outside `storage/postgres/`
-**When** its imports and texts are checked by a test
-**Then** none imports `psycopg` or holds SQL, and only the command line names `PostgresStorage`.
+**When** its imports are checked by a test
+**Then** none imports `psycopg`, and only the command line imports the Postgres store.
 
 ---
 

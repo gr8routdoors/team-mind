@@ -2,11 +2,11 @@
 
 | Story | Happy | Validation | Business rule | Edge | Integration |
 |-------|-------|------------|---------------|------|-------------|
-| STORY-001 Refuse what not every store can keep | AC-006 | AC-002, AC-003, AC-004 | — | AC-001 | AC-005 |
+| STORY-001 Refuse what not every store can keep | AC-006 | AC-002, AC-003, AC-004 | AC-007 | AC-001 | AC-005 |
 | STORY-002 Open a Postgres database | AC-001, AC-007 | AC-004, AC-005 | AC-003, AC-006 | AC-002, AC-008 | AC-009 |
-| STORY-003 Save, replace, read and delete records | AC-001 | AC-007, AC-008 | AC-002, AC-003, AC-004 | AC-005, AC-006, AC-009, AC-010 | — |
-| STORY-004 Search, rate and look after the vectors | AC-001 | — | AC-002, AC-003, AC-004, AC-006 | AC-005 | AC-007 |
-| STORY-005 Run Team Mind on Postgres | AC-004 | AC-003, AC-005, AC-010, AC-011 | AC-002, AC-008 | AC-006, AC-007 | AC-001, AC-009 |
+| STORY-003 Save, find, rate and delete records | AC-001 | AC-007, AC-008 | AC-002, AC-003, AC-004, AC-005, AC-012 | AC-006, AC-009, AC-010, AC-011 | — |
+| STORY-004 Replace sources and look after the vectors | AC-001 | — | AC-002, AC-005, AC-006 | AC-003, AC-004, AC-007 | AC-008 |
+| STORY-005 Run Team Mind on Postgres | AC-004 | AC-003, AC-005, AC-010, AC-011, AC-012 | AC-002, AC-008 | AC-006, AC-007 | AC-001, AC-009 |
 | STORY-006 Remove SQLite | AC-001 | AC-003 | AC-002, AC-004 | — | — |
 | STORY-007 Bring the documents up to date | — (no BDD) | — | — | — | — |
 
