@@ -54,6 +54,8 @@ def match_pieces(old: Sequence[Piece], new: Sequence[Piece]) -> list[int | None]
         For each new piece the index of its old one, or None if it has none.
     """
     matches: list[int | None] = [None] * len(new)
+    if not old:
+        return matches
 
     # Several pieces can be the same. They are matched in order.
     places: dict[Piece, list[int]] = defaultdict(list)

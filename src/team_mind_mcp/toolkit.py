@@ -1,8 +1,9 @@
 """The one way to store a record (SPEC-012, STORY-002).
 
-Every record goes through :func:`write_record`, whether a caller sent it with
-``submit_structured`` or a plugin made it from a document. So every record fits the
-schema of its type, can be searched if its type says by what, starts with its
+Every record goes through :func:`prepare_record`, whether a caller sent it with
+``submit_structured`` or a plugin made it from a document. Then :func:`write_record`
+stores it, or ``store_sources`` with the other segments of its source. So every record
+fits the schema of its type, can be searched if its type says by what, starts with its
 reliability, and replaces the one that it is a new version of.
 """
 
@@ -166,20 +167,17 @@ def write_record(
 ) -> int:
     """Canonical record write. Owns, in order:
 
-    1. VALIDATION (always): validate ``payload`` against ``spec.schema``; on
-       failure raise :class:`RecordValidationError` and write NOTHING.
+    1. VALIDATION, content_hash and reliability, in :func:`prepare_record`. What it
+       refuses is not written.
     2. Embedding: if ``spec.embed_source`` is set, embed the concatenated text
        from those field paths (768-d); else no vector. That takes a moment, and
        locks out other writers inside a transaction. So a plugin that stores many
        records at once embeds their :func:`text_to_embed` beforehand, and passes
        each one's ``vector``.
-    3. content_hash over the canonical payload.
-    4. Reliability ladder: ``reliability_hint`` → ``spec.default_reliability`` → 0.0.
-       One outside 0.0 to 1.0 raises :class:`ValueError` and writes NOTHING.
-    5. Idempotency: INSERT a new doc, or UPDATE the existing one in place
+    3. Idempotency: INSERT a new doc, or UPDATE the existing one in place
        (preserving doc_id + earned weight), keyed on ``(uri, plugin, record_type)``
        through ``context`` / storage lookup.
-    6. Store the payload 1:1 as ``metadata``. Return the doc_id.
+    4. Store the payload 1:1 as ``metadata``. Return the doc_id.
 
     The record type's ``decay_half_life_days`` is copied onto the weight row on
     INSERT and on UPDATE (ADR-003), so a changed declaration reaches a record when
@@ -196,7 +194,7 @@ def write_record(
     ``storage`` is None in a pipeline that was built without one. Then there is
     nowhere to write to, and that raises :class:`RuntimeError`.
     """
-    # 1, 3 and 4: before any write, and before the embedding, which takes a while.
+    # 1. Before any write, and before the embedding, which takes a while.
     draft = prepare_record(
         RecordKey(uri, spec.plugin, record_type),
         payload,
@@ -211,7 +209,7 @@ def write_record(
     elif vector is None:
         vector = embed_text(text)
 
-    # 5. Idempotency — update in place when a prior doc exists, else insert.
+    # 3. Idempotency — update in place when a prior doc exists, else insert.
     if storage is None:
         raise RuntimeError("There is no storage to write the record to")
     existing_id = _resolve_existing_doc_id(
@@ -245,7 +243,7 @@ def write_record(
             storage.set_decay_half_life(existing_id, spec.decay_half_life_days)
         return existing_id
 
-    # 6. INSERT — payload stored 1:1 as metadata; envelope fields on the row.
+    # 4. INSERT — payload stored 1:1 as metadata; envelope fields on the row.
     if vector is not None:
         return storage.save_payload(
             uri,

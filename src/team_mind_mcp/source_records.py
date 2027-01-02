@@ -261,26 +261,29 @@ class _SourceWriter:
         document = self._draft_document(uri, source.payload, source_hash)
         records = await self._draft_records(uri, source.segments)
 
-        was_sent_in = uri in self._bundle.contents
-        # The pipeline drops the old text of a source that was read too, but only after
-        # the last source. What was sent in is for the pipeline to keep.
-        sent = None if was_sent_in else SentText(None, replaces={})
-        while True:
-            segments = self._find_predecessors(old.segments, records)
-            draft = SourceDraft(document, segments, sent)
+        while not self._is_version_of(old, source_hash):
             try:
-                saved = await self._storage.replace_source(
-                    draft, replacing=old.revision
-                )
-                break
+                return await self._store_over(old, document, records)
             except SourceChangedError:
                 old = await self._storage.find_source(document.key)
-                if self._is_version_of(old, source_hash):
-                    return []
-                if not was_sent_in:
+                # Nothing is newer than a text that was sent in, so that tries again.
+                was_read = uri not in self._bundle.contents
+                if was_read and not self._is_version_of(old, source_hash):
                     raise
-                # Nothing is newer than a text that was sent in, so try again.
+        return []
 
+    async def _store_over(
+        self, old: StoredSource, document: DocumentDraft, records: list[RecordDraft]
+    ) -> list[tuple[str, int]]:
+        """Store a source in place of an old version, as :meth:`_replace` says."""
+        # The pipeline drops the old text of a source that was read too, but only after
+        # the last source. What was sent in is for the pipeline to keep.
+        was_sent_in = document.key.uri in self._bundle.contents
+        sent = None if was_sent_in else SentText(None, replaces={})
+        segments = self._find_predecessors(old.segments, records)
+        saved = await self._storage.replace_source(
+            SourceDraft(document, segments, sent), replacing=old.revision
+        )
         record_types = [record.key.record_type for record in records]
         return [
             (self._document_type, saved.document_id),

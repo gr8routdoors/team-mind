@@ -71,12 +71,7 @@ class RecordKey:
 
 
 @dataclass(frozen=True, kw_only=True)
-class DocumentDraft:
-    """A document that only holds its segments, ready to be stored.
-
-    It has no vector and no score, so no search finds it.
-    """
-
+class _Draft:
     key: RecordKey
     metadata: JsonObject
     content_hash: str
@@ -86,7 +81,15 @@ class DocumentDraft:
 
 
 @dataclass(frozen=True, kw_only=True)
-class RecordDraft(DocumentDraft):
+class DocumentDraft(_Draft):
+    """A document that only holds its segments, ready to be stored.
+
+    It has no vector and no score, so no search finds it.
+    """
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordDraft(_Draft):
     """A record that is ready to be stored.
 
     Without a vector it is only found by its metadata and its score. The score halves
@@ -102,7 +105,8 @@ class RecordDraft(DocumentDraft):
 class SegmentDraft:
     """A part of a document that is found and rated by itself, ready to be stored.
 
-    ``takes_over`` is the old segment that it is a new version of, if there is one.
+    ``takes_over`` is the segment of the old source that it is a new version of, if
+    there is one.
     """
 
     record: RecordDraft

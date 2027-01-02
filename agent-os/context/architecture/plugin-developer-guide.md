@@ -484,7 +484,7 @@ For `submittable` record types the registration guard actively rejects a schema 
 
 ## The Canonical Write Path: `write_record`
 
-All record writes go through one toolkit method, `team_mind_mcp.toolkit.write_record`. The framework uses it on the structured-push path, and your plugin should use it on the raw path so your writes are validated like everything else. It owns validation, embedding, hashing, reliability seeding, and idempotency in one place:
+Every record is written with one toolkit method, `team_mind_mcp.toolkit.write_record`, except for the segments of a source (see the note on `store_sources` below). The framework uses it on the structured-push path, and your plugin should use it on the raw path so your writes are validated like everything else. It owns validation, embedding, hashing, reliability seeding, and idempotency in one place:
 
 ```python
 from team_mind_mcp.toolkit import write_record, RecordValidationError
@@ -527,7 +527,7 @@ What `write_record` does, in order: **(1) validate** the payload against `spec.s
 | reliability (`reliability_hint`, `default_reliability`) | seeds `usage_score` | ignored; the earned score stays (one out of range is still refused) |
 | `decay_half_life_days` | copied from the spec | copied from the spec again |
 
-> A parent and its segments are stored with one call of their own, `store_sources` (see [Storing sources with segments](#storing-sources-with-segments)). It checks the parent's payload, and writes each segment through `write_record`.
+> A parent and its segments are stored with one call of their own, `store_sources` (see [Storing sources with segments](#storing-sources-with-segments)). It checks the parent's payload and those of the segments, and prepares each segment just as `write_record` does.
 
 ## Declaring an Embed Source
 
@@ -1214,7 +1214,7 @@ graph TD
 ```
 
 - **Parent document**: Has a URI, record type, and metadata. No vector embedding — it is not searchable in KNN. No `doc_weights` row — its score is derived from its children's aggregate.
-- **Segments (children)**: Each has its own URI, vector embedding, and weight. A source in which two segments of one type have the same URI is refused. These are the units of retrieval and rating. `parent_id` links them back to the parent.
+- **Segments (children)**: Each has its own URI, vector embedding, and weight. These are the units of retrieval and rating. `parent_id` links them back to the parent. A source in which two segments of one type have the same URI is refused.
 
 ### Storing sources with segments
 

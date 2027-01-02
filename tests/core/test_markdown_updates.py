@@ -258,6 +258,33 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     assert [record.id for record in read_records(storage)] == its_records
 
 
+async def test_a_text_that_was_sent_in_goes_on_top_of_another_programs(
+    storage: StorageAdapter,
+    pipeline: IngestionPipeline,
+    markdown: MarkdownPlugin,
+    other_program: IngestionPipeline,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given another program that stores another text meanwhile, which is then rated
+    async def store_and_rate() -> None:
+        await ingest(other_program, sent={NOTE: "One.\n\nTwo."})
+        _, two = read_records(storage, "markdown_chunk")
+        await rate(storage, two.id, 4)
+
+    while_embedding(monkeypatch, store_and_rate)
+
+    # When a text is sent in
+    bundle = await ingest(pipeline, sent={NOTE: "Two.\n\nThree."})
+
+    # Then it is stored in place of the other one, and has the rating
+    assert bundle.stored_uris == [NOTE]
+    assert read_chunks(storage) == ["Two.", "Three."]
+    assert storage.read_sent_texts(NOTE) == {markdown.name: "Two.\n\nThree."}
+    two, three = read_records(storage, "markdown_chunk")
+    assert read_weight(storage, two.id).signal_count == 1
+    assert read_weight(storage, three.id).signal_count == 0
+
+
 @pytest.mark.parametrize("sent", [None, "First."], ids=["from a file", "sent in"])
 async def test_a_text_sent_in_during_a_batch_is_kept(
     storage: StorageAdapter,

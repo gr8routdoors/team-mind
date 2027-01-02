@@ -53,12 +53,14 @@ _SECONDS_OF_A_PAUSE = 0.12
 _RECORDS_AT_A_TIME = 64
 
 
-def _envelope_of(document: DocumentDraft, parent_id: int | None = None) -> Envelope:
+def _envelope_of(
+    draft: DocumentDraft | RecordDraft, parent_id: int | None = None
+) -> Envelope:
     return Envelope(
-        content_hash=document.content_hash,
-        plugin_version=document.plugin_version,
-        semantic_type=document.semantic_type,
-        media_type=document.media_type,
+        content_hash=draft.content_hash,
+        plugin_version=draft.plugin_version,
+        semantic_type=draft.semantic_type,
+        media_type=draft.media_type,
         parent_id=parent_id,
     )
 
@@ -170,16 +172,18 @@ class StorageAdapter(RecordStore):
             if old.revision != replacing:
                 raise SourceChangedError(f"Another version of '{key.uri}' is stored")
             # It goes with the old segments, so it is read before they do.
-            feedback = [
-                None
-                if segment.takes_over is None
-                else ratings.read(self._connection, segment.takes_over)
-                for segment in source.segments
-            ]
+            feedback = {
+                segment.id: ratings.read(self._connection, segment.id)
+                for segment in old.segments
+            }
             self._delete([version.id for version in old.versions])
             saved = self._add_source(source)
-            for segment_id, given in zip(saved.segment_ids, feedback, strict=True):
-                if given:
+            for segment, segment_id in zip(
+                source.segments, saved.segment_ids, strict=True
+            ):
+                if segment.takes_over is None:
+                    continue
+                if given := feedback.get(segment.takes_over):
                     ratings.hand_over(self._connection, segment_id, given)
             if source.sent:
                 self.keep_sent_text(

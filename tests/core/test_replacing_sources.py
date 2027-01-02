@@ -1,5 +1,7 @@
 """Tests for putting a source in place of its old version, as one step."""
 
+from dataclasses import replace
+
 import pytest
 from stored import (
     ANY_VECTOR,
@@ -10,10 +12,12 @@ from stored import (
     rate,
     read_record,
     read_records,
+    read_vector,
     read_weight,
     run_sql,
     save_parent,
     save_record,
+    vector,
 )
 
 from team_mind_mcp.storage import (
@@ -22,6 +26,7 @@ from team_mind_mcp.storage import (
     RecordKey,
     SavedSource,
     SegmentDraft,
+    SentText,
     SourceChangedError,
     SourceDraft,
     StorageAdapter,
@@ -48,6 +53,7 @@ def draft(
                     content_hash=text,
                     vector=ANY_VECTOR,
                     starting_score=0.5,
+                    half_life_days=30,
                 ),
                 takes_over=old_ids.get(text),
             )
@@ -114,7 +120,10 @@ async def test_a_new_version_takes_the_place_of_the_old_one(
     document, *segments = read_records(storage)
     assert (document.id, document.metadata) == (new.document_id, {"title": "two"})
     assert [segment.id for segment in segments] == new.segment_ids
-    assert {segment.parent_id for segment in segments} == {new.document_id}
+    for segment in segments:
+        assert segment.parent_id == new.document_id
+        assert read_weight(storage, segment.id).usage_score == 0.5
+        assert read_weight(storage, segment.id).decay_half_life_days == 30
     assert await find_uris(storage) == ["file:///a#two", "file:///a#three"]
 
 
@@ -137,17 +146,25 @@ async def test_every_version_in_an_older_file_is_replaced(
 async def test_a_segment_takes_over_a_record_of_another_document(
     storage: StorageAdapter,
 ) -> None:
-    # Given a rated record of another document, with the URI of a segment
-    moved = save_record(storage, "file:///a#one", parent_id=save_parent(storage))
+    # Given a rated record of another document, with the URI of a segment. An older
+    # file can hold a second one.
+    other = save_parent(storage)
+    moved = save_record(storage, "file:///a#one", near=vector(1.0), parent_id=other)
+    save_record(storage, "file:///a#one", parent_id=other)
     await rate(storage, moved, 4)
 
     # When the source with that segment is stored
     saved = await store(storage, draft("one"))
 
-    # Then the record belongs to it, and keeps its id and its rating
+    # Then the older record belongs to it, with the new content
     assert saved.segment_ids == [moved]
-    assert read_record(storage, moved).parent_id == saved.document_id
-    assert read_weight(storage, moved).signal_count == 1
+    record = read_record(storage, moved)
+    assert (record.parent_id, record.metadata) == (saved.document_id, {"text": "one"})
+    assert read_vector(storage, moved) == ANY_VECTOR
+
+    # And it keeps its rating, which now fades as the source says
+    weight = read_weight(storage, moved)
+    assert (weight.signal_count, weight.decay_half_life_days) == (1, 30)
 
 
 def test_two_segments_with_the_same_key_are_refused() -> None:
@@ -177,6 +194,19 @@ async def test_a_source_that_has_changed_meanwhile_is_left_alone(
         with pytest.raises(SourceChangedError):
             await storage.replace_source(draft("two"), replacing=outdated.revision)
     assert read_records(storage) == stored
+
+
+async def test_a_record_that_is_updated_in_place_has_changed_too(
+    storage: StorageAdapter,
+) -> None:
+    # Given an ordinary record that was looked up
+    record = save_record(storage, SOURCE.uri, record_type=SOURCE.record_type)
+    found = await storage.find_source(SOURCE)
+
+    # When it is updated, then it can no longer be replaced
+    storage.update_metadata(record, {"text": "new"}, content_hash="new")
+    with pytest.raises(SourceChangedError):
+        await storage.replace_source(draft("one"), replacing=found.revision)
 
 
 async def test_what_is_stored_under_other_keys_changes_nothing(
@@ -249,22 +279,28 @@ async def test_a_rating_that_arrives_just_before_is_not_lost(
     assert read_weight(storage, new).usage_score == score.score
 
 
-async def test_the_log_follows_to_a_source_with_another_uri(
+async def test_feedback_that_belongs_to_another_source_stays_there(
     storage: StorageAdapter,
 ) -> None:
-    # Given a rated segment
-    [rated] = (await store(storage, draft("one"))).segment_ids
-    await rate(storage, rated, 4, reason="right")
+    # Given a rated segment that another source has taken over after it was looked up
+    [moved] = (await store(storage, draft("one"))).segment_ids
+    await rate(storage, moved, 4, reason="right")
+    other = RecordKey("file:///other", "notes", "document")
+    run_sql(
+        storage,
+        "UPDATE documents SET parent_id = ? WHERE id = ?",
+        save_parent(storage, other.uri),
+        moved,
+    )
 
-    # When a source at another URI takes it over
-    renamed = RecordKey("file:///renamed", "notes", "document")
-    source = draft("one", key=renamed, takes_over={"one": rated})
+    # When its old source is replaced, and the new version would take it over too
+    source = draft("new", takes_over={"new": moved})
     [new] = (await store(storage, source)).segment_ids
 
-    # Then the reason is listed for that source, and no more for the old one
-    [entry] = await storage.feedback_at([renamed.uri], limit=5)
-    assert (entry.record_id, entry.reason) == (new, "right")
-    assert await storage.feedback_at([SOURCE.uri], limit=5) == []
+    # Then the feedback is still on the record of the other source
+    assert read_weight(storage, new).signal_count == 0
+    [entry] = await storage.feedback_at([SOURCE.uri, other.uri], limit=5)
+    assert entry.record_id == moved
 
 
 async def test_feedback_from_before_ratings_were_counted_is_taken_over(
@@ -279,3 +315,19 @@ async def test_feedback_from_before_ratings_were_counted_is_taken_over(
     source = draft("one", takes_over={"one": rated})
     [new] = (await store(storage, source)).segment_ids
     assert read_weight(storage, new).usage_score == score.score
+
+
+# --- The text that was sent in ---
+
+
+async def test_a_source_that_was_read_ends_the_text_that_was_sent_in(
+    storage: StorageAdapter,
+) -> None:
+    # Given a source whose text was sent in
+    await store(storage, draft("one"))
+    storage.keep_sent_text(SOURCE.uri, SOURCE.plugin, "one")
+
+    # When a version that was read replaces it, then the sent text is gone
+    source = replace(draft("two"), sent=SentText(None, replaces={}))
+    await store(storage, source)
+    assert storage.read_sent_texts(SOURCE.uri) == {}

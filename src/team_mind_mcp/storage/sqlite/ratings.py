@@ -140,7 +140,13 @@ def hand_over(
         SET usage_score = ?, signal_count = ?, tombstoned = ?, last_accessed = ?
         WHERE doc_id = ?
         """,
-        (*feedback[1:], doc_id),
+        (
+            feedback.score,
+            feedback.ratings,
+            feedback.is_hidden,
+            feedback.last_feedback_at,
+            doc_id,
+        ),
     )
     if not changed.rowcount:
         raise ValueError(f"No weight entry for doc_id={doc_id}")
