@@ -9,13 +9,12 @@ from mcp.types import TextContent, Tool
 
 from team_mind_mcp.file_uris import canonical_uri, source_uri
 from team_mind_mcp.ingestion import RECORD_SCHEMA, IngestionPipeline
-from team_mind_mcp.ingestion_report import describe_ingestion
+from team_mind_mcp.ingestion_report import IngestionOutcome, describe_ingestion
 from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
-from team_mind_mcp.storage import StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import validate_record
 
@@ -115,16 +114,9 @@ class IngestionPlugin(ToolProvider):
         "submit_structured": {"records"},
     }
 
-    def __init__(
-        self,
-        registry: PluginRegistry,
-        storage: StorageAdapter | None = None,
-        tenant_manager: TenantStorageManager | None = None,
-    ):
+    def __init__(self, registry: PluginRegistry, tenant_manager: TenantStorageManager):
         self.registry = registry
-        self.pipeline = IngestionPipeline(
-            self.registry, storage=storage, tenant_manager=tenant_manager
-        )
+        self.pipeline = IngestionPipeline(registry, tenant_manager)
 
     @property
     def name(self) -> str:
@@ -236,7 +228,7 @@ class IngestionPlugin(ToolProvider):
             items.add_document(number, document)
 
         try:
-            bundle = await self.pipeline.ingest(
+            outcome = await self.pipeline.ingest(
                 items.uris,
                 semantic_types=arguments.get("semantic_types"),
                 reliability_hint=arguments.get("reliability_hint"),
@@ -245,9 +237,11 @@ class IngestionPlugin(ToolProvider):
                 declared_media_types=items.declared_media_types,
             )
         except Exception as error:
-            text = f"{describe_ingestion(None, items.rejected)} Error: {error}"
+            # The items that were refused have to be named even so.
+            report = describe_ingestion(IngestionOutcome(), items.rejected)
+            text = f"{report} Error: {error}"
         else:
-            text = describe_ingestion(bundle, items.rejected)
+            text = describe_ingestion(outcome, items.rejected)
         return [TextContent(type="text", text=text)]
 
     async def _call_submit_structured(self, arguments: JsonObject) -> list[TextContent]:

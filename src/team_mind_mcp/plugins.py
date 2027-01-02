@@ -85,15 +85,17 @@ class IngestionContext:
 
 @dataclass
 class IngestionBundle:
+    """What a processor is to store, and where."""
+
     uris: list[str]
-    events: list[IngestionEvent] = field(default_factory=list[IngestionEvent])
+    # The records of the tenant that the bundle is for.
+    records: StorageAdapter
     contexts: dict[str, IngestionContext] = field(
         default_factory=dict[str, IngestionContext]
     )
     semantic_types: list[str] = field(default_factory=list[str])
     reliability_hint: float | None = None
     tenant_id: str = "default"
-    storage: StorageAdapter | None = None
     # By-value ingestion (SPEC-012 STORY-006): inline content supplied by the
     # caller keyed by URI. When a URI appears here the processor uses this
     # content directly (no fetch). ``declared_media_types`` carries the caller's
@@ -104,18 +106,6 @@ class IngestionBundle:
     # Items that could not be read, each with the reason. A processor adds to the
     # failures of the bundle it is given, and goes on with the other items.
     failures: dict[str, str] = field(default_factory=dict[str, str])
-    # The rest is filled in by the pipeline once the processors are done.
-    # Items that no enabled processor accepts, each with its media type.
-    unaccepted: dict[str, str] = field(default_factory=dict[str, str])
-    # Processors that raised, each with the error.
-    plugin_errors: dict[str, str] = field(default_factory=dict[str, str])
-    # Items that at least one processor stored something for.
-    stored_uris: list[str] = field(default_factory=list[str])
-    # Items that were read and gave a processor nothing new to store.
-    unchanged_uris: list[str] = field(default_factory=list[str])
-    # Items that a processor may have stored part of before it raised, and that no
-    # other processor stored.
-    uncertain_uris: list[str] = field(default_factory=list[str])
 
 
 class ToolProvider(ABC):

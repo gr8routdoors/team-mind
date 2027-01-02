@@ -176,20 +176,6 @@ async def test_each_uri_has_a_context_of_its_own(
         )
 
 
-async def test_without_storage_every_source_is_new(
-    registry: PluginRegistry, page: Path
-) -> None:
-    # Given a pipeline that has nowhere to look anything up
-    tracker = register_tracker(registry)
-
-    # When the plugin gets a page
-    await IngestionPipeline(registry).ingest([page.as_uri()])
-
-    # Then its context knows of nothing before it
-    [bundle] = tracker.received
-    assert bundle.contexts[page.as_uri()] == IngestionContext(uri=page.as_uri())
-
-
 @pytest.mark.parametrize(
     ("version", "version_changed"), [("1.0.0", False), ("2.0.0", True)]
 )
@@ -264,11 +250,10 @@ async def test_markdown_skips_unchanged_content(
     assert len(before) == 1 + 2
 
     # When it is ingested again
-    bundle = await pipeline.ingest([address])
+    outcome = await pipeline.ingest([address])
 
     # Then nothing is reported, and the same records are stored
-    assert bundle is not None
-    assert bundle.events == []
+    assert outcome.events == []
     assert read_records(storage) == before
 
 
@@ -282,7 +267,7 @@ async def test_markdown_replaces_changed_content(
 
     # When its text changes and it is ingested again
     new_text = "Updated content.\n\nNew paragraph."
-    bundle = await pipeline.ingest([write_file(page, new_text)])
+    outcome = await pipeline.ingest([write_file(page, new_text)])
 
     # Then only the new text is stored, with its hash
     [source] = read_records(storage, "markdown_source")
@@ -294,8 +279,7 @@ async def test_markdown_replaces_changed_content(
     ]
 
     # And the new records are reported
-    assert bundle is not None
-    assert [(event.record_type, event.doc_ids) for event in bundle.events] == [
+    assert [(event.record_type, event.doc_ids) for event in outcome.events] == [
         ("markdown_source", [source.id]),
         ("markdown_chunk", [chunk.id for chunk in chunks]),
     ]

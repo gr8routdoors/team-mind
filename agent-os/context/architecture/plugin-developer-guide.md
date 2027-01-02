@@ -30,15 +30,15 @@ You don't build these — they're shared infrastructure:
 - **The `doc_weights` table** — Per-document relevance scores, decay configuration, and tombstone flag. Platform-managed.
 - **The `feedback_log` table** — Every feedback call, with its reason. Platform-managed.
 - **The `PluginRegistry`** — Handles registration, tool routing, and record type catalog. You register; it routes.
-- **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.storage` before calling your processor.
-- **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.storage`. Tools ask it for an adapter (see below).
+- **The `IngestionPipeline`** — Two-phase pipeline: routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2). Injects the correct per-tenant `StorageAdapter` into `bundle.records` before calling your processor.
+- **The `TenantStorageManager`** — Manages per-tenant SQLite databases. For processors, the pipeline resolves the correct adapter and injects it via `bundle.records`. Tools ask it for an adapter (see below).
 - **Cross-plugin queries** — Any plugin can query by `plugins` and/or `record_types` lists. If your data is useful to others, they can discover it via `list_record_types` and query it via `semantic_search`.
 
 ### Tenant Transparency
 
-**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.storage` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.storage` — the pipeline and `TenantStorageManager` handle all tenant routing.
+**Processors are tenant-unaware by design.** Your `process_bundle` method receives a `bundle` with `bundle.records` already pointing to the correct per-tenant `StorageAdapter`. You write to `bundle.records` — the pipeline and `TenantStorageManager` handle all tenant routing.
 
-Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.storage` and nothing else.
+Tenant routing is a pipeline/manager concern, not a processor concern: in `process_bundle`, use `bundle.records` and nothing else.
 
 **Tools are different.** A tool call carries no bundle, so a `ToolProvider` that reads or writes data keeps its own storage. A plugin loaded with `register_plugin` is constructed with the `TenantStorageManager`, not with a `StorageAdapter`. Ask it for the adapter you need before you call a storage method:
 
@@ -83,7 +83,7 @@ class MyToolPlugin(ToolProvider):
         return [TextContent(type="text", text="\n".join(uris))]
 ```
 
-Get the adapter again after you wait for anything but the adapter itself, such as an embedding or a download: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.storage`.
+Get the adapter again after you wait for anything but the adapter itself, such as an embedding or a download: only 64 tenants stay open, and another call may have closed yours. To hold on to one, use `with self._tenants.keep_open(tenant_id) as storage:`. The pipeline does that for `bundle.records`.
 
 `get_adapter` raises `ValueError` for a tenant that does not exist or whose id doesn't name a folder of its own. In the query examples below, `storage` is such an adapter.
 
@@ -190,7 +190,7 @@ from team_mind_mcp.toolkit import write_record
 
 
 class MyIngestionPlugin(IngestProcessor):
-    # No storage injected in constructor — the pipeline injects it via bundle.storage
+    # No storage injected in constructor — the pipeline injects it via bundle.records
 
     @property
     def name(self) -> str:
@@ -250,10 +250,10 @@ class MyIngestionPlugin(IngestProcessor):
             # Write through the canonical path. write_record validates the payload
             # against the schema, embeds embed_source, hashes, seeds reliability
             # (bundle.reliability_hint -> default -> 0.0), and inserts, or updates
-            # the record already stored for this uri. Saving to bundle.storage
+            # the record already stored for this uri. Saving to bundle.records
             # directly would do none of that.
             doc_id = await write_record(
-                bundle.storage,
+                bundle.records,
                 "processed_item",
                 payload,
                 uri,
@@ -463,7 +463,7 @@ Keep these distinct when you author record types. **`record_type` is not `semant
 As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two rules now hold for **every** record type you declare — submittable or not:
 
 1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
-2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The store itself, `bundle.storage.save(...)`, validates nothing.
+2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The store itself, `bundle.records.save(...)`, validates nothing.
 
 Create a `RecordTypeSpec` for each plugin. Registration writes the plugin's name into it, so it refuses an object that another registered plugin has declared. Plugins can share the schema.
 
@@ -496,7 +496,7 @@ spec.plugin = self.name
 
 try:
     doc_id = await write_record(
-        bundle.storage,                 # where this ingest stores its records
+        bundle.records,                 # where this ingest stores its records
         "processed_item",               # record_type (routing / ownership key)
         {"summary": "..."},             # payload — stored 1:1 as metadata
         uri,                            # identity, with plugin and record_type
@@ -560,7 +560,7 @@ from team_mind_mcp.toolkit import text_to_embed
 texts = [text_to_embed(payload, spec) or "" for payload in payloads]
 vectors = await embed_in_background(texts)  # one vector for each text, in order
 for uri, payload, vector in zip(uris, payloads, vectors):
-    await write_record(bundle.storage, spec.name, payload, uri, spec=spec, vector=vector)
+    await write_record(bundle.records, spec.name, payload, uri, spec=spec, vector=vector)
 ```
 
 `text_to_embed` returns the text that `embed_source` names, or `None` without an `embed_source`. A `vector` is ignored for such a record type.
@@ -863,7 +863,7 @@ class MyPlugin(IngestProcessor):
             # -> spec.default_reliability (Layer 2) -> 0.0 (Layer 3), seeding
             # usage_score. You don't resolve or pass on a score yourself.
             doc_id = await write_record(
-                bundle.storage,
+                bundle.records,
                 "my_record_type",
                 {"content": content},
                 uri,
@@ -1030,7 +1030,7 @@ What to do depends on how many records a source yields.
 for uri in bundle.uris:
     content = bundle.contents[uri] if uri in bundle.contents else _read_file(uri)
     await write_record(
-        bundle.storage, "my_type",
+        bundle.records, "my_type",
         {"content": content},
         uri,
         spec=spec,
@@ -1071,7 +1071,7 @@ Default is `"0.0.0"`. `store_sources` takes it from your plugin. Pass it as `plu
 **Update a record in place** (keeps its `doc_id` and score) by writing to the same URI again:
 ```python
 doc_id = await write_record(
-    bundle.storage, "my_type",
+    bundle.records, "my_type",
     {"chunk": "updated content", "version": 2},
     uri,
     spec=spec,
@@ -1085,14 +1085,14 @@ doc_id = await write_record(
 ```python
 from team_mind_mcp.storage import RecordKey
 
-await bundle.storage.delete(RecordKey("file:///doc.md", self.name, "document_source"))
+await bundle.records.delete(RecordKey("file:///doc.md", self.name, "document_source"))
 ```
 
 `delete` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together. The `feedback_log` entries stay.
 
 **Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use `store_sources`.
 
-> **Prefer `write_record`.** `bundle.storage.save(...)` stores a record as it is, without schema validation, embedding, hashing, or reliability seeding. `write_record` does all of that first, and then calls it. Plugins write single records with `write_record`, and sources with segments with `store_sources`.
+> **Prefer `write_record`.** `bundle.records.save(...)` stores a record as it is, without schema validation, embedding, hashing, or reliability seeding. `write_record` does all of that first, and then calls it. Plugins write single records with `write_record`, and sources with segments with `store_sources`.
 
 ### Score averaging (not additive)
 

@@ -111,7 +111,7 @@ async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone
     ]
 
     # When they are ingested together
-    bundle = await ingest(pipeline, page, text, table, image)
+    outcome = await ingest(pipeline, page, text, table, image)
 
     # Then the first two are stored with their media types
     records = read_records(storage)
@@ -123,7 +123,7 @@ async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone
     ]
 
     # And the caller can tell which files were not
-    assert bundle.unaccepted == {table: "text/csv", image: "application/octet-stream"}
+    assert outcome.unaccepted == {table: "text/csv", image: "application/octet-stream"}
 
 
 @pytest.mark.parametrize(
@@ -150,15 +150,14 @@ async def test_records_and_events_have_the_semantic_types_of_the_page(
     uri = page.as_uri()
 
     # When it is ingested with these semantic types
-    bundle = await pipeline.ingest([uri], semantic_types=semantic_types)
+    outcome = await pipeline.ingest([uri], semantic_types=semantic_types)
 
     # Then both of its records have them
     source, chunk = read_records(storage)
     assert (source.semantic_type, chunk.semantic_type) == (stored, stored)
 
     # And so does the event for each of the two
-    assert bundle is not None
-    assert bundle.events == [
+    assert outcome.events == [
         IngestionEvent(
             plugin=markdown.name,
             record_type=record.record_type,
@@ -207,10 +206,10 @@ async def test_the_plugin_stores_nothing_that_its_schemas_refuse(
     monkeypatch.setattr(MarkdownPlugin, "record_types", specs)
 
     # When a page is ingested
-    bundle = await ingest(pipeline, page.as_uri())
+    outcome = await ingest(pipeline, page.as_uri())
 
     # Then it is refused, and nothing of it is stored
-    reason = bundle.failures[page.as_uri()]
+    reason = outcome.failures[page.as_uri()]
     assert f"'{record_type}' failed validation: 'missing' is a required" in reason
     assert count_parts(storage) == NOTHING
 
@@ -306,11 +305,11 @@ async def test_many_files_try_a_missing_model_once(
     pages = [write_file(tmp_path / f"{number}.md", "Hi.") for number in range(5)]
 
     # When they are ingested together
-    bundle = await ingest(pipeline, *pages)
+    outcome = await ingest(pipeline, *pages)
 
     # Then each one is reported with the reason, after a single try
-    assert list(bundle.failures) == pages
-    assert all("no network" in reason for reason in bundle.failures.values())
+    assert list(outcome.failures) == pages
+    assert all("no network" in reason for reason in outcome.failures.values())
     assert len(downloads) == 1
 
 

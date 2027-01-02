@@ -34,7 +34,6 @@ from team_mind_mcp.storage import (
     SentText,
     SourceChangedError,
     SourceDraft,
-    StorageAdapter,
     StoredSegment,
     StoredSource,
 )
@@ -134,18 +133,8 @@ async def store_sources(
         document_type: The record type of the documents.
         read: Returns the text at a URI. It isn't called for a text that was sent in.
         parse: Turns a URI and its text into the document's payload and the segments.
-
-    Raises:
-        RuntimeError: The bundle has no storage.
     """
-    if bundle.storage is None:
-        raise RuntimeError(
-            "bundle.storage must be set before calling process_bundle; "
-            "use IngestionPipeline.ingest() to ensure storage is injected"
-        )
-    writer = _SourceWriter(
-        bundle, bundle.storage, processor, document_type, read, parse
-    )
+    writer = _SourceWriter(bundle, processor, document_type, read, parse)
     async with _turn_for(bundle, processor):
         return await writer.store()
 
@@ -175,14 +164,12 @@ class _SourceWriter:
     def __init__(
         self,
         bundle: IngestionBundle,
-        storage: StorageAdapter,
         processor: IngestProcessor,
         document_type: str,
         read: ReadSource,
         parse: ParseSource,
     ) -> None:
         self._bundle = bundle
-        self._storage = storage
         self._processor = processor
         self._document_type = document_type
         self._read = read
@@ -203,7 +190,7 @@ class _SourceWriter:
             uri = waiting.popleft()
             try:
                 # Look first, so that what others store from here on is noticed.
-                old = await self._storage.find_source(self._key_of(uri))
+                old = await self._bundle.records.find_source(self._key_of(uri))
                 text = await self._text_of(uri)
             except Exception as error:
                 failures[uri] = f"it could not be read: {error}"
@@ -265,7 +252,7 @@ class _SourceWriter:
             try:
                 return await self._store_over(old, document, records)
             except SourceChangedError:
-                old = await self._storage.find_source(document.key)
+                old = await self._bundle.records.find_source(document.key)
                 # Nothing is newer than a text that was sent in, so that tries again.
                 was_read = uri not in self._bundle.contents
                 if was_read and not self._is_version_of(old, source_hash):
@@ -281,7 +268,7 @@ class _SourceWriter:
         was_sent_in = document.key.uri in self._bundle.contents
         sent = None if was_sent_in else SentText(None, replaces={})
         segments = self._find_predecessors(old.segments, records)
-        saved = await self._storage.replace_source(
+        saved = await self._bundle.records.replace_source(
             SourceDraft(document, segments, sent), replacing=old.revision
         )
         record_types = [record.key.record_type for record in records]

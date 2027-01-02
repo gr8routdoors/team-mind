@@ -106,10 +106,10 @@ async def test_an_event_for_each_type_names_the_new_records(
 ) -> None:
     # Given two lists, of which one has a heading
     # When they are ingested
-    bundle = await ingest(pipeline, sent={LIST: "# Fruit\napples", OTHER: "saw"})
+    outcome = await ingest(pipeline, sent={LIST: "# Fruit\napples", OTHER: "saw"})
 
     # Then there is an event for each type, with its records from both
-    events = {event.record_type: event for event in bundle.events}
+    events = {event.record_type: event for event in outcome.events}
     assert {name: event.uris for name, event in events.items()} == {
         "list": [LIST, OTHER],
         "heading": [LIST, OTHER],
@@ -128,11 +128,11 @@ async def test_a_type_without_new_records_is_named_too(
     await ingest(pipeline, sent={LIST: "apples"})
 
     # When it is emptied
-    bundle = await ingest(pipeline, sent={LIST: ""})
+    outcome = await ingest(pipeline, sent={LIST: ""})
 
     # Then whoever watches its items hears of it, since they are gone
     assert read_records(storage, "item") == []
-    [event] = [event for event in bundle.events if event.record_type == "item"]
+    [event] = [event for event in outcome.events if event.record_type == "item"]
     assert (event.uris, event.doc_ids) == ([LIST], [])
 
 
@@ -203,7 +203,7 @@ async def test_a_source_that_does_not_fit_leaves_the_old_version(
 
     # When a new version can't be stored as the plugin parsed it
     monkeypatch.setattr("team_mind_mcp.source_records.embed_in_background", too_late)
-    bundle = IngestionBundle(uris=[LIST], contents={LIST: text}, storage=storage)
+    bundle = IngestionBundle(uris=[LIST], contents={LIST: text}, records=storage)
     stored = await plugin_type().store(bundle)
 
     # Then the failure says why, and the old version is as it was
@@ -218,7 +218,7 @@ async def test_a_source_that_cannot_be_read_does_not_stop_the_others(
 ) -> None:
     # Given a source that is out of reach, and a text that was sent in
     bundle = IngestionBundle(
-        uris=[LIST, OTHER], contents={OTHER: "saw"}, storage=storage
+        uris=[LIST, OTHER], contents={OTHER: "saw"}, records=storage
     )
 
     # When both are stored
@@ -241,23 +241,14 @@ async def test_a_source_that_is_stored_by_others_during_the_reading_is_read_agai
         text = next(texts)
         if text == "apples":
             newer = {uri: "apples\npears"}
-            other = IngestionBundle(uris=[uri], contents=newer, storage=storage)
+            other = IngestionBundle(uris=[uri], contents=newer, records=storage)
             await ListPlugin().store(other)
         return text
 
     # When this one stores it
-    bundle = IngestionBundle(uris=[LIST], storage=storage)
+    bundle = IngestionBundle(uris=[LIST], records=storage)
     await ListPlugin(read_slowly).store(bundle)
 
     # Then it doesn't put the older list back, but what is there by now
     items = [item.metadata["text"] for item in read_records(storage, "item")]
     assert items == ["apples", "pears", "plums"]
-
-
-async def test_a_bundle_without_storage_is_refused() -> None:
-    # Given a bundle that no pipeline made
-    bundle = IngestionBundle(uris=[LIST])
-
-    # When its sources are stored, then the error says what is missing
-    with pytest.raises(RuntimeError, match="storage must be set"):
-        await ListPlugin().store(bundle)

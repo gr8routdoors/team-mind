@@ -50,12 +50,10 @@ async def test_the_pipeline_hands_on_the_reliability(
     AC-004: No Hint Means None
     """
     # When a page is ingested
-    bundle = await pipeline.ingest([page.as_uri()], **options)
+    await pipeline.ingest([page.as_uri()], **options)
 
-    # Then the processor's bundle has the hint, and so has the returned one
+    # Then the processor's bundle has the hint
     assert [received.reliability_hint for received in processor.received] == [hint]
-    assert bundle is not None
-    assert bundle.reliability_hint == hint
 
 
 @stated_or_not

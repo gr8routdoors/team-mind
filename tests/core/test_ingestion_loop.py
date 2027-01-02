@@ -12,6 +12,7 @@ from tool_calls import ask_for_text
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
+from team_mind_mcp.ingestion_report import IngestionOutcome
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.sources import sources_at
@@ -54,13 +55,12 @@ async def test_each_processor_gets_a_bundle_of_its_own(
 
     # When two files are ingested
     files = [write_file(tmp_path / name, "Text.") for name in ("a.md", "b.md")]
-    bundle = await pipeline.ingest(files)
+    outcome = await pipeline.ingest(files)
 
     # Then each is called once, and only the first one's own bundle is changed
     assert [received.uris for received in careless.received] == [[]]
     assert [received.uris for received in other.received] == [files]
-    assert bundle is not None
-    assert bundle.uris == files
+    assert outcome.stored_uris == files
 
 
 @pytest.mark.parametrize(
@@ -83,12 +83,11 @@ async def test_an_address_that_cannot_be_used_costs_only_itself(
         sources_at(uri)
 
     # When it is ingested together with a file
-    bundle = await pipeline.ingest([uri, page.as_uri()])
+    outcome = await pipeline.ingest([uri, page.as_uri()])
 
     # Then it is listed with the reason, and the file is ingested
-    assert bundle is not None
-    assert list(bundle.failures) == [uri]
-    assert reason in bundle.failures[uri]
+    assert list(outcome.failures) == [uri]
+    assert reason in outcome.failures[uri]
     assert [received.uris for received in processor.received] == [[page.as_uri()]]
 
 
@@ -101,7 +100,7 @@ async def test_an_empty_folder_is_nothing_to_ingest(
     folder.mkdir()
 
     # When it is ingested while it is empty, then no processor is called
-    assert await pipeline.ingest([folder.as_uri()]) is None
+    assert await pipeline.ingest([folder.as_uri()]) == IngestionOutcome()
     assert processor.received == []
 
     # When it holds a file, then that is ingested

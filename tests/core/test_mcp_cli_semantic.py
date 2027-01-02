@@ -57,12 +57,15 @@ async def test_the_tool_passes_on_the_semantic_types(
     assert len(architecture.received) == (1 if received else 0)
 
 
-def test_the_tool_offers_semantic_types_as_an_option(registry: PluginRegistry) -> None:
+def test_the_tool_offers_semantic_types_as_an_option(
+    registry: PluginRegistry, tenants: TenantStorageManager
+) -> None:
     """
     AC-001: MCP Tool Accepts semantic_types Parameter
     """
     # Given the tool that ingests documents
-    tools = {tool.name: tool for tool in IngestionPlugin(registry).get_tools()}
+    plugin = IngestionPlugin(registry, tenants)
+    tools = {tool.name: tool for tool in plugin.get_tools()}
     schema = tools["ingest_documents"].inputSchema
 
     # Then it takes a list of types, and can do without

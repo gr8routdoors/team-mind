@@ -5,7 +5,7 @@ from collections.abc import Generator, Mapping
 from contextlib import closing, contextmanager
 
 from team_mind_mcp.ingestion import IngestionPipeline
-from team_mind_mcp.plugins import IngestionBundle
+from team_mind_mcp.ingestion_report import IngestionOutcome
 from team_mind_mcp.storage import StorageAdapter
 
 
@@ -13,7 +13,7 @@ async def ingest(
     pipeline: IngestionPipeline,
     *uris: str,
     sent: Mapping[str, str | None] | None = None,
-) -> IngestionBundle:
+) -> IngestionOutcome:
     """Ingest sources by their URI, and then the texts that are sent in.
 
     Args:
@@ -24,13 +24,11 @@ async def ingest(
     """
     sent = sent or {}
     texts = {uri: text for uri, text in sent.items() if text is not None}
-    bundle = await pipeline.ingest(
+    return await pipeline.ingest(
         [*uris, *sent],
         contents=texts,
         declared_media_types=dict.fromkeys(texts, "text/markdown"),
     )
-    assert bundle is not None
-    return bundle
 
 
 @contextmanager

@@ -66,7 +66,7 @@ async def test_a_bundle_goes_to_the_processors_for_its_semantic_types(
         registry.register(processors[name], semantic_types=types)
 
     # When a page is ingested
-    bundle = await pipeline.ingest([page.as_uri()], semantic_types=semantic_types)
+    outcome = await pipeline.ingest([page.as_uri()], semantic_types=semantic_types)
 
     # Then only the processors for its types receive it, each of them once
     received = {
@@ -78,9 +78,8 @@ async def test_a_bundle_goes_to_the_processors_for_its_semantic_types(
         name: [page_with_types] if name in receivers else [] for name in processors
     }
 
-    # And the returned bundle has the same types
-    assert bundle is not None
-    assert bundle.semantic_types == (semantic_types or [])
+    # And the outcome has the same types
+    assert outcome.semantic_types == (semantic_types or [])
 
 
 async def test_a_bundle_that_no_processor_is_for_gives_no_events(
@@ -91,12 +90,11 @@ async def test_a_bundle_that_no_processor_is_for_gives_no_events(
     registry.register(StandInProcessor(), semantic_types=["designs"])
 
     # When a page is ingested
-    bundle = await pipeline.ingest([page.as_uri()], semantic_types=["unknown_type"])
+    outcome = await pipeline.ingest([page.as_uri()], semantic_types=["unknown_type"])
 
     # Then there are no events, and the page is listed as accepted by nobody
-    assert bundle is not None
-    assert bundle.events == []
-    assert bundle.unaccepted == {page.as_uri(): "text/markdown"}
+    assert outcome.events == []
+    assert outcome.unaccepted == {page.as_uri(): "text/markdown"}
 
 
 async def test_a_processor_gets_only_the_media_types_it_supports(

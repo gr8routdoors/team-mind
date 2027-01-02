@@ -8,6 +8,7 @@ from typing import Any, Literal, TypedDict
 
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, source_uri
+from team_mind_mcp.ingestion_report import IngestionOutcome
 from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
 from team_mind_mcp.media_types import filter_uris_by_media_type, get_media_type
 from team_mind_mcp.plugins import (
@@ -111,11 +112,9 @@ def _errors_in_payload(payload: JsonObject, schema: JsonSchema) -> list[str]:
 
 
 async def _look_up_context(
-    records: RecordStore | None, uri: str, processor: IngestProcessor
+    records: RecordStore, uri: str, processor: IngestProcessor
 ) -> IngestionContext:
     """Tell what a processor has stored for a URI before."""
-    if records is None:
-        return IngestionContext(uri=uri)
     stored = await records.versions_at(uri, processor.name)
     existing = [
         version
@@ -142,13 +141,13 @@ async def _share_of(
     """The part of a bundle that one processor works on, and sees."""
     return IngestionBundle(
         uris=uris,
+        records=bundle.records,
         contexts={
-            uri: await _look_up_context(bundle.storage, uri, processor) for uri in uris
+            uri: await _look_up_context(bundle.records, uri, processor) for uri in uris
         },
         semantic_types=bundle.semantic_types,
         reliability_hint=bundle.reliability_hint,
         tenant_id=bundle.tenant_id,
-        storage=bundle.storage,
         contents=_only(uris, bundle.contents),
         declared_media_types=_only(uris, bundle.declared_media_types),
     )
@@ -172,27 +171,17 @@ def _log_unless_stopped(message: str, error: BaseException) -> None:
 class IngestionPipeline:
     """Two-phase ingestion pipeline with context-aware processing."""
 
-    def __init__(
-        self,
-        registry: PluginRegistry,
-        storage: StorageAdapter | None = None,
-        tenant_manager: TenantStorageManager | None = None,
-    ):
+    def __init__(self, registry: PluginRegistry, tenant_manager: TenantStorageManager):
         self.registry = registry
-        self.storage = storage
         self.tenant_manager = tenant_manager
         self._turn_to_write = asyncio.Lock()
 
     @contextmanager
-    def _tenant_storage(self, tenant_id: str) -> Generator[StorageAdapter | None]:
-        """Lend the tenant's storage for as long as the work on it takes.
+    def _records_of(self, tenant_id: str) -> Generator[StorageAdapter]:
+        """Lend the tenant's records for as long as the work on them takes.
 
         Creates the tenant if it doesn't exist.
         """
-        if self.tenant_manager is None:
-            yield self.storage
-            return
-
         try:
             self.tenant_manager.get_adapter(tenant_id)
         except ValueError:
@@ -208,7 +197,7 @@ class IngestionPipeline:
         tenant_id: str = "default",
         contents: dict[str, str] | None = None,
         declared_media_types: dict[str, str] | None = None,
-    ) -> IngestionBundle | None:
+    ) -> IngestionOutcome:
         """Process URIs in two phases: processors write data, observers react.
 
         Args:
@@ -224,8 +213,9 @@ class IngestionPipeline:
                 URI, used for media-type filtering of inline items (which carry
                 no file extension to infer from).
 
-        Returns the bundle with collected events, or None if there was nothing
-        to ingest. Items that could not be read are in its ``failures``.
+        Returns:
+            What became of the items, also of those that couldn't be read. It is
+            empty if there was nothing to ingest.
         """
         contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
 
@@ -238,15 +228,15 @@ class IngestionPipeline:
             [address_of(uri) for uri in uris], inline_uris=contents.keys()
         )
         if not found:
-            return IngestionBundle(uris=[], failures=failures) if failures else None
+            return IngestionOutcome(failures=failures)
 
-        with self._tenant_storage(tenant_id) as storage:
+        with self._records_of(tenant_id) as records:
             bundle = IngestionBundle(
                 uris=found,
+                records=records,
                 semantic_types=semantic_types or [],
                 reliability_hint=reliability_hint,
                 tenant_id=tenant_id,
-                storage=storage,
                 contents=contents,
                 declared_media_types={
                     address_of(uri): media_type
@@ -254,9 +244,9 @@ class IngestionPipeline:
                 },
                 failures=failures,
             )
-            await self._run_processors(bundle)
-            await self._broadcast_events(bundle.events)
-            return bundle
+            outcome = await self._run_processors(bundle)
+            await self._broadcast_events(outcome.events)
+            return outcome
 
     async def _divide(
         self, bundle: IngestionBundle
@@ -264,8 +254,7 @@ class IngestionPipeline:
         """Give each processor for the bundle's semantic types a bundle of its own.
 
         It holds the URIs whose media type the processor supports. Without semantic
-        types, only the processors for any type (``["*"]``) get one. The URIs that
-        nobody gets are noted in ``unaccepted``.
+        types, only the processors for any type (``["*"]``) get one.
         """
         shares: list[tuple[IngestProcessor, IngestionBundle]] = []
         for processor in self.registry.get_processors_for_semantic_types(
@@ -278,13 +267,6 @@ class IngestionPipeline:
             )
             if uris:
                 shares.append((processor, await _share_of(bundle, processor, uris)))
-
-        accepted = {uri for _, share in shares for uri in share.uris}
-        bundle.unaccepted = {
-            uri: bundle.declared_media_types.get(uri) or get_media_type(uri)
-            for uri in bundle.uris
-            if uri not in accepted
-        }
         return shares
 
     async def _run_processor(
@@ -295,51 +277,48 @@ class IngestionPipeline:
         The caller may hold the only other copy of that text, so it is kept with
         whatever the processor stored, even when the processor fails halfway.
         """
-        if bundle.storage is None:
-            return await processor.process_bundle(bundle)
-        ingest = Ingest(bundle.storage, processor.name, bundle.uris, bundle.contents)
+        ingest = Ingest(bundle.records, processor.name, bundle.uris, bundle.contents)
         with ingesting(ingest):
             events = await processor.process_bundle(bundle)
         reported = {uri for event in events or [] for uri in event.uris}
         ingest.finish(reported, bundle.failures)
         return events
 
-    async def _run_processors(self, bundle: IngestionBundle) -> None:
-        """Phase 1: let the processors store the bundle, and record the outcome on it.
+    async def _run_processors(self, bundle: IngestionBundle) -> IngestionOutcome:
+        """Phase 1: let the processors store the bundle, and tell what became of it.
 
         A processor that raises is logged and named in ``plugin_errors``. What
         the others stored still counts, and still reaches the observers.
         """
         shares = await self._divide(bundle)
-        outcomes = await asyncio.gather(
+        accepted = {uri for _, share in shares for uri in share.uris}
+        outcome = IngestionOutcome(
+            semantic_types=bundle.semantic_types,
+            sent_uris=bundle.contents.keys(),
+            failures=bundle.failures,
+            unaccepted={
+                uri: bundle.declared_media_types.get(uri) or get_media_type(uri)
+                for uri in bundle.uris
+                if uri not in accepted
+            },
+        )
+        results = await asyncio.gather(
             *(self._run_processor(processor, share) for processor, share in shares),
             return_exceptions=True,
         )
         uncertain: set[str] = set()
-        for (processor, share), outcome in zip(shares, outcomes, strict=True):
-            bundle.failures.update(share.failures)
-            if isinstance(outcome, BaseException):
-                _log_unless_stopped(f"Processor '{processor.name}' failed", outcome)
-                bundle.plugin_errors[processor.name] = (
-                    f"{type(outcome).__name__}: {outcome}"
+        for (processor, share), result in zip(shares, results, strict=True):
+            outcome.failures.update(share.failures)
+            if isinstance(result, BaseException):
+                _log_unless_stopped(f"Processor '{processor.name}' failed", result)
+                outcome.plugin_errors[processor.name] = (
+                    f"{type(result).__name__}: {result}"
                 )
                 uncertain.update(share.uris)
             else:
-                bundle.events += outcome or []  # A plugin may return None for nothing.
-
-        # One processor storing an item is enough. Otherwise one that could not
-        # read it, or that raised, matters more than one that had no use for it.
-        stored = {uri for event in bundle.events for uri in event.uris}
-        for uri in bundle.uris:
-            if uri in stored:
-                bundle.stored_uris.append(uri)
-                bundle.failures.pop(uri, None)
-            elif uri in bundle.failures or uri in bundle.unaccepted:
-                continue
-            elif uri in uncertain:
-                bundle.uncertain_uris.append(uri)
-            else:
-                bundle.unchanged_uris.append(uri)
+                outcome.events += result or []  # A plugin may return None for nothing.
+        outcome.sort_out(bundle.uris, uncertain)
+        return outcome
 
     async def _broadcast_events(self, events: list[IngestionEvent]) -> None:
         """Phase 2: tell each observer of the events that its ``EventFilter`` lets by.
@@ -399,9 +378,9 @@ class IngestionPipeline:
         # One batch at a time, so that an older record can't replace a newer one
         # whose text was embedded sooner.
         async with self._turn_to_write:
-            with self._tenant_storage(tenant_id) as storage:
+            with self._records_of(tenant_id) as store:
                 outcomes = [
-                    await self._submit(record, storage, tenant_id) for record in records
+                    await self._submit(record, store, tenant_id) for record in records
                 ]
 
         # Observers get the events themselves, so the answers come first.
@@ -415,7 +394,7 @@ class IngestionPipeline:
         return answers
 
     async def _submit(
-        self, record: Any, storage: StorageAdapter | None, tenant_id: str
+        self, record: Any, store: RecordStore, tenant_id: str
     ) -> IngestionEvent | list[str]:
         """Write one pushed record. Return its event, or what is wrong with it.
 
@@ -436,7 +415,7 @@ class IngestionPipeline:
             errors = _errors_in_payload(record["payload"], spec.schema)
             if errors:
                 return errors
-            doc_id = await self._write_submitted(record, uri, spec, storage)
+            doc_id = await self._write_submitted(record, uri, spec, store)
         except Exception as error:
             logger.exception("Structured record '%s' could not be written", uri)
             return [f"Not written: {type(error).__name__}: {error}"]
@@ -456,13 +435,13 @@ class IngestionPipeline:
         record: JsonObject,
         uri: str,
         spec: RecordTypeSpec,
-        storage: StorageAdapter | None,
+        store: RecordStore,
     ) -> int:
         """Write a record that fits its type, and return its ``doc_id``."""
         text = text_to_embed(record["payload"], spec)
         vector = None if text is None else await asyncio.to_thread(embed_text, text)
         return await write_record(
-            storage,
+            store,
             spec.name,
             record["payload"],
             uri,
