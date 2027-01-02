@@ -3,66 +3,49 @@
 import sqlite3
 
 from team_mind_mcp.storage.records import (
+    Feedback,
     FeedbackEntry,
     RecordFeedback,
+    RecordScore,
     SegmentFeedback,
 )
-from team_mind_mcp.storage.scoring import score_after, within_range
+from team_mind_mcp.storage.scoring import score_after
 from team_mind_mcp.storage.sqlite.documents import read_metadata
 
 
 def add(
-    connection: sqlite3.Connection,
-    doc_id: int,
-    signal: int,
-    *,
-    tombstone: bool | None,
-    reason: str | None,
-) -> RecordFeedback:
+    connection: sqlite3.Connection, record_id: int, feedback: Feedback
+) -> RecordScore:
     """Rate a record, hide it or show it again, and log that.
-
-    A signal of 0 given together with ``tombstone`` is no rating: the record is
-    hidden or shown again, and its score stays as it is.
 
     Raises:
         ValueError: There is no such record, or it only holds its segments.
     """
     before = connection.execute(
-        "SELECT usage_score, signal_count FROM doc_weights WHERE doc_id = ?", (doc_id,)
+        "SELECT usage_score, signal_count FROM doc_weights WHERE doc_id = ?",
+        (record_id,),
     ).fetchone()
     if before is None:
-        raise ValueError(f"No weight entry for doc_id={doc_id}")
+        raise ValueError(f"No weight entry for doc_id={record_id}")
 
-    score, ratings = before
-    if signal == 0 and tombstone is not None:
-        score = within_range(score)
-    else:
-        score = score_after(signal, score, ratings)
-        ratings += 1
-    hidden, last_accessed = connection.execute(
+    earlier_score, earlier_ratings = before
+    score, ratings = score_after(feedback, earlier_score, earlier_ratings)
+    hidden, last_feedback_at = connection.execute(
         "UPDATE doc_weights SET usage_score = ?, signal_count = ?, "
         "tombstoned = COALESCE(?, tombstoned), last_accessed = datetime('now') "
         "WHERE doc_id = ? RETURNING tombstoned, last_accessed",
-        (score, ratings, tombstone, doc_id),
+        (score, ratings, feedback.hidden, record_id),
     ).fetchone()
-    _log(connection, doc_id, signal, tombstone=tombstone, reason=reason)
-    return {
-        "doc_id": doc_id,
-        "usage_score": score,
-        "signal_count": ratings,
-        "tombstoned": bool(hidden),
-        "last_accessed": last_accessed,
-    }
+    _log(connection, record_id, feedback)
+    return RecordScore(
+        score=score,
+        ratings=ratings,
+        hidden=bool(hidden),
+        last_feedback_at=last_feedback_at,
+    )
 
 
-def _log(
-    connection: sqlite3.Connection,
-    doc_id: int,
-    signal: int,
-    *,
-    tombstone: bool | None,
-    reason: str | None,
-) -> None:
+def _log(connection: sqlite3.Connection, record_id: int, feedback: Feedback) -> None:
     """Keep one feedback call, under the URI of the whole document.
 
     The URI of a segment can change with every edit of its document.
@@ -76,7 +59,7 @@ def _log(
         LEFT JOIN documents p ON p.id = d.parent_id
         WHERE d.id = ?
         """,
-        (signal, tombstone, reason or None, doc_id),
+        (feedback.signal, feedback.hidden, feedback.reason or None, record_id),
     )
 
 

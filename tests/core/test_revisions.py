@@ -1,7 +1,7 @@
 """How the pieces of an edited text are found again, with their feedback."""
 
 import pytest
-from stored import run_sql, save_parent, save_record
+from stored import hide, rate, run_sql, save_parent, save_record
 
 from team_mind_mcp.revisions import match_pieces
 from team_mind_mcp.storage import RecordFeedback, SegmentFeedback, StorageAdapter
@@ -122,30 +122,32 @@ def feedback_on(segment: SegmentFeedback) -> RecordFeedback:
     return segment["feedback"]
 
 
-def test_feedback_can_be_read_and_given_to_the_new_segment(
+async def test_feedback_can_be_read_and_given_to_the_new_segment(
     storage: StorageAdapter,
 ) -> None:
     # Given a document of which the second segment is rated and hidden
     _, rated = save_document(storage)
-    given = storage.update_weight(rated, 4, tombstone=True)
-    assert given["usage_score"] == 4.5
+    await rate(storage, rated, 4)
+    await hide(storage, rated)
 
     # When its feedback is read
     one, two = storage.read_segment_feedback("file:///a", "notes", "document")
 
     # Then only that segment has any
     assert one == {"metadata": {"text": "one"}, "feedback": None}
-    assert two == {"metadata": {"text": "two"}, "feedback": given}
+    assert two["metadata"] == {"text": "two"}
+    given = feedback_on(two)
+    assert (given["usage_score"], given["tombstoned"]) == (4.5, True)
 
     # When the document is stored again and the new segment gets it
     storage.delete_by_uri("file:///a", "notes", "document")
     _, new = save_document(storage)
-    storage.restore_feedback(new, feedback_on(two))
+    storage.restore_feedback(new, given)
 
     # Then the new segment has the same feedback, and the next rating builds on it
     _, two = storage.read_segment_feedback("file:///a", "notes", "document")
     assert two["feedback"] == {**given, "doc_id": new}
-    assert storage.update_weight(new, 0)["usage_score"] == 2.25
+    assert (await rate(storage, new, 0)).score == 2.25
 
 
 async def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
@@ -153,7 +155,7 @@ async def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
 ) -> None:
     # Given a rated segment, and the document that replaces its document elsewhere
     rated, _ = save_document(storage)
-    storage.update_weight(rated, 4, reason="right")
+    await rate(storage, rated, 4, reason="right")
     one, _ = storage.read_segment_feedback("file:///a", "notes", "document")
     new, _ = save_document(storage, "file:///renamed")
 
@@ -166,12 +168,12 @@ async def test_the_reasons_follow_the_feedback_to_a_document_with_another_uri(
     assert await storage.feedback_at(["file:///a"], limit=5) == []
 
 
-def test_feedback_from_before_ratings_were_counted_is_read(
+async def test_feedback_from_before_ratings_were_counted_is_read(
     storage: StorageAdapter,
 ) -> None:
     # Given a rating by an older version, which didn't store the number of ratings
     rated, _ = save_document(storage)
-    storage.update_weight(rated, 4)
+    await rate(storage, rated, 4)
     run_sql(storage, "UPDATE doc_weights SET signal_count = 0")
 
     # When the feedback is read, then the rating is there
@@ -179,11 +181,13 @@ def test_feedback_from_before_ratings_were_counted_is_read(
     assert feedback_on(one)["usage_score"] == 4.5
 
 
-def test_only_the_feedback_on_that_document_is_read(storage: StorageAdapter) -> None:
+async def test_only_the_feedback_on_that_document_is_read(
+    storage: StorageAdapter,
+) -> None:
     # Given documents of two plugins at the same URI, of which one is rated
     save_document(storage)
     rated, _ = save_document(storage, plugin="other")
-    storage.update_weight(rated, 4)
+    await rate(storage, rated, 4)
 
     # When the feedback on the other one is read, then it has its own segments only
     assert storage.read_segment_feedback("file:///a", "notes", "document") == [
@@ -195,11 +199,14 @@ def test_only_the_feedback_on_that_document_is_read(storage: StorageAdapter) -> 
     assert storage.read_segment_feedback("file:///b", "notes", "document") == []
 
 
-def test_feedback_for_a_missing_record_is_refused(storage: StorageAdapter) -> None:
+async def test_feedback_for_a_missing_record_is_refused(
+    storage: StorageAdapter,
+) -> None:
     # Given feedback on a record
     rated, _ = save_document(storage)
-    feedback = storage.update_weight(rated, 4)
+    await rate(storage, rated, 4)
+    one, _ = storage.read_segment_feedback("file:///a", "notes", "document")
 
     # When it is given to a record that isn't there, then it is refused
     with pytest.raises(ValueError, match="No weight entry for doc_id=99"):
-        storage.restore_feedback(99, feedback)
+        storage.restore_feedback(99, feedback_on(one))

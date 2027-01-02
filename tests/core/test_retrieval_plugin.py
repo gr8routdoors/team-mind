@@ -10,7 +10,7 @@ from typing import Any, NoReturn
 import pytest
 from files import write_file
 from stand_ins import StandInProcessor, open_record_type
-from stored import ANY_VECTOR, read_records, save_parent, save_record
+from stored import ANY_VECTOR, hide, read_records, save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.ingestion import IngestionPipeline
@@ -60,10 +60,6 @@ def save_document(
         record_type="document",
         parent_id=parent_id,
     )
-
-
-def retract(storage: StorageAdapter, doc_id: int) -> None:
-    storage.update_weight(doc_id, 0, tombstone=True)
 
 
 def delete_file(path: Path) -> None:
@@ -349,7 +345,7 @@ async def test_segments_are_listed_with_their_scores(
         )
         for number, score in enumerate(scores)
     ]
-    retract(storage, segments.pop())
+    await hide(storage, segments.pop())
 
     # When the segments are listed
     listed = await ask(retrieval, "get_document_segments", uri="note://1")
@@ -429,7 +425,7 @@ async def test_a_segment_that_keeps_its_text_is_read_on_its_own(
             [{"local_payload": "One"}, {}, {"local_payload": "Three"}]
         )
     ]
-    retract(storage, pages[2])
+    await hide(storage, pages[2])
     storage.keep_sent_text(scan, "scans", "Everything")
 
     # When the pages are read
@@ -565,7 +561,7 @@ async def test_everything_stored_under_an_address_is_read(
     save_record(storage, uri, {"n": 2}, plugin="removed")
     save_document(storage, uri)
     save_document(storage, uri, plugin="other_reader")
-    retract(storage, save_record(storage, uri, {"n": 3}))
+    await hide(storage, save_record(storage, uri, {"n": 3}))
 
     # When the address is read, then the file comes first, once, and then each
     # record that still counts
@@ -647,7 +643,7 @@ async def test_each_text_that_a_plugin_keeps_comes_back(
     registry.register(file_reader("bad_translator"))
     save_record(storage, uri, {"local_payload": "A note"})
     wrong = {"local_payload": "Wrong"}
-    retract(storage, save_document(storage, uri, wrong, plugin="bad_translator"))
+    await hide(storage, save_document(storage, uri, wrong, plugin="bad_translator"))
     for text in ("Un texte.", "Ein Text."):
         save_document(storage, uri, {"local_payload": text}, plugin="translator")
     save_document(storage, uri)
@@ -680,7 +676,7 @@ async def test_a_plugin_that_keeps_the_text_needs_no_source(
     assert await read_all(retrieval, uri) == ["Kept", {"n": 1}]
 
     # When the text is retracted, then the plugin's other record still comes back
-    retract(storage, text)
+    await hide(storage, text)
     assert await read_all(retrieval, uri) == [{"n": 1}]
 
 
@@ -700,7 +696,7 @@ async def test_a_retracted_record_comes_back_only_by_itself(
     # Given a text that was sent in and retracted since
     sent = save_document(storage, "topic://x")
     storage.keep_sent_text("topic://x", "notes", "Sent")
-    retract(storage, sent)
+    await hide(storage, sent)
 
     # When it is read, then it still comes back
     assert await read_all(retrieval, "topic://x") == ["Sent"]

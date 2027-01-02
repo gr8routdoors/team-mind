@@ -1,6 +1,6 @@
 """How ratings make up a record's score, and how much the score counts in a search."""
 
-from team_mind_mcp.storage.records import NearRecord
+from team_mind_mcp.storage.records import Feedback, NearRecord
 
 # The range of a rating, which is also the range of a score.
 MIN_SCORE = -5.0
@@ -10,22 +10,27 @@ MAX_SCORE = 5.0
 SCORE_INFLUENCE = 0.1
 
 
-def score_after(rating: int, score: float, earlier_ratings: int) -> float:
-    """The score of a record after one more rating.
+def score_after(
+    feedback: Feedback, score: float, earlier_ratings: int
+) -> tuple[float, int]:
+    """The score of a record after feedback, and how many ratings it has by then.
 
-    That is the average of its ratings. A record can start with a score, and the first
-    rating is added to that. So after n ratings, their average has 1/n of the starting
-    score on top. The first sum is held within the range as well, which can cut the
-    starting score off.
+    The score is the average of its ratings. A record can start with a score, and the
+    first rating is added to that. So after n ratings, their average has 1/n of the
+    starting score on top. The first sum is held within the range as well, which can
+    cut the starting score off.
 
     Args:
-        rating: From ``MIN_SCORE`` to ``MAX_SCORE``.
+        feedback: The feedback that is given now.
         score: The score so far.
-        earlier_ratings: How many ratings the record had before this one.
+        earlier_ratings: How many ratings the record had before this feedback.
     """
-    if earlier_ratings == 0:
-        return within_range(score + rating)
-    return within_range(score + (rating - score) / (earlier_ratings + 1))
+    if not feedback.is_rating:
+        return within_range(score), earlier_ratings
+    ratings = earlier_ratings + 1
+    if ratings == 1:
+        return within_range(score + feedback.signal), ratings
+    return within_range(score + (feedback.signal - score) / ratings), ratings
 
 
 def rank_by_meaning(record: NearRecord) -> float:

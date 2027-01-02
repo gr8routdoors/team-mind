@@ -40,8 +40,11 @@ stories:
     description: >
       add_feedback replaces update_weight. The score after a rating comes from
       one function that every store shares.
-    status: failing
+    status: passing
     verified_by:
+      - tests/core/test_composite_scoring.py
+      - tests/core/test_doc_updates.py
+      - tests/core/test_feedback_tool.py
 
   STORY-004:
     name: Store a source with one call

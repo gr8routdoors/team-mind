@@ -114,8 +114,36 @@ class RatedRecord(FoundRecord):
     score_left: float
 
 
-class RecordFeedback(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class Feedback:
+    """One call that rates a record, hides it or shows it again.
+
+    ``signal`` is the rating, from -5 to 5. ``hidden`` is whether searches should leave
+    the record out from now on, or None to keep that as it is.
+    """
+
+    signal: int
+    hidden: bool | None = None
+    reason: str | None = None
+
+    @property
+    def is_rating(self) -> bool:
+        """Whether it counts toward the score. Just hiding or showing doesn't."""
+        return self.signal != 0 or self.hidden is None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordScore:
     """What all the feedback on a record comes to."""
+
+    score: float
+    ratings: int
+    hidden: bool
+    last_feedback_at: str
+
+
+class RecordFeedback(TypedDict):
+    """What all the feedback on a record came to, for the record that replaces it."""
 
     doc_id: int
     usage_score: float

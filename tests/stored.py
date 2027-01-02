@@ -16,7 +16,9 @@ import sqlite_vec
 
 from team_mind_mcp.search import find_by_meaning
 from team_mind_mcp.storage import (
+    Feedback,
     MetadataFilters,
+    RecordScore,
     RecordStore,
     SearchFilters,
     StorageAdapter,
@@ -98,6 +100,27 @@ def make_older(storage: StorageAdapter, doc_id: int, *, days: int) -> None:
         f"-{days} days",
         doc_id,
     )
+
+
+# --- Rating ---
+
+
+async def rate(
+    records: RecordStore, record_id: int, signal: int, reason: str | None = None
+) -> RecordScore:
+    """Rate a record, and return what its score is by now."""
+    feedback = Feedback(signal=signal, reason=reason)
+    return await records.add_feedback(record_id, feedback)
+
+
+async def hide(records: RecordStore, record_id: int) -> RecordScore:
+    """Hide a record from every search, and return what its score is by now."""
+    return await records.add_feedback(record_id, Feedback(signal=0, hidden=True))
+
+
+async def show(records: RecordStore, record_id: int) -> RecordScore:
+    """Show a hidden record again, and return what its score is by now."""
+    return await records.add_feedback(record_id, Feedback(signal=0, hidden=False))
 
 
 # --- Searching ---

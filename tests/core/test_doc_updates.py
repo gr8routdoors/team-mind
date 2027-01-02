@@ -9,6 +9,7 @@ from stored import (
     NOTHING,
     count_parts,
     find_uris,
+    rate,
     read_record,
     read_records,
     read_vector,
@@ -31,7 +32,7 @@ from team_mind_mcp.storage import StorageAdapter
         pytest.param([5, 5, 5, -3, -3], 1.8, id="mixed"),
     ],
 )
-def test_a_score_is_the_average_of_its_signals(
+async def test_a_score_is_the_average_of_its_signals(
     storage: StorageAdapter, signals: list[int], average: float
 ) -> None:
     # Given a record without a starting score
@@ -39,7 +40,7 @@ def test_a_score_is_the_average_of_its_signals(
 
     # When it is rated
     for signal in signals:
-        storage.update_weight(record, signal=signal)
+        await rate(storage, record, signal)
 
     # Then its score is the average, and each rating is counted
     weight = read_weight(storage, record)
@@ -57,7 +58,7 @@ def test_a_score_is_the_average_of_its_signals(
         (0.0, [3], 3.0),
     ],
 )
-def test_a_starting_score_counts_alongside_the_signals(
+async def test_a_starting_score_counts_alongside_the_signals(
     storage: StorageAdapter, starting_score: float, signals: list[int], expected: float
 ) -> None:
     # Given a record with a starting score
@@ -65,7 +66,7 @@ def test_a_starting_score_counts_alongside_the_signals(
 
     # When it is rated
     for signal in signals:
-        storage.update_weight(record, signal=signal)
+        await rate(storage, record, signal)
 
     # Then the score holds both
     weight = read_weight(storage, record)
@@ -74,7 +75,7 @@ def test_a_starting_score_counts_alongside_the_signals(
 
 
 @pytest.mark.parametrize("signals", [[-5], [0], [1], [5], [5, 1], [-5, 5, 3]])
-def test_equal_feedback_never_puts_a_reliable_record_behind(
+async def test_equal_feedback_never_puts_a_reliable_record_behind(
     storage: StorageAdapter, signals: list[int]
 ) -> None:
     # Given a record with a starting score and one without
@@ -84,20 +85,20 @@ def test_equal_feedback_never_puts_a_reliable_record_behind(
     # When both get the same feedback
     # Then the reliable one is never the lower of the two
     for signal in signals:
-        higher = storage.update_weight(reliable, signal=signal)["usage_score"]
-        lower = storage.update_weight(unknown, signal=signal)["usage_score"]
-        assert higher >= lower
+        higher = await rate(storage, reliable, signal)
+        lower = await rate(storage, unknown, signal)
+        assert higher.score >= lower.score
 
 
 # --- update_payload ---
 
 
-def test_an_update_changes_the_metadata_and_nothing_else(
+async def test_an_update_changes_the_metadata_and_nothing_else(
     storage: StorageAdapter,
 ) -> None:
     # Given a rated record
     record = save_record(storage, "file:///original.md", {"version": 1})
-    storage.update_weight(record, signal=5)
+    await rate(storage, record, 5)
     before = read_record(storage, record)
     weight = read_weight(storage, record)
 

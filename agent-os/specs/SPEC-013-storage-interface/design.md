@@ -173,6 +173,22 @@ In SQLite and Postgres a saved record can be found at once. MongoDB's search ind
 
 ### Feedback
 
+```python
+@dataclass(frozen=True, kw_only=True)
+class Feedback:
+    signal: int                  # The rating, from -5 to 5.
+    hidden: bool | None = None   # None keeps it as it is.
+    reason: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecordScore:
+    score: float
+    ratings: int
+    hidden: bool
+    last_feedback_at: str
+```
+
 `add_feedback` rates a record, hides it, shows it again, or does two of these in one step. It keeps the call in the log with its reason. The new score comes from a plain function in `scoring.py`, which the store calls inside its step, so the averaging isn't written again in each database's language.
 
 `feedback_at` lists the calls on a document and its segments, newest first. They outlive the records.
