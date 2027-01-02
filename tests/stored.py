@@ -16,11 +16,15 @@ import sqlite_vec
 
 from team_mind_mcp.search import find_by_meaning
 from team_mind_mcp.storage import (
+    DocumentDraft,
     Feedback,
     MetadataFilters,
+    RecordDraft,
+    RecordKey,
     RecordScore,
     RecordStore,
     SearchFilters,
+    SourceDraft,
     StorageAdapter,
 )
 
@@ -39,57 +43,94 @@ ANY_VECTOR = vector()
 # --- Saving ---
 
 
-def save_record(
-    storage: StorageAdapter,
+async def save_record(
+    records: RecordStore,
     uri: str = "note://1",
     metadata: Mapping[str, Any] | None = None,
     *,
-    near: list[float] = ANY_VECTOR,
+    near: list[float] | None = ANY_VECTOR,
     plugin: str = "notes",
     record_type: str = "note",
     parent_id: int | None = None,
     starting_score: float = 0.0,
     half_life_days: float | None = None,
-    content_hash: str | None = None,
+    content_hash: str = "",
     plugin_version: str = "0.0.0",
 ) -> int:
-    """Save a record that a search finds near a vector, and return its id."""
-    return storage.save_payload(
-        uri,
-        dict(metadata or {}),
-        near,
-        plugin,
-        record_type,
-        parent_id=parent_id,
-        initial_score=starting_score,
-        decay_half_life_days=half_life_days,
+    """Save a record that a search finds near a vector, and return its id.
+
+    It takes the place of the one with the same URI, plugin and type, if there is one.
+    """
+    record = RecordDraft(
+        key=RecordKey(uri, plugin, record_type),
+        metadata=dict(metadata or {}),
         content_hash=content_hash,
         plugin_version=plugin_version,
+        vector=near,
+        starting_score=starting_score,
+        half_life_days=half_life_days,
+        parent_id=parent_id,
     )
+    return await records.save(record)
 
 
-def save_parent(
-    storage: StorageAdapter,
+async def save_parent(
+    records: RecordStore,
     uri: str = "note://1",
     metadata: Mapping[str, Any] | None = None,
     *,
     plugin: str = "notes",
     record_type: str = "document",
-    content_hash: str | None = None,
+    content_hash: str = "",
     plugin_version: str = "0.0.0",
 ) -> int:
     """Save a document that only holds its segments, and return its id.
 
     A segment is a record saved with this id as its ``parent_id``.
     """
-    return storage.save_parent(
-        uri,
-        plugin,
-        record_type,
-        None if metadata is None else dict(metadata),
+    document = DocumentDraft(
+        key=RecordKey(uri, plugin, record_type),
+        metadata=dict(metadata or {}),
         content_hash=content_hash,
         plugin_version=plugin_version,
     )
+    stored = await records.find_source(document.key)
+    saved = await records.replace_source(
+        SourceDraft(document, segments=[]), replacing=stored.revision
+    )
+    return saved.document_id
+
+
+def save_copy(storage: StorageAdapter, record_id: int) -> int:
+    """Store a record once more under the same key, and return the id of the copy.
+
+    Only files from older versions have that. The copy belongs to the same document.
+    """
+    [[copy_id]] = run_sql(
+        storage,
+        "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
+        "plugin_version, semantic_type, media_type, parent_id) "
+        "SELECT uri, plugin, record_type, metadata, content_hash, "
+        "plugin_version, semantic_type, media_type, parent_id "
+        "FROM documents WHERE id = ? RETURNING id",
+        record_id,
+    )
+    run_sql(
+        storage,
+        "INSERT INTO vec_documents (id, embedding) "
+        "SELECT ?, embedding FROM vec_documents WHERE id = ?",
+        copy_id,
+        record_id,
+    )
+    run_sql(
+        storage,
+        "INSERT INTO doc_weights (doc_id, usage_score, decay_half_life_days) "
+        "SELECT ?, usage_score, decay_half_life_days "
+        "FROM doc_weights WHERE doc_id = ?",
+        copy_id,
+        record_id,
+    )
+    return copy_id
 
 
 def make_older(storage: StorageAdapter, doc_id: int, *, days: int) -> None:

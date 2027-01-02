@@ -63,9 +63,9 @@ def uris(found: Sequence[FoundRecord]) -> list[str]:
 async def test_the_nearest_records_are_found_in_order(storage: StorageAdapter) -> None:
     """SPEC-001 / STORY-002 / AC-004: Retrieve by Vector Similarity"""
     # Given three records, with the nearest neither first nor last
-    save_record(storage, "farthest", near=vector(-1.0))
-    save_record(storage, "nearest", near=vector(1.0))
-    save_record(storage, "near", near=vector(0.0, 1.0))
+    await save_record(storage, "farthest", near=vector(-1.0))
+    await save_record(storage, "nearest", near=vector(1.0))
+    await save_record(storage, "near", near=vector(0.0, 1.0))
 
     # When two are asked for, then they are the nearest two, best first
     assert await find_uris(storage, near=vector(1.0), limit=2) == ["nearest", "near"]
@@ -80,9 +80,9 @@ async def test_a_higher_starting_score_comes_first(
     SPEC-010 / STORY-005: Results are ranked by their score, up to the limit
     """
     # Given equally near records, with the best neither first nor last
-    save_record(storage, "low", starting_score=0.1)
-    save_record(storage, "high", starting_score=0.9)
-    save_record(storage, "middle", starting_score=0.5)
+    await save_record(storage, "low", starting_score=0.1)
+    await save_record(storage, "high", starting_score=0.9)
+    await save_record(storage, "middle", starting_score=0.5)
 
     # When two are asked for, then they are the best two, best first
     assert uris(await search(storage, limit=2)) == ["high", "middle"]
@@ -93,10 +93,10 @@ async def test_a_ranking_by_score_counts_what_is_left_of_it(
 ) -> None:
     """SPEC-010 / STORY-005: The score is counted with its decay"""
     # Given a score of 4 of which half is left, between two that don't fade
-    faded = save_record(storage, "faded", starting_score=4.0, half_life_days=30)
+    faded = await save_record(storage, "faded", starting_score=4.0, half_life_days=30)
     make_older(storage, faded, days=30)
-    save_record(storage, "above", starting_score=2.1)
-    save_record(storage, "below", starting_score=1.9)
+    await save_record(storage, "above", starting_score=2.1)
+    await save_record(storage, "below", starting_score=1.9)
 
     # When all are ranked by their score
     found = await by_score(storage)
@@ -112,11 +112,11 @@ async def test_the_score_does_not_change_what_is_nearest(
 ) -> None:
     """SPEC-013 / STORY-002: The store finds, and Team Mind ranks"""
     # Given a record that is rated well, and a nearer one that is hidden
-    save_record(storage, "near", near=vector(0.1))
-    liked = save_record(storage, "liked", near=vector(0.2), half_life_days=30)
+    await save_record(storage, "near", near=vector(0.1))
+    liked = await save_record(storage, "liked", near=vector(0.2), half_life_days=30)
     await rate(storage, liked, 5)
     make_older(storage, liked, days=60)
-    hidden = save_record(storage, "hidden", near=vector(0.0))
+    hidden = await save_record(storage, "hidden", near=vector(0.0))
     await hide(storage, hidden)
 
     # When the store is asked for the nearest
@@ -140,15 +140,15 @@ async def test_a_result_has_the_whole_record_and_its_parent(
     SPEC-011 / STORY-004 / AC-004: A parent itself is never found
     """
     # Given a document with a segment, and a record on its own
-    parent = save_parent(storage, "file:///page.md")
-    segment = save_record(
+    parent = await save_parent(storage, "file:///page.md")
+    segment = await save_record(
         storage,
         "file:///page.md#1",
         {"title": "Part"},
         parent_id=parent,
         starting_score=2.0,
     )
-    alone = save_record(storage, "note://1", plugin="other", record_type="task")
+    alone = await save_record(storage, "note://1", plugin="other", record_type="task")
 
     # When everything is searched
     first, second = await search(storage)
@@ -170,7 +170,7 @@ async def test_a_record_without_a_vector_is_found_by_its_metadata(
     """SPEC-012 / STORY-002 / AC-003: Found by Its Metadata, Not by Closeness"""
     # Given two records without a vector
     for name in ("Acme", "Globex"):
-        storage.save_metadata_record(f"company://{name}", {"name": name}, "crm", "firm")
+        await save_record(storage, f"company://{name}", {"name": name}, near=None)
 
     # When one is searched by its metadata, then only a search by score finds it
     wanted = {"name": "Acme"}
@@ -186,11 +186,11 @@ async def test_a_record_without_a_vector_is_found_by_its_metadata(
 @pytest.fixture
 async def notes(storage: StorageAdapter) -> int:
     """Four notes, and a hidden one that is like the first. Returns its id."""
-    save_record(storage, "rain", {"topic": "weather", "mood": "sad"})
-    save_record(storage, "sun", {"topic": "weather", "mood": "happy"})
-    save_record(storage, "election", {"topic": "news"})
-    save_record(storage, "empty")
-    hidden = save_record(storage, "fog", {"topic": "weather", "mood": "sad"})
+    await save_record(storage, "rain", {"topic": "weather", "mood": "sad"})
+    await save_record(storage, "sun", {"topic": "weather", "mood": "happy"})
+    await save_record(storage, "election", {"topic": "news"})
+    await save_record(storage, "empty")
+    hidden = await save_record(storage, "fog", {"topic": "weather", "mood": "sad"})
     await hide(storage, hidden)
     return hidden
 
@@ -255,9 +255,9 @@ async def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
 ) -> None:
     """SPEC-010 / STORY-005: The other filters still apply"""
     # Given records of two plugins and two types
-    save_record(storage, "note")
-    save_record(storage, "task", record_type="task")
-    save_record(storage, "other note", plugin="other")
+    await save_record(storage, "note")
+    await save_record(storage, "task", record_type="task")
+    await save_record(storage, "other note", plugin="other")
 
     # When only some are asked for, then only those are ranked
     assert sorted(uris(await by_score(storage, filters))) == found

@@ -27,14 +27,14 @@ BY_SCORE = ["favorite", "other match", "match"]
 
 
 @pytest.fixture
-def records(storage: StorageAdapter) -> None:
+async def records(storage: StorageAdapter) -> None:
     """Records that come in another order by score than by their text."""
     for uri, category, text, score in [
         ("other match", "news", "The match was a draw!", 1.0),
         ("favorite", "sports", "How to train", 2.0),
         ("match", "sports", "The match was a draw.", 0.0),
     ]:
-        save_record(
+        await save_record(
             storage,
             uri,
             {"category": category},

@@ -8,16 +8,22 @@ reliability, and replaces the one that it is a new version of.
 """
 
 import json
-from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from team_mind_mcp.embedding import content_hash, embed_text
 from team_mind_mcp.json_types import JsonObject, JsonSchema, is_json_object
-from team_mind_mcp.plugins import IngestionContext, RecordTypeSpec
+from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.reliability import require_reliability
-from team_mind_mcp.storage import RecordDraft, RecordKey, StorageAdapter
+from team_mind_mcp.storage import (
+    RecordDraft,
+    RecordId,
+    RecordKey,
+    RecordStore,
+    Vector,
+)
 
 
 class RecordValidationError(ValueError):
@@ -82,30 +88,6 @@ def canonical_json(payload: JsonObject) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
-def _resolve_existing_doc_id(
-    storage: StorageAdapter,
-    uri: str,
-    plugin: str,
-    record_type: str,
-    context: IngestionContext | None,
-) -> int | None:
-    """Find the doc_id to update, if any.
-
-    Identity is always ``(uri, plugin, record_type)``. A pipeline-built context
-    is per URI, so its ``previous_doc_ids`` can hold rows of the plugin's other
-    record types, or rows of a parent URI when a segment is being written. A
-    context id is therefore used only when it is one of the matching rows.
-    """
-    matching_ids = [
-        version.id for version in storage.lookup_existing_docs(uri, plugin, record_type)
-    ]
-    if context is not None:
-        for doc_id in context.previous_doc_ids:
-            if doc_id in matching_ids:
-                return doc_id
-    return matching_ids[0] if matching_ids else None
-
-
 def prepare_record(
     key: RecordKey,
     payload: JsonObject,
@@ -150,125 +132,66 @@ def prepare_record(
     )
 
 
-def write_record(
-    storage: StorageAdapter | None,
+async def write_record(
+    records: RecordStore | None,
     record_type: str,
     payload: JsonObject,
     uri: str,
     *,
     spec: RecordTypeSpec,
     reliability_hint: float | None = None,
-    context: IngestionContext | None = None,
-    parent_id: int | None = None,
+    parent_id: RecordId | None = None,
     semantic_type: str | None = None,
     media_type: str | None = None,
     plugin_version: str | None = None,
-    vector: Sequence[float] | None = None,
-) -> int:
-    """Canonical record write. Owns, in order:
+    vector: Vector | None = None,
+) -> RecordId:
+    """Check a record, and store it in place of the one that it is a new version of.
 
-    1. VALIDATION, content_hash and reliability, in :func:`prepare_record`. What it
-       refuses is not written.
-    2. Embedding: if ``spec.embed_source`` is set, embed the concatenated text
-       from those field paths (768-d); else no vector. That takes a moment, and
-       locks out other writers inside a transaction. So a plugin that stores many
-       records at once embeds their :func:`text_to_embed` beforehand, and passes
-       each one's ``vector``.
-    3. Idempotency: INSERT a new doc, or UPDATE the existing one in place
-       (preserving doc_id + earned weight), keyed on ``(uri, plugin, record_type)``
-       through ``context`` / storage lookup.
-    4. Store the payload 1:1 as ``metadata``. Return the doc_id.
+    That is the one with the same URI, plugin and record type. It keeps its id, its
+    score and its ratings, so the reliability only counts for a new record. Whatever
+    half-life the record type declares now is taken over each time (ADR-003).
 
-    The record type's ``decay_half_life_days`` is copied onto the weight row on
-    INSERT and on UPDATE (ADR-003), so a changed declaration reaches a record when
-    it is next written. The rest of the weight row is preserved on UPDATE, so
-    ``reliability_hint`` has no effect then.
+    Args:
+        records: Where to store it. That is None in a pipeline without a store.
+        record_type: The name of its type.
+        payload: What the record says. It is stored as it is.
+        uri: What the record is about, or where it is from.
+        spec: Its type, which has the plugin that the record belongs to.
+        reliability_hint: How far the sender trusts it, from 0 to 1.
+        parent_id: The document that it is a segment of. For this one and the next
+            three, None leaves a stored record as it is.
+        semantic_type: What the source means.
+        media_type: The format of the source.
+        plugin_version: The version of the plugin that made the record.
+        vector: The vector of its :func:`text_to_embed`, if that is made already.
+            Otherwise it is made here, which holds up everything else for a moment.
+            A type that names no text to search by never gets one.
+            A plugin that stores many records makes them beforehand.
 
-    ``semantic_type``, ``media_type``, ``plugin_version`` and ``parent_id`` are
-    envelope fields written to the row. Omitted (None) they are stored as
-    empty/``"0.0.0"``/NULL on INSERT and left as they are on UPDATE, so the
-    structured-push path (which carries no input ``semantic_type``) needs none
-    of them, while the raw-ingestion path (e.g. MarkdownPlugin) passes real
-    values so rows stay current for scoped retrieval and version checks.
+    Returns:
+        The id of the record.
 
-    ``storage`` is None in a pipeline that was built without one. Then there is
-    nowhere to write to, and that raises :class:`RuntimeError`.
+    Raises:
+        RecordValidationError: The payload doesn't fit the schema of its type.
+        ValueError: The reliability isn't between 0 and 1, or the parent isn't there.
+        RuntimeError: There is no store.
     """
-    # 1. Before any write, and before the embedding, which takes a while.
     draft = prepare_record(
         RecordKey(uri, spec.plugin, record_type),
         payload,
         spec,
         reliability_hint=reliability_hint,
+        semantic_type=semantic_type,
+        media_type=media_type,
+        plugin_version=plugin_version,
     )
-
-    # 2. Embedding (optional, driven by the declared embed_source).
     text = text_to_embed(payload, spec)
     if text is None:
         vector = None
     elif vector is None:
         vector = embed_text(text)
 
-    # 3. Idempotency — update in place when a prior doc exists, else insert.
-    if storage is None:
+    if records is None:
         raise RuntimeError("There is no storage to write the record to")
-    existing_id = _resolve_existing_doc_id(
-        storage, uri, spec.plugin, record_type, context
-    )
-
-    if existing_id is not None:
-        with storage.transaction():
-            if vector is not None:
-                storage.update_payload(
-                    existing_id,
-                    payload,
-                    vector,
-                    content_hash=draft.content_hash,
-                    plugin_version=plugin_version,
-                    semantic_type=semantic_type,
-                    media_type=media_type,
-                    parent_id=parent_id,
-                )
-            else:
-                storage.update_metadata(
-                    existing_id,
-                    payload,
-                    content_hash=draft.content_hash,
-                    plugin_version=plugin_version,
-                    semantic_type=semantic_type,
-                    media_type=media_type,
-                    parent_id=parent_id,
-                    drop_vector=True,
-                )
-            storage.set_decay_half_life(existing_id, spec.decay_half_life_days)
-        return existing_id
-
-    # 4. INSERT — payload stored 1:1 as metadata; envelope fields on the row.
-    if vector is not None:
-        return storage.save_payload(
-            uri,
-            payload,
-            vector,
-            plugin=spec.plugin,
-            record_type=record_type,
-            parent_id=parent_id,
-            decay_half_life_days=spec.decay_half_life_days,
-            content_hash=draft.content_hash,
-            plugin_version=plugin_version or "0.0.0",
-            semantic_type=semantic_type or "",
-            media_type=media_type or "",
-            initial_score=draft.starting_score,
-        )
-    return storage.save_metadata_record(
-        uri,
-        payload,
-        plugin=spec.plugin,
-        record_type=record_type,
-        parent_id=parent_id,
-        decay_half_life_days=spec.decay_half_life_days,
-        content_hash=draft.content_hash,
-        plugin_version=plugin_version or "0.0.0",
-        semantic_type=semantic_type or "",
-        media_type=media_type or "",
-        initial_score=draft.starting_score,
-    )
+    return await records.save(replace(draft, vector=vector, parent_id=parent_id))

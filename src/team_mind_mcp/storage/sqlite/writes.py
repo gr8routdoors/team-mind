@@ -4,39 +4,36 @@ import json
 import sqlite3
 from collections.abc import Iterable
 
-from team_mind_mcp.json_types import JsonObject
-from team_mind_mcp.storage.records import Envelope
+from team_mind_mcp.storage.records import DocumentDraft, RecordDraft, RecordId
 
 
 def add_document(
     connection: sqlite3.Connection,
-    uri: str,
-    plugin: str,
-    record_type: str,
-    metadata: JsonObject | None,
-    envelope: Envelope,
-) -> int:
+    draft: DocumentDraft | RecordDraft,
+    parent_id: RecordId | None = None,
+) -> RecordId:
     """Add a document, without a vector or a weight, and return its id.
 
     Raises:
         ValueError: The document that it should be a part of isn't there.
     """
-    if envelope.parent_id is not None:
-        _require(connection, envelope.parent_id)
+    if parent_id is not None:
+        _require(connection, parent_id)
+    version = draft.plugin_version
     [doc_id] = connection.execute(
         "INSERT INTO documents (uri, plugin, record_type, metadata, content_hash, "
         "plugin_version, semantic_type, media_type, parent_id) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (
-            uri,
-            plugin,
-            record_type,
-            None if metadata is None else json.dumps(metadata),
-            envelope.content_hash,
-            "0.0.0" if envelope.plugin_version is None else envelope.plugin_version,
-            envelope.semantic_type or "",
-            envelope.media_type or "",
-            envelope.parent_id,
+            draft.key.uri,
+            draft.key.plugin,
+            draft.key.record_type,
+            json.dumps(draft.metadata),
+            draft.content_hash,
+            "0.0.0" if version is None else version,
+            draft.semantic_type or "",
+            draft.media_type or "",
+            parent_id,
         ),
     ).fetchone()
     return doc_id
@@ -57,36 +54,35 @@ def add_weight(
 
 
 def change_document(
-    connection: sqlite3.Connection,
-    doc_id: int,
-    metadata: JsonObject,
-    envelope: Envelope,
+    connection: sqlite3.Connection, doc_id: RecordId, record: RecordDraft
 ) -> None:
-    """Replace a document's metadata, and what the envelope says.
+    """Replace a document's metadata and hash, and what else the record says.
+
+    Its vector and its weight are not part of that.
 
     Raises:
         ValueError: The document isn't there, or the one that it should be a part of.
     """
-    if envelope.parent_id == doc_id:
+    if record.parent_id == doc_id:
         raise ValueError(f"Document id={doc_id} cannot be its own parent")
     _require(connection, doc_id)
-    if envelope.parent_id is not None:
-        _require(connection, envelope.parent_id)
+    if record.parent_id is not None:
+        _require(connection, record.parent_id)
     connection.execute(
         "UPDATE documents SET metadata = ?, "
-        "content_hash = COALESCE(?, content_hash), "
+        "content_hash = ?, "
         "plugin_version = COALESCE(?, plugin_version), "
         "semantic_type = COALESCE(?, semantic_type), "
         "media_type = COALESCE(?, media_type), "
         "parent_id = COALESCE(?, parent_id) "
         "WHERE id = ?",
         (
-            json.dumps(metadata),
-            envelope.content_hash,
-            envelope.plugin_version,
-            envelope.semantic_type,
-            envelope.media_type,
-            envelope.parent_id,
+            json.dumps(record.metadata),
+            record.content_hash,
+            record.plugin_version,
+            record.semantic_type,
+            record.media_type,
+            record.parent_id,
             doc_id,
         ),
     )

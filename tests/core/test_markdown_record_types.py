@@ -95,7 +95,7 @@ async def test_a_search_can_be_limited_to_plugins_and_record_types(
     saved = [("a", "note"), ("a", "task"), ("b", "note"), ("c", "note")]
     for plugin, record_type in saved:
         uri = f"{record_type} of {plugin}"
-        save_record(storage, uri, plugin=plugin, record_type=record_type)
+        await save_record(storage, uri, plugin=plugin, record_type=record_type)
 
     # When they are searched with filters, then only those that fit are found
     found = await ask(markdown, "semantic_search", query="travel", **filters)

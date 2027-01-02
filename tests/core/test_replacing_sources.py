@@ -1,6 +1,7 @@
 """Tests for putting a source in place of its old version, as one step."""
 
 from dataclasses import replace
+from functools import partial
 
 import pytest
 from stored import (
@@ -15,6 +16,7 @@ from stored import (
     read_vector,
     read_weight,
     run_sql,
+    save_copy,
     save_parent,
     save_record,
     vector,
@@ -131,9 +133,11 @@ async def test_every_version_in_an_older_file_is_replaced(
     storage: StorageAdapter,
 ) -> None:
     # Given a file in which a source was stored twice, and once as a plain record
-    for _ in range(2):
-        save_record(storage, "a#1", parent_id=save_parent(storage, SOURCE.uri))
-    save_record(storage, SOURCE.uri, record_type=SOURCE.record_type)
+    oldest = await save_parent(storage, SOURCE.uri)
+    await save_record(storage, "a#1", parent_id=oldest)
+    await save_record(storage, "a#2", parent_id=save_copy(storage, oldest))
+    plain = await save_record(storage, "plain", record_type=SOURCE.record_type)
+    run_sql(storage, "UPDATE documents SET uri = ? WHERE id = ?", SOURCE.uri, plain)
 
     # When it is stored again, then only the new version is left
     new = await store(storage, draft("one"))
@@ -148,9 +152,11 @@ async def test_a_segment_takes_over_a_record_of_another_document(
 ) -> None:
     # Given a rated record of another document, with the URI of a segment. An older
     # file can hold a second one.
-    other = save_parent(storage)
-    moved = save_record(storage, "file:///a#one", near=vector(1.0), parent_id=other)
-    save_record(storage, "file:///a#one", parent_id=other)
+    other = await save_parent(storage)
+    moved = await save_record(
+        storage, "file:///a#one", near=vector(1.0), parent_id=other
+    )
+    save_copy(storage, moved)
     await rate(storage, moved, 4)
 
     # When the source with that segment is stored
@@ -200,11 +206,12 @@ async def test_a_record_that_is_updated_in_place_has_changed_too(
     storage: StorageAdapter,
 ) -> None:
     # Given an ordinary record that was looked up
-    record = save_record(storage, SOURCE.uri, record_type=SOURCE.record_type)
+    save = partial(save_record, storage, SOURCE.uri, record_type=SOURCE.record_type)
+    await save(content_hash="old")
     found = await storage.find_source(SOURCE)
 
     # When it is updated, then it can no longer be replaced
-    storage.update_metadata(record, {"text": "new"}, content_hash="new")
+    await save(content_hash="new")
     with pytest.raises(SourceChangedError):
         await storage.replace_source(draft("one"), replacing=found.revision)
 
@@ -217,9 +224,9 @@ async def test_what_is_stored_under_other_keys_changes_nothing(
     found = await storage.find_source(SOURCE)
 
     # When another type, another plugin and another URI get something
-    save_record(storage, SOURCE.uri, record_type="summary")
-    save_record(storage, SOURCE.uri, plugin="other", record_type="document")
-    save_record(storage, "file:///b", record_type="document")
+    await save_record(storage, SOURCE.uri, record_type="summary")
+    await save_record(storage, SOURCE.uri, plugin="other", record_type="document")
+    await save_record(storage, "file:///b", record_type="document")
 
     # Then it can still be replaced
     await storage.replace_source(draft("two"), replacing=found.revision)
@@ -289,7 +296,7 @@ async def test_feedback_that_belongs_to_another_source_stays_there(
     run_sql(
         storage,
         "UPDATE documents SET parent_id = ? WHERE id = ?",
-        save_parent(storage, other.uri),
+        await save_parent(storage, other.uri),
         moved,
     )
 

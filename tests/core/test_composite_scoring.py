@@ -28,11 +28,13 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 @pytest.fixture
 async def equally_near(storage: StorageAdapter) -> None:
     """Records that only differ in their feedback, and one of another plugin."""
-    save_record(storage, "unrated")
-    await rate(storage, save_record(storage, "liked"), 5)
-    await rate(storage, save_record(storage, "disliked"), -3)
-    await hide(storage, save_record(storage, "hidden"))
-    elsewhere = save_record(storage, "elsewhere", plugin="other", record_type="task")
+    await save_record(storage, "unrated")
+    await rate(storage, await save_record(storage, "liked"), 5)
+    await rate(storage, await save_record(storage, "disliked"), -3)
+    await hide(storage, await save_record(storage, "hidden"))
+    elsewhere = await save_record(
+        storage, "elsewhere", plugin="other", record_type="task"
+    )
     await rate(storage, elsewhere, 4)
 
 
@@ -57,8 +59,8 @@ async def test_without_feedback_the_nearest_record_comes_first(
     STORY-005 / AC-002: No Weights Equals Baseline
     """
     # Given records without feedback, saved farthest first
-    save_record(storage, "far", near=vector(0.0, 1.0))
-    save_record(storage, "near", near=vector(1.0))
+    await save_record(storage, "far", near=vector(0.0, 1.0))
+    await save_record(storage, "near", near=vector(1.0))
 
     # When they are searched, then only the distance decides
     assert await find_uris(storage, near=vector(1.0)) == ["near", "far"]
@@ -71,13 +73,13 @@ async def test_a_faded_score_ranks_by_what_is_left_of_it(
     STORY-005 / AC-003: Decay Reduces Effective Score Over Time
     """
     # Given a score of 5 that is one half-life old, so that 2.5 of it is left
-    faded = save_record(storage, "faded", half_life_days=30)
+    faded = await save_record(storage, "faded", half_life_days=30)
     await rate(storage, faded, 5)
     make_older(storage, faded, days=30)
 
     # And scores just above and just below that, which don't fade
-    save_record(storage, "above", starting_score=2.6)
-    save_record(storage, "below", starting_score=2.4)
+    await save_record(storage, "above", starting_score=2.6)
+    await save_record(storage, "below", starting_score=2.4)
 
     # When they are searched, then it comes between the two
     assert await find_uris(storage) == ["above", "faded", "below"]
@@ -103,7 +105,7 @@ async def test_a_half_life_halves_what_counts_of_a_score(
     STORY-005 / AC-004: No Decay Means Full Score
     """
     # Given a record with a score of 4
-    record = save_record(storage, half_life_days=half_life_days)
+    record = await save_record(storage, half_life_days=half_life_days)
     await rate(storage, record, 4)
 
     # When time passes
@@ -131,9 +133,9 @@ async def test_filters_keep_the_order_by_feedback(storage: StorageAdapter) -> No
 
 async def test_a_well_rated_record_passes_nearer_ones(storage: StorageAdapter) -> None:
     # Given two records near the search, and a well rated one slightly further away
-    save_record(storage, "nearest", near=vector(0.0))
-    save_record(storage, "near", near=vector(0.1))
-    well_rated = save_record(storage, "well rated", near=vector(0.2))
+    await save_record(storage, "nearest", near=vector(0.0))
+    await save_record(storage, "near", near=vector(0.1))
+    well_rated = await save_record(storage, "well rated", near=vector(0.2))
     await rate(storage, well_rated, 5)
 
     # When one result is asked for, then the well rated one is returned
@@ -144,9 +146,9 @@ async def test_records_that_are_filtered_out_take_no_places(
     storage: StorageAdapter,
 ) -> None:
     # Given one record of a type, behind many nearer ones of another
-    for _ in range(30):
-        save_record(storage, "near", near=vector(0.0))
-    save_record(storage, "far", near=vector(0.5), record_type="recipe")
+    for n in range(30):
+        await save_record(storage, f"near {n}", near=vector(0.0))
+    await save_record(storage, "far", near=vector(0.5), record_type="recipe")
 
     # When one record of that type is asked for, then it is found
     found = await find_uris(storage, near=vector(0.0), limit=1, record_types=["recipe"])
@@ -157,7 +159,7 @@ async def test_a_large_limit_is_served_up_to_what_one_search_can_find(
     storage: StorageAdapter,
 ) -> None:
     # Given a record
-    save_record(storage, "note://1")
+    await save_record(storage, "note://1")
 
     # When as many are asked for as one search can find, then it is returned
     most = MOST_NEIGHBORS
@@ -181,7 +183,7 @@ async def test_a_record_can_be_hidden_and_shown_again(
     """
     # Given a record
     feedback = FeedbackPlugin(tenants)
-    record = save_record(storage, "note://1")
+    record = await save_record(storage, "note://1")
 
     # When it is hidden with the feedback tool
     hidden = await ask(
@@ -206,7 +208,7 @@ async def test_hiding_a_record_is_no_rating(storage: StorageAdapter) -> None:
     ADR-003: A signal of 0 given with a tombstone leaves the score alone
     """
     # Given a record that was rated twice
-    record = save_record(storage)
+    record = await save_record(storage)
     await rate(storage, record, 5)
     await rate(storage, record, 4)
 

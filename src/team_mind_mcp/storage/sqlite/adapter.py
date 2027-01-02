@@ -4,10 +4,10 @@ import asyncio
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 
-from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
 from team_mind_mcp.storage.errors import SourceChangedError
 from team_mind_mcp.storage.interface import RecordStore
@@ -15,13 +15,12 @@ from team_mind_mcp.storage.records import (
     NO_FILTERS,
     SENT_TEXT,
     Document,
-    DocumentDraft,
-    Envelope,
     Feedback,
     FeedbackEntry,
     NearRecord,
     RatedRecord,
     RecordDraft,
+    RecordId,
     RecordKey,
     RecordScore,
     RecordType,
@@ -51,18 +50,6 @@ _SECONDS_OF_A_PAUSE = 0.12
 
 # How many records are read at once by something that goes through all of them.
 _RECORDS_AT_A_TIME = 64
-
-
-def _envelope_of(
-    draft: DocumentDraft | RecordDraft, parent_id: int | None = None
-) -> Envelope:
-    return Envelope(
-        content_hash=draft.content_hash,
-        plugin_version=draft.plugin_version,
-        semantic_type=draft.semantic_type,
-        media_type=draft.media_type,
-        parent_id=parent_id,
-    )
 
 
 class StorageAdapter(RecordStore):
@@ -197,248 +184,63 @@ class StorageAdapter(RecordStore):
 
     def _add_source(self, source: SourceDraft) -> SavedSource:
         """Add a document with its segments, inside the caller's transaction."""
-        key = source.document.key
-        document_id = writes.add_document(
-            self._connection,
-            key.uri,
-            key.plugin,
-            key.record_type,
-            source.document.metadata,
-            _envelope_of(source.document),
-        )
-        note_stored(self, key.uri, key.plugin)
+        document_id = writes.add_document(self._connection, source.document)
+        note_stored(self, source.document.key.uri, source.document.key.plugin)
         segment_ids = [
-            self._save(segment.record, parent_id=document_id)
+            self._save(replace(segment.record, parent_id=document_id))
             for segment in source.segments
         ]
         return SavedSource(document_id, segment_ids)
 
-    def _save(self, record: RecordDraft, parent_id: int | None) -> int:
-        """Add a record or replace the one with its key, in the caller's transaction."""
-        key = record.key
-        stored = self.lookup_existing_docs(key.uri, key.plugin, key.record_type)
-        if stored:
-            record_id = stored[0].id  # Older files can hold more than one.
-            self._change_record(record_id, record, parent_id)
-            return record_id
-        return self._add_record(
-            key.uri,
-            record.metadata,
-            key.plugin,
-            key.record_type,
-            _envelope_of(record, parent_id),
-            vector=record.vector,
-            starting_score=record.starting_score,
-            half_life_days=record.half_life_days,
-        )
+    async def save(self, record: RecordDraft) -> RecordId:
+        with self.transaction():
+            return self._save(record)
 
-    def _change_record(
-        self, record_id: int, record: RecordDraft, parent_id: int | None
-    ) -> None:
-        """Put a new version in place of a record, inside the caller's transaction."""
-        self._change_document(
-            record_id, record.metadata, _envelope_of(record, parent_id)
+    def _save(self, record: RecordDraft) -> RecordId:
+        """Add a record or replace the one with its key, in the caller's transaction."""
+        stored = documents.find_versions_of(self._connection, record.key)
+        if not stored:
+            return self._add_record(record)
+        self._change_record(stored[0].id, record)
+        return stored[0].id
+
+    def _add_record(self, record: RecordDraft) -> RecordId:
+        """Add a record with its weight, inside the caller's transaction."""
+        record_id = writes.add_document(self._connection, record, record.parent_id)
+        if record.vector is not None:
+            vectors.put(self._connection, record_id, record.vector)
+        writes.add_weight(
+            self._connection, record_id, record.starting_score, record.half_life_days
         )
+        if record.parent_id is None:
+            note_stored(self, record.key.uri, record.key.plugin)
+        return record_id
+
+    def _change_record(self, record_id: RecordId, record: RecordDraft) -> None:
+        """Put a new version in place of a record, inside the caller's transaction."""
+        self._change_document(record_id, record)
         if record.vector is None:
             vectors.remove(self._connection, record_id)
         else:
             vectors.put(self._connection, record_id, record.vector)
         writes.change_half_life(self._connection, record_id, record.half_life_days)
 
-    def save_parent(
-        self,
-        uri: str,
-        plugin: str,
-        record_type: str,
-        metadata: JsonObject | None = None,
-        content_hash: str | None = None,
-        plugin_version: str = "0.0.0",
-        semantic_type: str = "",
-        media_type: str = "",
-    ) -> int:
-        """Add a document that only holds its segments, and return its id.
+    def _change_document(self, record_id: RecordId, record: RecordDraft) -> None:
+        """Replace all of a record but its vector and weight.
 
-        It has no vector and no weight, so no search finds it. Its segments are saved
-        with this id as their ``parent_id``.
-        """
-        envelope = Envelope(
-            content_hash=content_hash,
-            plugin_version=plugin_version,
-            semantic_type=semantic_type,
-            media_type=media_type,
-        )
-        with self.transaction():
-            doc_id = writes.add_document(
-                self._connection, uri, plugin, record_type, metadata, envelope
-            )
-            note_stored(self, uri, plugin)
-            return doc_id
-
-    def save_payload(
-        self,
-        uri: str,
-        metadata: JsonObject,
-        vector: Sequence[float],
-        plugin: str,
-        record_type: str,
-        parent_id: int | None = None,
-        decay_half_life_days: float | None = None,
-        content_hash: str | None = None,
-        plugin_version: str = "0.0.0",
-        semantic_type: str = "",
-        media_type: str = "",
-        initial_score: float = 0.0,
-    ) -> int:
-        """Add a record that can be found by its vector, and return its id."""
-        envelope = Envelope(
-            content_hash=content_hash,
-            plugin_version=plugin_version,
-            semantic_type=semantic_type,
-            media_type=media_type,
-            parent_id=parent_id,
-        )
-        with self.transaction():
-            return self._add_record(
-                uri,
-                metadata,
-                plugin,
-                record_type,
-                envelope,
-                vector=vector,
-                starting_score=initial_score,
-                half_life_days=decay_half_life_days,
-            )
-
-    def save_metadata_record(
-        self,
-        uri: str,
-        metadata: JsonObject,
-        plugin: str,
-        record_type: str,
-        parent_id: int | None = None,
-        decay_half_life_days: float | None = None,
-        content_hash: str | None = None,
-        plugin_version: str = "0.0.0",
-        semantic_type: str = "",
-        media_type: str = "",
-        initial_score: float = 0.0,
-    ) -> int:
-        """Add a record without a vector, and return its id.
-
-        It can be found by its metadata and by its score.
-        """
-        envelope = Envelope(
-            content_hash=content_hash,
-            plugin_version=plugin_version,
-            semantic_type=semantic_type,
-            media_type=media_type,
-            parent_id=parent_id,
-        )
-        with self.transaction():
-            return self._add_record(
-                uri,
-                metadata,
-                plugin,
-                record_type,
-                envelope,
-                starting_score=initial_score,
-                half_life_days=decay_half_life_days,
-            )
-
-    def _add_record(
-        self,
-        uri: str,
-        metadata: JsonObject,
-        plugin: str,
-        record_type: str,
-        envelope: Envelope,
-        *,
-        vector: Sequence[float] | None = None,
-        starting_score: float,
-        half_life_days: float | None,
-    ) -> int:
-        """Add a record with its weight, inside the caller's transaction."""
-        doc_id = writes.add_document(
-            self._connection, uri, plugin, record_type, metadata, envelope
-        )
-        if vector is not None:
-            vectors.put(self._connection, doc_id, vector)
-        writes.add_weight(self._connection, doc_id, starting_score, half_life_days)
-        if envelope.parent_id is None:
-            note_stored(self, uri, plugin)
-        return doc_id
-
-    def update_payload(
-        self,
-        doc_id: int,
-        metadata: JsonObject,
-        vector: Sequence[float],
-        content_hash: str | None = None,
-        plugin_version: str | None = None,
-        semantic_type: str | None = None,
-        media_type: str | None = None,
-        parent_id: int | None = None,
-    ) -> None:
-        """Replace a record's metadata and vector. Its score and ratings stay.
-
-        What is given as None stays too.
-        """
-        envelope = Envelope(
-            content_hash=content_hash,
-            plugin_version=plugin_version,
-            semantic_type=semantic_type,
-            media_type=media_type,
-            parent_id=parent_id,
-        )
-        with self.transaction():
-            self._change_document(doc_id, metadata, envelope)
-            vectors.put(self._connection, doc_id, vector)
-
-    def update_metadata(
-        self,
-        doc_id: int,
-        metadata: JsonObject,
-        content_hash: str | None = None,
-        plugin_version: str | None = None,
-        semantic_type: str | None = None,
-        media_type: str | None = None,
-        parent_id: int | None = None,
-        *,
-        drop_vector: bool = False,
-    ) -> None:
-        """Replace a record's metadata. Its score and ratings stay.
-
-        What is given as None stays too, and so does the vector unless ``drop_vector``
-        is set. That is for a record whose type no longer names a text to search by.
-        """
-        envelope = Envelope(
-            content_hash=content_hash,
-            plugin_version=plugin_version,
-            semantic_type=semantic_type,
-            media_type=media_type,
-            parent_id=parent_id,
-        )
-        with self.transaction():
-            self._change_document(doc_id, metadata, envelope)
-            if drop_vector:
-                vectors.remove(self._connection, doc_id)
-
-    def _change_document(
-        self, doc_id: int, metadata: JsonObject, envelope: Envelope
-    ) -> None:
-        """Replace a document's metadata, inside the caller's transaction.
-
-        The document may hold the only copy of a text that was sent in. So that stays,
-        unless the new metadata has a text as its ``local_payload``. If the document
+        The record may hold the only copy of a text that was sent in. So that stays,
+        unless the new metadata has a text as its ``local_payload``. If the record
         becomes a segment, the text moves to one that isn't.
         """
-        before = sent_texts.read_holder(self._connection, doc_id)
-        becomes_a_segment = envelope.parent_id is not None and not before.is_segment
-        has_local_payload = isinstance(metadata.get("local_payload"), str)
+        before = sent_texts.read_holder(self._connection, record_id)
+        becomes_a_segment = record.parent_id is not None and not before.is_segment
+        has_local_payload = isinstance(record.metadata.get("local_payload"), str)
         if before.text is not None and not (has_local_payload or becomes_a_segment):
-            metadata = {**metadata, SENT_TEXT: before.text}
+            record = replace(
+                record, metadata={**record.metadata, SENT_TEXT: before.text}
+            )
 
-        writes.change_document(self._connection, doc_id, metadata, envelope)
+        writes.change_document(self._connection, record_id, record)
 
         uri, plugin = before.uri, before.plugin
         if not before.is_segment and not becomes_a_segment:
@@ -449,35 +251,10 @@ class StorageAdapter(RecordStore):
         elif becomes_a_segment and before.has_local_payload:
             note_removed(self, uri, plugin, None)
 
-    def set_decay_half_life(self, doc_id: int, days: float | None) -> None:
-        """Set how fast a record's score fades; its score and age stay as they are.
-
-        Args:
-            doc_id: The record's id. A segment parent has no score, so it is skipped.
-            days: The half-life in days, or None for a score that doesn't fade.
-        """
+    async def delete(self, key: RecordKey) -> int:
         with self.transaction():
-            writes.change_half_life(self._connection, doc_id, days)
-
-    def delete_by_uri(self, uri: str, plugin: str, record_type: str) -> int:
-        """Delete what a plugin stored under a URI as this record type.
-
-        The segments of a document go with it. Returns how many records were deleted,
-        segments included.
-        """
-        with self.transaction():
-            stored = self.lookup_existing_docs(uri, plugin, record_type)
+            stored = documents.find_versions_of(self._connection, key)
             return self._delete([version.id for version in stored])
-
-    def delete_by_id(self, doc_id: int) -> int:
-        """Delete a record, and its segments if it has any.
-
-        Returns how many records were deleted, which is 0 if there is no such record.
-        """
-        with self.transaction():
-            if documents.find_metadata(self._connection, doc_id) is None:
-                return 0
-            return self._delete([doc_id])
 
     def _delete(self, doc_ids: list[int]) -> int:
         """Delete documents, inside the caller's transaction.
@@ -495,16 +272,6 @@ class StorageAdapter(RecordStore):
 
     async def versions_at(self, uri: str, plugin: str) -> list[StoredVersion]:
         return documents.find_versions(self._connection, uri, plugin)
-
-    def lookup_existing_docs(
-        self, uri: str, plugin: str, record_type: str
-    ) -> list[StoredVersion]:
-        """Tell which versions of a source a plugin stored under a URI as this type."""
-        return [
-            version
-            for version in documents.find_versions(self._connection, uri, plugin)
-            if version.record_type == record_type
-        ]
 
     async def documents_at(self, uri: str) -> list[Document]:
         return documents.read_whole(self._connection, uri)

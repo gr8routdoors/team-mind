@@ -30,7 +30,7 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 @pytest.fixture
-def ranked_notes(tenants: TenantStorageManager) -> TenantStorageManager:
+async def ranked_notes(tenants: TenantStorageManager) -> TenantStorageManager:
     """Four notes, ``note://1`` being the best by its score and for "question".
 
     "acme" has the first and the third, the default tenant the others, and "empty"
@@ -40,7 +40,7 @@ def ranked_notes(tenants: TenantStorageManager) -> TenantStorageManager:
         tenants.create_tenant(tenant_id)
     question = embed_text("question")
     for rank in (3, 1, 4, 2):
-        save_record(
+        await save_record(
             tenants.get_adapter("acme" if rank % 2 else "default"),
             f"note://{rank}",
             {"color": "red" if rank == 3 else "blue", "rank": rank},
@@ -190,7 +190,7 @@ class SlowProcessor(StandInProcessor):
         self._tenants.create_tenant("new")
         self._tenants.get_adapter("new")
         assert bundle.storage
-        save_record(bundle.storage, bundle.uris[0], plugin=self.name)
+        await save_record(bundle.storage, bundle.uris[0], plugin=self.name)
         return []
 
 
@@ -308,8 +308,8 @@ async def test_a_segment_is_shown_with_its_documents_id(
     """SPEC-011 / STORY-004: A search gives the id of each segment's document"""
     # Given a document with a segment
     storage = tenants.get_adapter("default")
-    document = save_parent(storage, "file:///page.md")
-    save_record(storage, "file:///page.md#1", parent_id=document)
+    document = await save_parent(storage, "file:///page.md")
+    await save_record(storage, "file:///page.md#1", parent_id=document)
 
     # When the tenants are searched, then the segment leads to its document
     [segment] = await ask(MarkdownPlugin(tenants), "semantic_search", **how)
@@ -361,7 +361,7 @@ async def test_a_filter_tells_types_apart(
 ) -> None:
     # Given notes with a field whose values look alike but differ in type
     for number, stored in enumerate([1, 1.0, True, "1", [1], 0], start=1):
-        save_record(storage, f"note://{number}", {"value": stored})
+        await save_record(storage, f"note://{number}", {"value": stored})
 
     # When a search asks for a value, then only the same type matches
     numbers = await search(

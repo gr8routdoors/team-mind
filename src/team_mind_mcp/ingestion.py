@@ -461,7 +461,7 @@ class IngestionPipeline:
         """Write a record that fits its type, and return its ``doc_id``."""
         text = text_to_embed(record["payload"], spec)
         vector = None if text is None else await asyncio.to_thread(embed_text, text)
-        return write_record(
+        return await write_record(
             storage,
             spec.name,
             record["payload"],

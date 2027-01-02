@@ -7,6 +7,7 @@ from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.storage.records import (
     SENT_TEXT,
     Document,
+    RecordKey,
     RecordType,
     Segment,
     StoredRecord,
@@ -38,6 +39,17 @@ def find_versions(
             plugin_version=plugin_version,
         )
         for doc_id, record_type, content_hash, plugin_version in rows
+    ]
+
+
+def find_versions_of(
+    connection: sqlite3.Connection, key: RecordKey
+) -> list[StoredVersion]:
+    """Tell what is stored under a key, oldest first. Older files can hold several."""
+    return [
+        version
+        for version in find_versions(connection, key.uri, key.plugin)
+        if version.record_type == key.record_type
     ]
 
 

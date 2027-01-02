@@ -257,7 +257,7 @@ async def test_a_tenant_never_sees_the_records_of_another(
     alice, bob = tenants.get_adapter("alice"), tenants.get_adapter("bob")
 
     # When one of them saves a record
-    record = save_record(alice, "note://1")
+    record = await save_record(alice, "note://1")
 
     # Then only that one has it
     [found] = await alice.versions_at("note://1", "notes")

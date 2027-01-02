@@ -52,12 +52,12 @@ Record writes go through **one** method — `team_mind_mcp.toolkit.write_record`
 2. **Embedding** — if the record type declares an `embed_source`, the text at those field paths is concatenated and vectorized; otherwise the record is stored with no vector (metadata-only, still findable via SPEC-010 metadata search).
 3. **content_hash** over the canonical payload.
 4. **Reliability ladder** (SPEC-007) — `reliability_hint` → `spec.default_reliability` → `0.0`.
-5. **Idempotency** (SPEC-005) — insert a new row, or update the existing one in place (preserving `doc_id` and its earned weight; the declared decay is copied again). A record's identity is `(uri, plugin, record_type)`; an `IngestionContext` can only pick among rows with that identity.
+5. **Idempotency** (SPEC-005) — insert a new row, or update the existing one in place (preserving `doc_id` and its earned weight; the declared decay is copied again). A record's identity is `(uri, plugin, record_type)`.
 6. **Write** — payload stored 1:1 as `metadata`; envelope fields on the row.
 
-**One exception: SPEC-011 parents.** A parent has no vector and no weight row, and `write_record` always creates a weight row. A plugin therefore checks the parent's payload with `validate_record` and stores it with `save_parent`. Here the validation is the plugin's duty, not the storage layer's. (Since SPEC-013, `store_sources` does both for the plugin. It stores the segments too, and prepares each one with the same function as `write_record`.)
+**One exception: SPEC-011 parents.** A parent has no vector and no weight row, and `write_record` always creates a weight row. At first a plugin had to check the parent's payload and store it by itself. Since SPEC-013, `store_sources` does both for the plugin. It stores the segments too, and prepares each one with the same function as `write_record`.
 
-Because `write_record` is the write path for everything else, **validation is universal and free**: every record — pushed externally *or* written by a plugin refining raw input — is validated against its record type's published schema, and the external endpoint carries no validation logic of its own. The storage methods below it validate nothing, so a plugin that calls `save_payload` itself bypasses the check. Validation lives *inside* the write method, not as a separate pipeline step and not as a multi-dialect validator registry — a single function against a single IDL.
+Because `write_record` is the write path for everything else, **validation is universal and free**: every record — pushed externally *or* written by a plugin refining raw input — is validated against its record type's published schema, and the external endpoint carries no validation logic of its own. The store below it validates nothing, so a plugin that calls its `save` itself bypasses the check. Validation lives *inside* the write method, not as a separate pipeline step and not as a multi-dialect validator registry — a single function against a single IDL.
 
 ### 3. Mandatory schema for every record type; `submittable` is exposure only
 

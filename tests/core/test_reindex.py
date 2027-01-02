@@ -33,10 +33,10 @@ def facts(registry: PluginRegistry) -> None:
     registry.register(StandInToolProvider("facts", record_types=[FACT]))
 
 
-def save_old_fact(storage: StorageAdapter, number: int) -> int:
+async def save_old_fact(storage: StorageAdapter, number: int) -> int:
     """Save a fact the way it was before the model."""
     fact = {"text": f"Fact {number}"}
-    return save_record(
+    return await save_record(
         storage,
         f"fact://{number}",
         fact,
@@ -64,7 +64,7 @@ async def test_every_record_of_every_tenant_gets_a_new_vector(
     tenants.create_tenant("second")
     storages = [tenants.get_adapter(tenant) for tenant in ("default", "second")]
     saved = [
-        (storage, number, save_old_fact(storage, number))
+        (storage, number, await save_old_fact(storage, number))
         for storage in storages
         for number in range(5)
     ]
@@ -90,10 +90,10 @@ async def test_a_record_that_changes_meanwhile_keeps_its_newer_vector(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given an old record that gets a new text while its old one is embedded
-    fact = save_old_fact(storage, 1)
+    fact = await save_old_fact(storage, 1)
 
     async def embed_slowly(texts: list[str]) -> list[list[float]]:
-        write_record(storage, "fact", {"text": "Newer."}, "fact://1", spec=FACT)
+        await write_record(storage, "fact", {"text": "Newer."}, "fact://1", spec=FACT)
         return [OLD_VECTOR for _ in texts]
 
     monkeypatch.setattr("team_mind_mcp.reindex.embed_in_background", embed_slowly)
@@ -112,7 +112,7 @@ async def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given an old record, and a model that fails
-    save_old_fact(storage, 1)
+    await save_old_fact(storage, 1)
     await mark_outdated(storage)
 
     async def fail(_texts: list[str]) -> list[list[float]]:
@@ -132,7 +132,7 @@ async def test_records_without_a_known_text_are_counted_by_type(
     tenants: TenantStorageManager, storage: StorageAdapter, registry: PluginRegistry
 ) -> None:
     # Given two old records of a plugin that is gone
-    facts = [save_old_fact(storage, number) for number in (1, 2)]
+    facts = [await save_old_fact(storage, number) for number in (1, 2)]
 
     # When the index is rebuilt
     rebuilt, skipped = await reindex(tenants, registry)

@@ -22,8 +22,9 @@ from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
 def file_reader(name: str) -> StandInProcessor:
-    """A plugin that stores a ``document`` for each file that it reads."""
-    return StandInProcessor(name, record_types=[open_record_type("document")])
+    """A plugin that reads files, and stores a ``document`` and a ``summary``."""
+    record_types = [open_record_type("document"), open_record_type("summary")]
+    return StandInProcessor(name, record_types=record_types)
 
 
 @pytest.fixture
@@ -43,21 +44,22 @@ def retrieval(
     return DocumentRetrievalPlugin(tenants, registry)
 
 
-def save_document(
+async def save_document(
     storage: StorageAdapter,
     uri: str,
     metadata: dict[str, Any] | None = None,
     *,
     plugin: str = "notes",
+    record_type: str = "document",
     parent_id: int | None = None,
 ) -> int:
     """Save what a plugin stored of the file that it read, and return its id."""
-    return save_record(
+    return await save_record(
         storage,
         uri,
         metadata,
         plugin=plugin,
-        record_type="document",
+        record_type=record_type,
         parent_id=parent_id,
     )
 
@@ -88,7 +90,7 @@ async def test_a_text_that_a_plugin_keeps_is_read_from_the_record(
     """
     # Given a record that holds its whole text
     text = "# Embedded Markdown\nThis comes directly from SQLite."
-    save_record(storage, "virtual://in-db-only", {"local_payload": text})
+    await save_record(storage, "virtual://in-db-only", {"local_payload": text})
 
     # When it is read, then that text comes back
     assert await read_all(retrieval, "virtual://in-db-only") == [text]
@@ -101,7 +103,7 @@ async def test_a_file_is_read_from_where_it_is(
     AC-002: Fetches Live File Content via URI Pointer
     """
     # Given a file that was ingested without a copy of its text, and changed since
-    save_document(storage, page.as_uri(), {"author": "test"})
+    await save_document(storage, page.as_uri(), {"author": "test"})
     write_file(page, "This is live file content.")
 
     # When it is read, then its present text comes back
@@ -115,7 +117,7 @@ async def test_a_file_that_is_gone_is_an_error(
     AC-003: Handles Unreachable URI Pointers
     """
     # Given an ingested file that was deleted since
-    save_document(storage, page.as_uri(), {"author": "test"})
+    await save_document(storage, page.as_uri(), {"author": "test"})
     delete_file(page)
 
     # When it is read, then the error says which file is gone
@@ -142,7 +144,7 @@ async def test_an_address_alone_does_not_make_a_file_readable(
 ) -> None:
     # Given a stored record whose URI happens to lead to a file
     uri = page.as_uri() + suffix
-    save_record(storage, uri, {"n": 1}, plugin=plugin, record_type=record_type)
+    await save_record(storage, uri, {"n": 1}, plugin=plugin, record_type=record_type)
 
     # When it is read, then the stored record comes back, not the file
     assert await read_all(retrieval, uri) == [{"n": 1}]
@@ -163,7 +165,9 @@ async def test_each_tenant_reads_its_own_document(
     # Given two tenants with a note under the same URI
     tenants.create_tenant("acme")
     for tenant_id in ("default", "acme"):
-        save_record(tenants.get_adapter(tenant_id), "note://1", {"owner": tenant_id})
+        await save_record(
+            tenants.get_adapter(tenant_id), "note://1", {"owner": tenant_id}
+        )
 
     # When the note is read for a tenant, or for none
     unstated = await ask(retrieval, tool, uri="note://1")
@@ -187,13 +191,20 @@ def metadata_of_all(storage: StorageAdapter) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize("newest", ["Second", None], ids=["sent in", "from the source"])
-def test_only_the_text_of_the_last_ingest_is_kept(
+async def test_only_the_text_of_the_last_ingest_is_kept(
     storage: StorageAdapter, newest: str | None
 ) -> None:
     # Given one URI with a record of one plugin, which keeps a text, and two of
     # another
-    for plugin in ("first", "second", "second"):
-        save_document(storage, "note://1", {"by": plugin}, plugin=plugin)
+    await save_document(storage, "note://1", {"by": "first"}, plugin="first")
+    for record_type in ("document", "summary"):
+        await save_document(
+            storage,
+            "note://1",
+            {"by": "second"},
+            plugin="second",
+            record_type=record_type,
+        )
     storage.keep_sent_text("note://1", "first", "First")
 
     # When the other plugin ingests the URI, with or without a text
@@ -208,35 +219,34 @@ def test_only_the_text_of_the_last_ingest_is_kept(
     ]
 
 
-@pytest.mark.parametrize("with_vector", [True, False])
-def test_an_update_in_place_keeps_the_text_that_was_sent_in(
-    storage: StorageAdapter, *, with_vector: bool
+@pytest.mark.parametrize("near", [ANY_VECTOR, None], ids=["vector", "no vector"])
+async def test_an_update_in_place_keeps_the_text_that_was_sent_in(
+    storage: StorageAdapter, near: list[float] | None
 ) -> None:
     # Given a record with a text that was sent in
-    doc_id = save_record(storage, "note://1", {"v": 1})
+    await save_record(storage, "note://1", {"v": 1})
     storage.keep_sent_text("note://1", "notes", "All of it")
 
     # When a plugin updates the record
-    if with_vector:
-        storage.update_payload(doc_id, {"v": 2}, ANY_VECTOR)
-    else:
-        storage.update_metadata(doc_id, {"v": 2})
+    await save_record(storage, "note://1", {"v": 2}, near=near)
 
     # Then the record is new, and the text is still there
     kept = {"_sent_text": "All of it"}
     assert metadata_of_all(storage) == [{"v": 2, **kept}]
 
     # And only a text that the plugin keeps itself takes its place
-    storage.update_payload(doc_id, {"local_payload": None}, ANY_VECTOR)
+    await save_record(storage, "note://1", {"local_payload": None})
     assert metadata_of_all(storage) == [{"local_payload": None, **kept}]
     own = {"local_payload": "Shorter"}
-    storage.update_payload(doc_id, own, ANY_VECTOR)
+    await save_record(storage, "note://1", own)
     assert metadata_of_all(storage) == [own]
 
 
-def test_a_plugin_that_stored_nothing_changes_no_text(storage: StorageAdapter) -> None:
+async def test_a_plugin_that_stored_nothing_changes_no_text(
+    storage: StorageAdapter,
+) -> None:
     # Given a text kept with one plugin's record
-    save_document(storage, "note://1", plugin="first")
+    await save_document(storage, "note://1", plugin="first")
     storage.keep_sent_text("note://1", "first", "First")
 
     # When a plugin without a record ingests the URI
@@ -246,12 +256,12 @@ def test_a_plugin_that_stored_nothing_changes_no_text(storage: StorageAdapter) -
     assert metadata_of_all(storage) == [{"_sent_text": "First"}]
 
 
-def test_a_text_that_a_plugin_keeps_itself_is_left_alone(
+async def test_a_text_that_a_plugin_keeps_itself_is_left_alone(
     storage: StorageAdapter,
 ) -> None:
     # Given a record in which the plugin keeps its own version of the text
     own = {"local_payload": "Redacted"}
-    save_record(storage, "note://1", own)
+    await save_record(storage, "note://1", own)
 
     # When the text that was sent in is kept
     storage.keep_sent_text("note://1", "notes", "Full")
@@ -278,7 +288,7 @@ class StoresThenFails(StandInProcessor):
         assert bundle.storage
         for uri in bundle.uris:
             if not await bundle.storage.documents_at(uri):
-                save_document(bundle.storage, uri, plugin=self.name)
+                await save_document(bundle.storage, uri, plugin=self.name)
         raise RuntimeError("broken")
 
 
@@ -305,8 +315,8 @@ class UpdatesThenFails(StandInProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> NoReturn:
         assert bundle.storage
         for uri, text in bundle.contents.items():
-            [document] = await bundle.storage.documents_at(uri)
-            bundle.storage.update_metadata(document.id, {"size": len(text)})
+            size = {"size": len(text)}
+            await save_document(bundle.storage, uri, size, plugin=self.name)
         raise RuntimeError("broken")
 
 
@@ -314,7 +324,7 @@ async def test_a_plugin_that_fails_after_an_update_leaves_the_new_text(
     registry: PluginRegistry, pipeline: IngestionPipeline, storage: StorageAdapter
 ) -> None:
     # Given a stored document with the text that was sent in for it
-    save_document(storage, "note://1", plugin="broken")
+    await save_document(storage, "note://1", plugin="broken")
     storage.keep_sent_text("note://1", "broken", "Stored")
 
     # When a new text is sent to a plugin that updates the document and then fails
@@ -333,10 +343,10 @@ async def test_segments_are_listed_with_their_scores(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
     # Given a document with two rated segments and a hidden one
-    parent = save_parent(storage, "note://1", {"title": "A"})
+    parent = await save_parent(storage, "note://1", {"title": "A"})
     scores = [4.0, 1.0, -5.0]
     segments = [
-        save_record(
+        await save_record(
             storage,
             f"note://1#{number}",
             {"n": number},
@@ -381,9 +391,11 @@ async def test_segments_come_from_the_oldest_document_that_has_some(
     # Given three documents under one URI, of which the last two have segments
     for plugin in ("flat", "first", "second"):
         by = {"by": plugin}
-        parent = save_parent(storage, "note://1", by, plugin=plugin)
+        parent = await save_parent(storage, "note://1", by, plugin=plugin)
         if plugin != "flat":
-            save_document(storage, "note://1#0", by, plugin=plugin, parent_id=parent)
+            await save_document(
+                storage, "note://1#0", by, plugin=plugin, parent_id=parent
+            )
 
     # When the segments are listed
     listed = await ask(retrieval, "get_document_segments", uri="note://1")
@@ -398,8 +410,8 @@ async def test_a_list_of_segments_leaves_out_the_whole_texts(
 ) -> None:
     # Given a document and a segment that each keep their text
     kept = {"n": 1, "local_payload": "A long text"}
-    parent = save_parent(storage, "note://1", kept)
-    save_document(storage, "note://1#0", kept, parent_id=parent)
+    parent = await save_parent(storage, "note://1", kept)
+    await save_document(storage, "note://1#0", kept, parent_id=parent)
 
     # When the segments are listed, then the texts aren't repeated
     listed = await ask(retrieval, "get_document_segments", uri="note://1")
@@ -416,9 +428,9 @@ async def test_a_segment_that_keeps_its_text_is_read_on_its_own(
     # own text, and one of those has been retracted
     scan = "file:///scan.pdf"
     registry.register(file_reader("scans"))
-    parent = save_parent(storage, scan, plugin="scans")
+    parent = await save_parent(storage, scan, plugin="scans")
     pages = [
-        save_record(
+        await save_record(
             storage, f"{scan}#{number}", metadata, plugin="scans", parent_id=parent
         )
         for number, metadata in enumerate(
@@ -441,22 +453,28 @@ async def test_a_segment_is_found_however_its_path_is_spelled(
 ) -> None:
     # Given a page with its own text, stored under the escaped path
     scan = "file:///my%20scan.pdf"
-    parent = save_parent(storage, scan)
-    save_record(storage, f"{scan}#1", {"local_payload": "Page one"}, parent_id=parent)
+    parent = await save_parent(storage, scan)
+    await save_record(
+        storage, f"{scan}#1", {"local_payload": "Page one"}, parent_id=parent
+    )
 
     # When it is read under either spelling, then its text comes back
     assert await read_all(retrieval, asked) == ["Page one"]
 
 
 async def test_documents_that_share_a_segment_address_are_all_read(
-    storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, tmp_path: Path
+    storage: StorageAdapter,
+    registry: PluginRegistry,
+    retrieval: DocumentRetrievalPlugin,
+    tmp_path: Path,
 ) -> None:
     # Given two files that each have a segment on one topic, and a note about it
     for name in ("a", "b"):
+        registry.register(file_reader(name))
         uri = write_file(tmp_path / f"{name}.md", f"Page {name}")
-        parent = save_parent(storage, uri)
-        save_document(storage, "topic://x", parent_id=parent)
-    save_record(storage, "topic://x", {"n": 1})
+        parent = await save_parent(storage, uri, plugin=name)
+        await save_document(storage, "topic://x", plugin=name, parent_id=parent)
+    await save_record(storage, "topic://x", {"n": 1})
 
     # When the topic is read, then the note comes first, and both files follow
     assert await read_all(retrieval, "topic://x") == [{"n": 1}, "Page a", "Page b"]
@@ -478,15 +496,16 @@ async def test_all_segments_that_share_an_address_are_read(
     # explained twice
     uri = page.as_uri()
     registry.register(file_reader("explainer"))
-    pointing = save_parent(storage, uri)
-    save_document(storage, f"{uri}#0", parent_id=pointing)
-    explaining = save_parent(storage, uri, plugin="explainer")
-    for text in ("First", "Second"):
-        save_document(
+    pointing = await save_parent(storage, uri)
+    await save_document(storage, f"{uri}#0", parent_id=pointing)
+    explaining = await save_parent(storage, uri, plugin="explainer")
+    for record_type, text in {"document": "First", "summary": "Second"}.items():
+        await save_document(
             storage,
             f"{uri}#0",
             {"local_payload": text},
             plugin="explainer",
+            record_type=record_type,
             parent_id=explaining,
         )
 
@@ -498,7 +517,7 @@ async def test_a_part_that_is_not_stored_leads_to_the_whole(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, page: Path
 ) -> None:
     # Given a page that was ingested
-    save_document(storage, page.as_uri())
+    await save_document(storage, page.as_uri())
 
     # When a part of it is read that no plugin stored, then the page comes back
     assert await read_all(retrieval, f"{page.as_uri()}#part") == ["Some text."]
@@ -509,8 +528,10 @@ async def test_a_part_never_stands_for_the_whole(
 ) -> None:
     # Given a text sent in, and a plugin that keeps each part of it under the same
     # address as the whole
-    parent = save_parent(storage, "note://1")
-    save_document(storage, "note://1", {"local_payload": "Part 1"}, parent_id=parent)
+    parent = await save_parent(storage, "note://1")
+    await save_record(
+        storage, "note://1", {"local_payload": "Part 1"}, parent_id=parent
+    )
     storage.keep_sent_text("note://1", "notes", "Part 1, part 2")
 
     # When the address is read, then the whole text comes back
@@ -525,7 +546,7 @@ async def test_a_record_stored_under_an_unusual_uri_is_still_found(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin, uri: str
 ) -> None:
     # Given a record whose URI was kept as the caller wrote it
-    save_record(storage, uri, {"title": "Kept"})
+    await save_record(storage, uri, {"title": "Kept"})
 
     # When it is read as it is spelled, then it comes back
     assert await read_all(retrieval, uri) == [{"title": "Kept"}]
@@ -536,9 +557,9 @@ async def test_the_escaped_spelling_goes_first(
 ) -> None:
     # Given a file that was ingested under its unescaped path, and then under the
     # escaped one, and a record saved under the unescaped path
-    save_document(storage, "file:///my a.md", {"local_payload": "Old"})
-    save_document(storage, "file:///my%20a.md", {"local_payload": "New"})
-    save_record(storage, "file:///my a.md", {"n": 1})
+    await save_document(storage, "file:///my a.md", {"local_payload": "Old"})
+    await save_document(storage, "file:///my%20a.md", {"local_payload": "New"})
+    await save_record(storage, "file:///my a.md", {"n": 1})
 
     # When the path is read as it was spelled
     read = await read_all(retrieval, "file:///my a.md")
@@ -557,11 +578,12 @@ async def test_everything_stored_under_an_address_is_read(
     # under its address, one by a plugin that is gone and one retracted since
     uri = page.as_uri()
     registry.register(file_reader("other_reader"))
-    save_record(storage, uri, {"n": 1})
-    save_record(storage, uri, {"n": 2}, plugin="removed")
-    save_document(storage, uri)
-    save_document(storage, uri, plugin="other_reader")
-    await hide(storage, save_record(storage, uri, {"n": 3}))
+    await save_record(storage, uri, {"n": 1})
+    await save_record(storage, uri, {"n": 2}, plugin="removed")
+    await save_document(storage, uri)
+    await save_document(storage, uri, plugin="other_reader")
+    wrong = await save_record(storage, uri, {"n": 3}, record_type="claim")
+    await hide(storage, wrong)
 
     # When the address is read, then the file comes first, once, and then each
     # record that still counts
@@ -581,8 +603,8 @@ async def test_records_without_a_text_all_come_back(
 ) -> None:
     # Given two plugins' records under an address that leads nowhere
     registry.register(file_reader("other_reader"))
-    save_document(storage, "service://billing", {"n": 1})
-    save_document(storage, "service://billing", {"n": 2}, plugin="other_reader")
+    await save_document(storage, "service://billing", {"n": 1})
+    await save_document(storage, "service://billing", {"n": 2}, plugin="other_reader")
 
     # When it is read, then both come back
     assert await read_all(retrieval, "service://billing") == [{"n": 1}, {"n": 2}]
@@ -601,7 +623,7 @@ async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(
         ("nothing", {}),
     ):
         registry.register(file_reader(plugin))
-        save_document(storage, "note://1", metadata, plugin=plugin)
+        await save_document(storage, "note://1", metadata, plugin=plugin)
 
     # When a text is sent to the second, and then to the third
     for plugin in ("no_text", "nothing"):
@@ -621,8 +643,8 @@ async def test_a_text_that_was_sent_in_goes_before_the_file(
     # Given a text sent in under a file's address, kept with a record that wasn't
     # ingested from the file
     uri = page.as_uri()
-    save_record(storage, uri, {"n": 1}, plugin=holder)
-    save_document(storage, uri)
+    await save_record(storage, uri, {"n": 1}, plugin=holder)
+    await save_document(storage, uri)
     storage.keep_sent_text(uri, holder, "Sent")
 
     # When the address is read, then the text comes back instead of the file, and so
@@ -641,12 +663,20 @@ async def test_each_text_that_a_plugin_keeps_comes_back(
     uri = page.as_uri()
     registry.register(file_reader("translator"))
     registry.register(file_reader("bad_translator"))
-    save_record(storage, uri, {"local_payload": "A note"})
+    await save_record(storage, uri, {"local_payload": "A note"})
     wrong = {"local_payload": "Wrong"}
-    await hide(storage, save_document(storage, uri, wrong, plugin="bad_translator"))
-    for text in ("Un texte.", "Ein Text."):
-        save_document(storage, uri, {"local_payload": text}, plugin="translator")
-    save_document(storage, uri)
+    await hide(
+        storage, await save_document(storage, uri, wrong, plugin="bad_translator")
+    )
+    for record_type, text in {"document": "Un texte.", "summary": "Ein Text."}.items():
+        await save_document(
+            storage,
+            uri,
+            {"local_payload": text},
+            plugin="translator",
+            record_type=record_type,
+        )
+    await save_document(storage, uri)
 
     # When the address is read, then the file comes first and nothing is missing
     read = await read_all(retrieval, uri)
@@ -657,8 +687,10 @@ async def test_a_text_that_is_kept_twice_comes_back_once(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
     # Given two records that keep the same text, and one that keeps another
-    for text in ("Same", "Other", "Same"):
-        save_record(storage, "note://1", {"local_payload": text})
+    for record_type, text in {"a": "Same", "b": "Other", "c": "Same"}.items():
+        await save_record(
+            storage, "note://1", {"local_payload": text}, record_type=record_type
+        )
 
     # When the address is read, then each text comes back once
     assert await read_all(retrieval, "note://1") == ["Same", "Other"]
@@ -669,8 +701,8 @@ async def test_a_plugin_that_keeps_the_text_needs_no_source(
 ) -> None:
     # Given a page that is gone, and a plugin that kept its text and a record of it
     uri = "file:///gone.md"
-    text = save_document(storage, uri, {"local_payload": "Kept"})
-    save_document(storage, uri, {"n": 1})
+    text = await save_document(storage, uri, {"local_payload": "Kept"})
+    await save_document(storage, uri, {"n": 1}, record_type="summary")
 
     # When it is read, then both come back, with no word of the page
     assert await read_all(retrieval, uri) == ["Kept", {"n": 1}]
@@ -684,7 +716,7 @@ async def test_a_record_that_borrows_the_reserved_key_is_still_read(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
     # Given a record with something that isn't text where a sent-in text would be
-    save_record(storage, "note://1", {"n": 1, "_sent_text": 5})
+    await save_record(storage, "note://1", {"n": 1, "_sent_text": 5})
 
     # When it is read, then the rest of the record comes back
     assert await read_all(retrieval, "note://1") == [{"n": 1}]
@@ -694,7 +726,7 @@ async def test_a_retracted_record_comes_back_only_by_itself(
     storage: StorageAdapter, retrieval: DocumentRetrievalPlugin
 ) -> None:
     # Given a text that was sent in and retracted since
-    sent = save_document(storage, "topic://x")
+    sent = await save_document(storage, "topic://x")
     storage.keep_sent_text("topic://x", "notes", "Sent")
     await hide(storage, sent)
 
@@ -702,8 +734,8 @@ async def test_a_retracted_record_comes_back_only_by_itself(
     assert await read_all(retrieval, "topic://x") == ["Sent"]
 
     # When another document has a segment at that address
-    other = save_parent(storage, "note://1", {"local_payload": "Whole"})
-    save_document(storage, "topic://x", parent_id=other)
+    other = await save_parent(storage, "note://1", {"local_payload": "Whole"})
+    await save_document(storage, "topic://x", record_type="summary", parent_id=other)
 
     # Then only that document comes back
     assert await read_all(retrieval, "topic://x") == ["Whole"]

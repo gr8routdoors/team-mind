@@ -11,9 +11,9 @@ SPEC-011 / STORY-003: Save a Segment with Its Parent
 SPEC-012 / STORY-002: Save a Record without a Vector
 """
 
-from collections.abc import Callable
+from dataclasses import astuple
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from stored import (
@@ -33,22 +33,45 @@ from stored import (
 )
 
 from team_mind_mcp.plugins import RecordTypeSpec
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import (
+    DocumentDraft,
+    RecordDraft,
+    RecordKey,
+    SourceDraft,
+    StorageAdapter,
+)
 from team_mind_mcp.toolkit import write_record
 
-Save = Callable[..., int]
+KEY = RecordKey("note://1", "notes", "note")
 
 
-def save_with_vector(storage: StorageAdapter, uri: str, **fields: Any) -> int:
-    return storage.save_payload(uri, vector=ANY_VECTOR, **fields)
+class Save(Protocol):
+    """Saves what it is given in one of the ways that there are, and returns its id."""
+
+    async def __call__(
+        self, storage: StorageAdapter, key: RecordKey, **fields: Any
+    ) -> int: ...
 
 
-def save_without_vector(storage: StorageAdapter, uri: str, **fields: Any) -> int:
-    return storage.save_metadata_record(uri, **fields)
+async def save_with_vector(
+    storage: StorageAdapter, key: RecordKey, **fields: Any
+) -> int:
+    return await storage.save(RecordDraft(key=key, vector=ANY_VECTOR, **fields))
 
 
-def save_document(storage: StorageAdapter, uri: str, **fields: Any) -> int:
-    return storage.save_parent(uri, **fields)
+async def save_without_vector(
+    storage: StorageAdapter, key: RecordKey, **fields: Any
+) -> int:
+    return await storage.save(RecordDraft(key=key, **fields))
+
+
+async def save_document(storage: StorageAdapter, key: RecordKey, **fields: Any) -> int:
+    document = DocumentDraft(key=key, **fields)
+    nothing = await storage.find_source(key)
+    saved = await storage.replace_source(
+        SourceDraft(document, segments=[]), replacing=nothing.revision
+    )
+    return saved.document_id
 
 
 record_ways = pytest.mark.parametrize(
@@ -74,7 +97,7 @@ all_ways = pytest.mark.parametrize(
 
 
 @all_ways
-def test_a_record_is_stored_with_all_it_is_given(
+async def test_a_record_is_stored_with_all_it_is_given(
     storage: StorageAdapter, save: Save, parts: Parts
 ) -> None:
     """
@@ -87,11 +110,9 @@ def test_a_record_is_stored_with_all_it_is_given(
     SPEC-012 / STORY-002 / AC-003: No Vector for a Record That Has Only Metadata
     """
     # Given a store that isn't empty, and everything that a record can be given
-    save_record(storage, "note://other")
+    await save_record(storage, "note://other")
+    key = RecordKey("note://1", "recipes", "recipe")
     given: dict[str, Any] = {
-        "uri": "note://1",
-        "plugin": "recipes",
-        "record_type": "recipe",
         "metadata": {"author": "Ada", "tags": ["a", "b"], "size": {"cm": 1.5}},
         "content_hash": "abc123",
         "plugin_version": "1.2.3",
@@ -100,15 +121,17 @@ def test_a_record_is_stored_with_all_it_is_given(
     }
 
     # When a record is saved
-    saved = save(storage, **given)
+    saved = await save(storage, key, **given)
 
     # Then it is stored under the id that was returned, with the parts it should have
-    assert read_record(storage, saved) == StoredRecord(saved, parent_id=None, **given)
+    assert read_record(storage, saved) == StoredRecord(
+        saved, *astuple(key), parent_id=None, **given
+    )
     assert count_parts(storage, saved) == parts
 
 
 @all_ways
-def test_a_record_has_defaults_for_what_it_is_not_given(
+async def test_a_record_has_defaults_for_what_it_is_not_given(
     storage: StorageAdapter, save: Save, parts: Parts
 ) -> None:
     """
@@ -116,44 +139,27 @@ def test_a_record_has_defaults_for_what_it_is_not_given(
     SPEC-011 / STORY-003 / AC-001, AC-004: No Parent unless One Is Given
     """
     # When a record is saved with no more than it needs
-    needed: dict[str, Any] = {"plugin": "notes", "record_type": "note", "metadata": {}}
-    saved = save(storage, "note://1", **needed)
+    saved = await save(storage, KEY, metadata={}, content_hash="abc123")
 
-    # Then it has neither a hash nor a parent, and the lowest version
+    # Then it has neither types nor a parent, and the lowest version
     assert read_record(storage, saved) == StoredRecord(
         saved,
-        uri="note://1",
-        content_hash=None,
+        *astuple(KEY),
+        metadata={},
+        content_hash="abc123",
         plugin_version="0.0.0",
         semantic_type="",
         media_type="",
         parent_id=None,
-        **needed,
     )
     assert count_parts(storage, saved) == parts
 
 
-@pytest.mark.parametrize("missing", ["plugin", "record_type"])
-@record_ways
-def test_a_record_needs_a_plugin_and_a_record_type(
-    storage: StorageAdapter, save: Save, missing: str
-) -> None:
-    """SPEC-002 / STORY-002 / AC-003: Save Payload Requires Plugin and Record Type"""
-    # Given all that a record needs but one thing
-    needed: dict[str, Any] = {"plugin": "notes", "record_type": "note", "metadata": {}}
-    del needed[missing]
-
-    # When it is saved, then the error names what is missing, and nothing is stored
-    with pytest.raises(TypeError, match=f"'{missing}'"):
-        save(storage, "note://1", **needed)
-    assert count_parts(storage) == NOTHING
-
-
-def test_a_record_keeps_its_vector(storage: StorageAdapter) -> None:
+async def test_a_record_keeps_its_vector(storage: StorageAdapter) -> None:
     """SPEC-001 / STORY-002 / AC-003: Save Payload"""
     # When two records are saved with different vectors
-    first = save_record(storage, near=vector(0.1, 0.2))
-    second = save_record(storage, near=vector(0.3))
+    first = await save_record(storage, near=vector(0.1, 0.2))
+    second = await save_record(storage, "note://2", near=vector(0.3))
 
     # Then each has its own
     assert read_vector(storage, first) == pytest.approx(vector(0.1, 0.2))
@@ -164,43 +170,29 @@ def test_a_record_keeps_its_vector(storage: StorageAdapter) -> None:
 
 
 @record_ways
-def test_a_segment_is_stored_with_its_parent(
+async def test_a_segment_is_stored_with_its_parent(
     storage: StorageAdapter, save: Save
 ) -> None:
     """SPEC-011 / STORY-003 / AC-003: The Parent Is Stored if It Exists"""
     # Given two documents
-    save_parent(storage, "file:///other.md")
-    parent = save_parent(storage, "file:///page.md")
+    await save_parent(storage, "file:///other.md")
+    parent = await save_parent(storage, "file:///page.md")
 
     # When a record is saved as a segment of the second
-    segment = save(
-        storage,
-        "file:///page.md#1",
-        plugin="notes",
-        record_type="note",
-        metadata={},
-        parent_id=parent,
-    )
+    segment = await save(storage, KEY, metadata={}, content_hash="", parent_id=parent)
 
     # Then that one is its parent
     assert read_record(storage, segment).parent_id == parent
 
 
 @record_ways
-def test_a_segment_of_an_unknown_document_is_refused(
+async def test_a_segment_of_an_unknown_document_is_refused(
     storage: StorageAdapter, save: Save
 ) -> None:
     """SPEC-011 / STORY-003 / AC-002: An Unknown Parent Is an Error"""
     # When a record is saved as a segment of a document that isn't there
     with pytest.raises(ValueError, match="No document with id=9999"):
-        save(
-            storage,
-            "file:///page.md#1",
-            plugin="notes",
-            record_type="note",
-            metadata={},
-            parent_id=9999,
-        )
+        await save(storage, KEY, metadata={}, content_hash="", parent_id=9999)
 
     # Then nothing is stored
     assert count_parts(storage) == NOTHING
@@ -213,12 +205,12 @@ def test_a_segment_of_an_unknown_document_is_refused(
     ("given", "score", "half_life_days"),
     [
         pytest.param({}, 0.0, None, id="nothing given"),
-        pytest.param({"initial_score": 0.8}, 0.8, None, id="a starting score"),
-        pytest.param({"decay_half_life_days": 30.0}, 0.0, 30.0, id="a half-life"),
+        pytest.param({"starting_score": 0.8}, 0.8, None, id="a starting score"),
+        pytest.param({"half_life_days": 30.0}, 0.0, 30.0, id="a half-life"),
     ],
 )
 @record_ways
-def test_a_new_record_has_a_weight_without_ratings(
+async def test_a_new_record_has_a_weight_without_ratings(
     storage: StorageAdapter,
     save: Save,
     given: dict[str, float],
@@ -234,9 +226,7 @@ def test_a_new_record_has_a_weight_without_ratings(
     SPEC-007 / STORY-003 / AC-003: Signal Count Stays Zero
     """
     # When a record is saved
-    record = save(
-        storage, "note://1", plugin="notes", record_type="note", metadata={}, **given
-    )
+    record = await save(storage, KEY, metadata={}, content_hash="", **given)
 
     # Then its weight is what was given, which doesn't count as a rating
     weight = read_weight(storage, record)
@@ -254,7 +244,7 @@ def test_a_new_record_has_a_weight_without_ratings(
     assert abs(datetime.now(UTC) - created_at) < timedelta(minutes=1)
 
 
-def test_a_record_does_not_fade_unless_its_type_says_so(
+async def test_a_record_does_not_fade_unless_its_type_says_so(
     storage: StorageAdapter,
 ) -> None:
     """
@@ -265,5 +255,5 @@ def test_a_record_does_not_fade_unless_its_type_says_so(
     note = RecordTypeSpec("note", "A note.", {"type": "object"}, plugin="notes")
 
     # When a record of that type is written, then it has no half-life
-    record = write_record(storage, "note", {}, "note://1", spec=note)
+    record = await write_record(storage, "note", {}, "note://1", spec=note)
     assert read_weight(storage, record).decay_half_life_days is None
