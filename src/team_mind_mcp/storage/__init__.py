@@ -19,6 +19,7 @@ from team_mind_mcp.storage.records import (
     RecordScore,
     RecordType,
     Revision,
+    SavedRecord,
     SavedSource,
     SearchFilters,
     Segment,
@@ -32,6 +33,7 @@ from team_mind_mcp.storage.records import (
     Vector,
 )
 from team_mind_mcp.storage.sqlite.adapter import StorageAdapter
+from team_mind_mcp.storage.wrapper import RecordStoreWrapper
 
 __all__ = [
     "NO_FILTERS",
@@ -49,8 +51,10 @@ __all__ = [
     "RecordKey",
     "RecordScore",
     "RecordStore",
+    "RecordStoreWrapper",
     "RecordType",
     "Revision",
+    "SavedRecord",
     "SavedSource",
     "SearchFilters",
     "Segment",

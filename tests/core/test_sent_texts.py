@@ -3,18 +3,26 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import pytest
 from ingesting import another_program_writing, ingest
 from stand_ins import StandInProcessor
-from stored import read_records, save_record
+from stored import keep_text, read_records, save_record
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import SENT_TEXT, RecordKey, StorageAdapter
+from team_mind_mcp.storage import (
+    SENT_TEXT,
+    RecordDraft,
+    RecordKey,
+    RecordStore,
+    SentText,
+    StorageAdapter,
+)
 
 NOTE = "note://1"
 
@@ -22,18 +30,11 @@ NOTE = "note://1"
 THE_FILE = "the file"
 
 # Stores the source with a URI, given its text or ``THE_FILE``.
-Store = Callable[[str, str], Awaitable[None]]
-
-# Writes the record with a URI, given the text that it is made from.
-Write = Callable[[StorageAdapter, str, str], Awaitable[object]]
+Store = Callable[[RecordStore, str, str], Awaitable[object]]
 
 
 class StepFailedError(Exception):
     """A plugin reports that it couldn't finish a source, and goes on."""
-
-
-class UndoneError(Exception):
-    """Undoes the transaction that it is raised in."""
 
 
 class StoringPlugin(StandInProcessor):
@@ -46,7 +47,9 @@ class StoringPlugin(StandInProcessor):
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
         for uri in bundle.uris:
             try:
-                await self._store(uri, bundle.contents.get(uri, THE_FILE))
+                await self._store(
+                    bundle.records, uri, bundle.contents.get(uri, THE_FILE)
+                )
             except StepFailedError as error:
                 bundle.failures[uri] = str(error)
         return await super().process_bundle(bundle)
@@ -62,28 +65,28 @@ def file_uri(page: Path) -> str:
     return page.as_uri()
 
 
-async def save(storage: StorageAdapter, uri: str, text: str) -> int:
+async def save(records: RecordStore, uri: str, text: str) -> int:
     """Save a note that is made from a text, in place of the one with its URI."""
-    return await save_record(storage, uri, {"made_from": text})
+    return await save_record(records, uri, {"made_from": text})
 
 
-async def save_sent(storage: StorageAdapter, uri: str, text: str) -> int:
+async def save_sent(records: RecordStore, uri: str, text: str) -> int:
     """Save a note as it is after its text was sent in."""
-    note = await save(storage, uri, text)
-    storage.keep_sent_text(uri, "notes", text)
+    note = await save(records, uri, text)
+    await keep_text(records, uri, "notes", text)
     return note
 
 
-async def add_and_remove(storage: StorageAdapter, uri: str, text: str) -> None:
+async def add_and_remove(records: RecordStore, uri: str, text: str) -> None:
     """Make a record of another type from a text, and only then remove the old one."""
-    await save_record(storage, uri, {"made_from": text}, record_type="memo")
-    await storage.delete(RecordKey(uri, "notes", "note"))
+    await save_record(records, uri, {"made_from": text}, record_type="memo")
+    await records.delete(RecordKey(uri, "notes", "note"))
 
 
-async def remove_and_add(storage: StorageAdapter, uri: str, text: str) -> None:
+async def remove_and_add(records: RecordStore, uri: str, text: str) -> None:
     """Remove the old note, and make a new one from a text."""
-    await storage.delete(RecordKey(uri, "notes", "note"))
-    await save(storage, uri, text)
+    await records.delete(RecordKey(uri, "notes", "note"))
+    await save(records, uri, text)
 
 
 def read_notes(storage: StorageAdapter, uri: str) -> list[tuple[str, str | None]]:
@@ -95,23 +98,137 @@ def read_notes(storage: StorageAdapter, uri: str) -> list[tuple[str, str | None]
     ]
 
 
+# --- What a store does with them ---
+
+
+@pytest.fixture
+def draft() -> RecordDraft:
+    """A note that replaces the one which a test saved before."""
+    key = RecordKey(NOTE, "notes", "note")
+    return RecordDraft(key=key, metadata={"made_from": "New"}, content_hash="")
+
+
+@pytest.mark.parametrize("text", ["New", None], ids=["sent in", "read"])
+async def test_a_record_is_saved_with_its_text(
+    storage: StorageAdapter, draft: RecordDraft, text: str | None
+) -> None:
+    # Given a text that is newer than what the next record knows of
+    await save_sent(storage, NOTE, "Newer")
+
+    # When that record is saved with its own text, or without any
+    sent = SentText(text, replaces={"notes": "Old"})
+    saved = await storage.save(replace(draft, sent=sent))
+
+    # Then the store has what goes with the record
+    assert saved.sent_text == text
+    assert read_notes(storage, NOTE) == [("New", text)]
+
+
+async def test_a_save_that_says_nothing_of_a_text_tells_which_one_there_is(
+    storage: StorageAdapter, draft: RecordDraft
+) -> None:
+    # Given a record with a text
+    await save_sent(storage, NOTE, "Sent")
+
+    # When it is replaced by a record that says nothing of it, then the text stays
+    saved = await storage.save(draft)
+    assert saved.sent_text == "Sent"
+    assert read_notes(storage, NOTE) == [("New", "Sent")]
+
+
+@pytest.mark.parametrize(
+    ("known", "left"), [("Stored", "New"), ("Older", "Stored")], ids=["known", "newer"]
+)
+@pytest.mark.parametrize("way", ["keep", "delete", "make a segment"])
+async def test_a_newer_text_stays_when_no_whole_record_is_saved(
+    storage: StorageAdapter, draft: RecordDraft, known: str, left: str, way: str
+) -> None:
+    # Given a text with two records of a plugin
+    await save_sent(storage, NOTE, "Stored")
+    other = await save_record(storage, NOTE, {"made_from": "-"}, record_type="memo")
+    sent = SentText("New", replaces={"notes": known})
+
+    # When a text comes that replaces this one or an older one, without a new record
+    if way == "keep":
+        await storage.keep_sent_text(NOTE, "notes", sent)
+    elif way == "delete":
+        await storage.delete(draft.key, sent)
+    else:
+        await storage.save(replace(draft, parent_id=other, sent=sent))
+
+    # Then only the text that it knows of is replaced
+    assert await storage.sent_texts_at(NOTE) == {"notes": left}
+
+
+@pytest.mark.parametrize(
+    ("text", "left"), [("New", "New"), (None, "Stored")], ids=["sent in", "read"]
+)
+async def test_the_end_of_a_payload_makes_room_for_a_text(
+    storage: StorageAdapter, text: str | None, left: str
+) -> None:
+    # Given a record with a text, and another that has a payload of its own
+    await save_sent(storage, NOTE, "Stored")
+    own = {"local_payload": "Summary"}
+    await save_record(storage, NOTE, own, record_type="memo")
+
+    # When the one with the payload is deleted
+    sent = SentText(text, replaces={"notes": "Stored"})
+    await storage.delete(RecordKey(NOTE, "notes", "memo"), sent)
+
+    # Then a new text has its place, and nothing ends the stored one without it
+    assert await storage.sent_texts_at(NOTE) == {"notes": left}
+
+
+async def test_a_segment_brings_no_text(
+    storage: StorageAdapter, draft: RecordDraft
+) -> None:
+    # Given a whole record
+    whole = await save_record(storage, NOTE, {"made_from": "-"}, record_type="memo")
+    segment = replace(draft, parent_id=whole, sent=SentText("New", replaces={}))
+
+    # When a segment is saved with a text, and then saved again
+    for _ in range(2):
+        saved = await storage.save(segment)
+
+        # Then the text isn't kept, because the segment is only a part of it
+        assert saved.is_segment
+        assert saved.sent_text is None
+
+
+@pytest.mark.parametrize(
+    ("known", "left"),
+    [("Stored", {"notes": "New"}), ("Older", {"notes": "New", "others": "Stored"})],
+    ids=["known", "newer"],
+)
+async def test_another_plugins_copy_goes_if_it_is_the_one_that_is_replaced(
+    storage: StorageAdapter, draft: RecordDraft, known: str, left: dict[str, str]
+) -> None:
+    # Given the record of another plugin, with a text
+    await save_record(storage, NOTE, plugin="others")
+    await keep_text(storage, NOTE, "others", "Stored")
+
+    # When a record is saved with a text that replaces this one or an older one
+    sent = SentText("New", replaces={"others": known})
+    await storage.save(replace(draft, sent=sent))
+
+    # Then only the copy that it knows of is gone
+    assert await storage.sent_texts_at(NOTE) == left
+
+
 # --- One ingest at a time ---
 
 
 @pytest.mark.parametrize("text", ["Stored", "Newer"], ids=["same", "newer"])
-@pytest.mark.parametrize("replace", [add_and_remove, remove_and_add])
+@pytest.mark.parametrize("store", [add_and_remove, remove_and_add])
 async def test_a_text_is_kept_with_the_record_that_replaces_another(
     storage: StorageAdapter,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
-    replace: Write,
+    store: Store,
     text: str,
 ) -> None:
     # Given a stored text, and a plugin that stores a new record each time
     await save_sent(storage, NOTE, "Stored")
-
-    async def store(uri: str, text: str) -> None:
-        await replace(storage, uri, text)
 
     register(registry, store)
 
@@ -132,8 +249,8 @@ async def test_a_failure_after_storing_keeps_the_new_text(
     # Given a stored text, and a plugin that stores the next one and then fails
     await save_sent(storage, NOTE, "Stored")
 
-    async def store(uri: str, text: str) -> None:
-        await save(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
         raise failure("broken")
 
     register(registry, store)
@@ -155,8 +272,8 @@ async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
     # replaced the record
     await save_sent(storage, file_uri, "Stored")
 
-    async def store(uri: str, text: str) -> None:
-        await add_and_remove(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await add_and_remove(records, uri, text)
         raise failure("broken")
 
     register(registry, store)
@@ -166,13 +283,10 @@ async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
     assert read_notes(storage, file_uri) == [(THE_FILE, None)]
 
 
-async def try_in_vain(
-    write: Write, storage: StorageAdapter, uri: str, text: str
-) -> None:
-    """Write a record in a transaction that is undone."""
-    with suppress(UndoneError), storage.transaction():
-        await write(storage, uri, text)
-        raise UndoneError
+async def try_in_vain(records: RecordStore, uri: str) -> None:
+    """Try to save a note that can't be stored."""
+    with suppress(TypeError):
+        await save_record(records, uri, {"made_from": object()})
 
 
 async def test_a_second_try_keeps_the_new_text(
@@ -181,9 +295,9 @@ async def test_a_second_try_keeps_the_new_text(
     # Given a stored text, and a plugin that needs two tries to store the next one
     await save_sent(storage, NOTE, "Stored")
 
-    async def store(uri: str, text: str) -> None:
-        await try_in_vain(save, storage, uri, text)
-        await save(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await try_in_vain(records, uri)
+        await save(records, uri, text)
 
     register(registry, store)
 
@@ -192,18 +306,18 @@ async def test_a_second_try_keeps_the_new_text(
     assert read_notes(storage, NOTE) == [("Newer", "Newer")]
 
 
-async def test_a_text_whose_record_is_undone_is_not_kept(
+async def test_a_text_whose_record_cannot_be_stored_is_not_kept(
     storage: StorageAdapter,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
 ) -> None:
-    # Given the record of a file, and a plugin that undoes what it stores
+    # Given the record of a file, and a plugin that can't store the next one
     await save(storage, file_uri, THE_FILE)
 
-    async def store(uri: str, text: str) -> None:
-        await try_in_vain(save, storage, uri, text)
-        raise StepFailedError("undone")
+    async def store(records: RecordStore, uri: str, _text: str) -> None:
+        await try_in_vain(records, uri)
+        raise StepFailedError("not stored")
 
     register(registry, store)
 
@@ -212,19 +326,19 @@ async def test_a_text_whose_record_is_undone_is_not_kept(
     assert read_notes(storage, file_uri) == [(THE_FILE, None)]
 
 
-async def test_an_old_text_goes_if_a_second_store_of_a_file_is_undone(
+async def test_an_old_text_goes_if_a_file_cannot_be_stored_a_second_time(
     storage: StorageAdapter,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
 ) -> None:
     # Given a text that was sent in for a file, and a plugin that stores the file,
-    # tries to store it again, and undoes that
+    # and then can't store it again
     await save_sent(storage, file_uri, "Sent")
 
-    async def store(uri: str, text: str) -> None:
-        await save(storage, uri, text)
-        await try_in_vain(remove_and_add, storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
+        await try_in_vain(records, uri)
 
     register(registry, store)
 
@@ -247,7 +361,7 @@ async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
     else:
         await save(storage, file_uri, THE_FILE)
 
-    async def skip(_uri: str, _text: str) -> None:
+    async def skip(_records: RecordStore, _uri: str, _text: str) -> None:
         pass
 
     register(registry, skip)
@@ -267,11 +381,11 @@ async def test_a_text_outlives_a_record_of_the_plugins_progress(
     storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a plugin that stores its progress next to its record for a while
-    async def store(uri: str, text: str) -> None:
-        await save_record(storage, uri, record_type="progress")
-        await save(storage, uri, text)
-        await save_record(storage, uri, {"done": True}, record_type="progress")
-        await storage.delete(RecordKey(uri, "notes", "progress"))
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save_record(records, uri, record_type="progress")
+        await save(records, uri, text)
+        await save_record(records, uri, {"done": True}, record_type="progress")
+        await records.delete(RecordKey(uri, "notes", "progress"))
 
     register(registry, store)
 
@@ -289,10 +403,10 @@ async def test_a_text_outlives_a_copy_that_the_plugin_kept_for_a_while(
     sent: str | None,
 ) -> None:
     # Given a plugin that keeps the raw text until it has stored its record
-    async def store(uri: str, text: str) -> None:
-        await save_record(storage, uri, {"local_payload": text}, record_type="raw")
-        await save(storage, uri, text)
-        await storage.delete(RecordKey(uri, "notes", "raw"))
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save_record(records, uri, {"local_payload": text}, record_type="raw")
+        await save(records, uri, text)
+        await records.delete(RecordKey(uri, "notes", "raw"))
 
     register(registry, store)
 
@@ -310,14 +424,14 @@ async def test_a_text_that_arrives_meanwhile_outlives_a_helper_record(
     # Given a plugin that marks its progress while it reads a file, and then skips it
     is_reading, has_the_text = asyncio.Event(), asyncio.Event()
 
-    async def store(uri: str, text: str) -> None:
+    async def store(records: RecordStore, uri: str, text: str) -> None:
         if text == "Sent":
-            await save(storage, uri, text)
+            await save(records, uri, text)
             return
-        await save_record(storage, uri, record_type="progress")
+        await save_record(records, uri, record_type="progress")
         is_reading.set()
         await has_the_text.wait()
-        await storage.delete(RecordKey(uri, "notes", "progress"))
+        await records.delete(RecordKey(uri, "notes", "progress"))
         raise RuntimeError("nothing to do")
 
     register(registry, store)
@@ -341,16 +455,16 @@ async def test_a_text_moves_off_a_record_that_becomes_a_segment(
     key: str,
 ) -> None:
     # Given a plugin that stores the parts before the record that they belong to
-    async def store(uri: str, text: str) -> None:
+    async def store(records: RecordStore, uri: str, text: str) -> None:
         parts = {
             f"part {number}": {key: word} for number, word in enumerate(text.split())
         }
         for record_type, part in parts.items():
-            await save_record(storage, uri, part, record_type=record_type)
-        whole = await save(storage, uri, text)
+            await save_record(records, uri, part, record_type=record_type)
+        whole = await save(records, uri, text)
         for record_type, part in parts.items():
             await save_record(
-                storage, uri, part, record_type=record_type, parent_id=whole
+                records, uri, part, record_type=record_type, parent_id=whole
             )
 
     register(registry, store)
@@ -378,10 +492,10 @@ async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
     # part of a new one
     await save_sent(storage, file_uri, "Sent")
 
-    async def store(uri: str, text: str) -> None:
+    async def store(records: RecordStore, uri: str, text: str) -> None:
         new = {"made_from": text}
-        whole = await save_record(storage, uri, new, record_type="whole")
-        await save_record(storage, uri, {"made_from": "old"}, parent_id=whole)
+        whole = await save_record(records, uri, new, record_type="whole")
+        await save_record(records, uri, {"made_from": "old"}, parent_id=whole)
         if fails:
             raise RuntimeError("broken")
 
@@ -408,16 +522,20 @@ async def test_a_text_moves_off_a_new_segment_outside_an_ingest(
     assert read_notes(storage, NOTE) == [("a part", None), ("Sent", "Sent")]
 
 
-async def test_a_text_is_deleted_with_its_record(storage: StorageAdapter) -> None:
+async def test_a_text_is_deleted_with_the_last_record(storage: StorageAdapter) -> None:
     # Given a text, and another record of the same plugin
     await save_sent(storage, NOTE, "Stored")
-    await save_record(storage, NOTE, record_type="fact")
+    await save_record(storage, NOTE, {"made_from": "a part"}, record_type="fact")
 
-    # When the text's record is deleted, and nothing is being ingested
+    # When the first record is deleted, and nothing is being ingested
     await storage.delete(RecordKey(NOTE, "notes", "note"))
 
-    # Then the text is gone too
-    assert storage.read_sent_texts(NOTE) == {}
+    # Then the other one has the text
+    assert read_notes(storage, NOTE) == [("a part", "Stored")]
+
+    # And when that is deleted too, then the text is gone
+    await storage.delete(RecordKey(NOTE, "notes", "fact"))
+    assert await storage.sent_texts_at(NOTE) == {}
 
 
 # --- Several plugins ---
@@ -429,13 +547,13 @@ async def test_a_text_moves_to_the_record_of_another_plugin(
     # Given one plugin that gives up, and one that stores its record meanwhile
     is_stored = asyncio.Event()
 
-    async def give_up(uri: str, _text: str) -> None:
-        await save_record(storage, uri, plugin="drafts")
+    async def give_up(records: RecordStore, uri: str, _text: str) -> None:
+        await save_record(records, uri, plugin="drafts")
         await is_stored.wait()
-        await storage.delete(RecordKey(uri, "drafts", "note"))
+        await records.delete(RecordKey(uri, "drafts", "note"))
 
-    async def store(uri: str, text: str) -> None:
-        await save(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
         is_stored.set()
 
     register(registry, give_up, "drafts")
@@ -454,8 +572,8 @@ async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(
     await save(storage, NOTE, "elsewhere")
     await save_record(storage, NOTE, {"local_payload": "Old"}, plugin="copies")
 
-    async def give_up(uri: str, _text: str) -> None:
-        await storage.delete(RecordKey(uri, "copies", "note"))
+    async def give_up(records: RecordStore, uri: str, _text: str) -> None:
+        await records.delete(RecordKey(uri, "copies", "note"))
         raise RuntimeError("broken")
 
     register(registry, give_up, "copies")
@@ -476,25 +594,25 @@ async def test_a_plugin_with_a_payload_leaves_the_text_to_another(
     is_stored = asyncio.Event()
     own = {"local_payload": "Summary"}
 
-    async def summarize(uri: str, _text: str) -> None:
+    async def summarize(records: RecordStore, uri: str, _text: str) -> None:
         draft = RecordKey(uri, "summaries", "draft")
         save_draft = partial(
-            save_record, storage, uri, plugin="summaries", record_type="draft"
+            save_record, records, uri, plugin="summaries", record_type="draft"
         )
         await save_draft()
         await is_stored.wait()
         if way == "updates":
             await save_draft(own)
             return
-        summary = await save_record(storage, uri, own, plugin="summaries")
+        summary = await save_record(records, uri, own, plugin="summaries")
         if way == "replaces":
-            await storage.delete(draft)
+            await records.delete(draft)
         else:
             await save_draft({}, parent_id=summary)
 
     # And one that keeps no text
-    async def store(uri: str, text: str) -> None:
-        await save(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
         is_stored.set()
 
     register(registry, summarize, "summaries")
@@ -502,7 +620,7 @@ async def test_a_plugin_with_a_payload_leaves_the_text_to_another(
 
     # When a text is sent in for both, then it is kept with the second one's record
     await ingest(pipeline, sent={NOTE: "Sent"})
-    assert storage.read_sent_texts(NOTE) == {"notes": "Sent"}
+    assert await storage.sent_texts_at(NOTE) == {"notes": "Sent"}
 
 
 async def test_a_text_that_one_plugin_skips_is_kept(
@@ -515,11 +633,11 @@ async def test_a_text_that_one_plugin_skips_is_kept(
     is_summarized = asyncio.Event()
 
     # And that only the summary is written again
-    async def skip(_uri: str, _text: str) -> None:
+    async def skip(_records: RecordStore, _uri: str, _text: str) -> None:
         await is_summarized.wait()
 
-    async def summarize(uri: str, _text: str) -> None:
-        await save_record(storage, uri, own, plugin="summaries")
+    async def summarize(records: RecordStore, uri: str, _text: str) -> None:
+        await save_record(records, uri, own, plugin="summaries")
         is_summarized.set()
 
     register(registry, skip)
@@ -535,14 +653,14 @@ async def test_a_second_text_replaces_the_first_next_to_a_plugin_with_its_own(
 ) -> None:
     # Given two plugins that replace their record each time, of which the first also
     # keeps the text by itself
-    async def copy(uri: str, text: str) -> None:
+    async def copy(records: RecordStore, uri: str, text: str) -> None:
         await asyncio.sleep(0)  # The other plugin starts before this one stores.
-        await storage.delete(RecordKey(uri, "copies", "note"))
-        await save_record(storage, uri, {"local_payload": text}, plugin="copies")
+        await records.delete(RecordKey(uri, "copies", "note"))
+        await save_record(records, uri, {"local_payload": text}, plugin="copies")
 
-    async def store(uri: str, text: str) -> None:
+    async def store(records: RecordStore, uri: str, text: str) -> None:
         await asyncio.sleep(0)
-        await remove_and_add(storage, uri, text)
+        await remove_and_add(records, uri, text)
 
     register(registry, copy, "copies")
     register(registry, store)
@@ -552,7 +670,7 @@ async def test_a_second_text_replaces_the_first_next_to_a_plugin_with_its_own(
         await ingest(pipeline, sent={NOTE: text})
 
     # Then the second one is kept
-    assert storage.read_sent_texts(NOTE) == {"notes": "Second."}
+    assert await storage.sent_texts_at(NOTE) == {"notes": "Second."}
 
 
 @pytest.mark.parametrize("way", ["deleted", "payload"])
@@ -563,16 +681,16 @@ async def test_each_plugin_has_its_own_copy_of_the_text(
     way: str,
 ) -> None:
     # Given a text that two plugins stored
-    async def store(uri: str, text: str) -> None:
-        await save(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
 
-    async def store_too(uri: str, _text: str) -> None:
-        await save_record(storage, uri, plugin="others")
+    async def store_too(records: RecordStore, uri: str, _text: str) -> None:
+        await save_record(records, uri, plugin="others")
 
     register(registry, store_too, "others")
     register(registry, store)
     await ingest(pipeline, sent={NOTE: "Sent"})
-    assert storage.read_sent_texts(NOTE) == {"others": "Sent", "notes": "Sent"}
+    assert await storage.sent_texts_at(NOTE) == {"others": "Sent", "notes": "Sent"}
 
     # When the record of one is deleted or gets a text of its own
     if way == "deleted":
@@ -581,7 +699,7 @@ async def test_each_plugin_has_its_own_copy_of_the_text(
         await save_record(storage, NOTE, {"local_payload": "Own"}, plugin="others")
 
     # Then the other still has the text
-    assert storage.read_sent_texts(NOTE) == {"notes": "Sent"}
+    assert await storage.sent_texts_at(NOTE) == {"notes": "Sent"}
 
 
 # --- Several ingests at a time ---
@@ -611,9 +729,9 @@ async def test_the_text_that_is_kept_is_the_one_that_was_stored_last(
     if earlier:
         await save_sent(storage, file_uri, earlier)
 
-    async def store(uri: str, text: str) -> None:
+    async def store(records: RecordStore, uri: str, text: str) -> None:
         await asyncio.sleep(seconds[text])
-        await save(storage, uri, text)
+        await save(records, uri, text)
 
     register(registry, store)
 
@@ -641,12 +759,12 @@ async def test_a_record_that_is_stored_twice_has_its_own_text(
     # Given a plugin that stores a draft, works on it, and stores the result
     has_a_draft, has_the_second = asyncio.Event(), asyncio.Event()
 
-    async def store(uri: str, text: str) -> None:
-        await save(storage, uri, text)
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
         if text != "Second":
             has_a_draft.set()
             await has_the_second.wait()
-        await save(storage, uri, text)
+        await save(records, uri, text)
 
     register(registry, store)
 
@@ -677,11 +795,11 @@ async def test_the_end_of_a_batch_leaves_what_was_stored_meanwhile(
     # Given a batch of two sources, where the plugin takes long over the second
     has_the_first, has_a_newer_one = asyncio.Event(), asyncio.Event()
 
-    async def store(uri: str, text: str) -> None:
+    async def store(records: RecordStore, uri: str, text: str) -> None:
         if uri == NOTE:
             has_the_first.set()
             await has_a_newer_one.wait()
-        await save(storage, uri, text)
+        await save(records, uri, text)
 
     register(registry, store)
     sources = {file_uri: in_the_batch, NOTE: "Second"}
@@ -706,10 +824,10 @@ async def test_a_file_leaves_a_text_that_another_plugin_stored_meanwhile(
 ) -> None:
     # Given one plugin that ends up with the file, and one that does with the text
     def store_as(plugin: str, seconds: dict[str, float]) -> None:
-        async def store(uri: str, text: str) -> None:
+        async def store(records: RecordStore, uri: str, text: str) -> None:
             await asyncio.sleep(seconds[text])
-            await storage.delete(RecordKey(uri, plugin, "note"))
-            await save_record(storage, uri, plugin=plugin)
+            await records.delete(RecordKey(uri, plugin, "note"))
+            await save_record(records, uri, plugin=plugin)
 
         register(registry, store, plugin)
 
@@ -722,4 +840,118 @@ async def test_a_file_leaves_a_text_that_another_plugin_stored_meanwhile(
     )
 
     # Then only the second still has its copy
-    assert storage.read_sent_texts(file_uri) == {"second": "Sent"}
+    assert await storage.sent_texts_at(file_uri) == {"second": "Sent"}
+
+
+class SlowToTidyUp(StandInProcessor):
+    """Saves a raw record and a note, and deletes the raw one when it is told to."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.has_saved = asyncio.Event()
+        self.may_delete = asyncio.Event()
+
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        for uri, text in bundle.contents.items():
+            if text == "Skipped":
+                continue
+            raw = {"local_payload": text}
+            await save_record(
+                bundle.records, uri, raw, record_type="raw", plugin=self.name
+            )
+            await save_record(
+                bundle.records, uri, {"made_from": text}, plugin=self.name
+            )
+            self.has_saved.set()
+            await self.may_delete.wait()
+            await bundle.records.delete(RecordKey(uri, self.name, "raw"))
+        return await super().process_bundle(bundle)
+
+
+async def test_a_text_gets_its_place_when_another_ingest_has_dropped_it(
+    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+) -> None:
+    # Given a text that is stored, and is sent in again
+    plugin = SlowToTidyUp("notes")
+    registry.register(plugin, semantic_types=["*"])
+    plugin.may_delete.set()
+    await ingest(pipeline, sent={NOTE: "Sent"})
+    plugin.may_delete.clear()
+    plugin.has_saved.clear()
+    again = asyncio.create_task(ingest(pipeline, sent={NOTE: "Sent"}))
+    await plugin.has_saved.wait()
+
+    # When another text, which the plugin skips, ends the first before the raw record
+    # is deleted
+    await ingest(pipeline, sent={NOTE: "Skipped"})
+    plugin.may_delete.set()
+    await again
+
+    # Then the note has the text that it is made from
+    assert read_notes(storage, NOTE) == [("Sent", "Sent")]
+
+
+async def test_a_text_that_comes_back_meanwhile_outlives_an_older_record(
+    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+) -> None:
+    # Given a text with a kind of record that a plugin has given up
+    await save_record(storage, NOTE, {"made_from": "First"}, record_type="memo")
+    await keep_text(storage, NOTE, "notes", "First")
+    second_is_saved, first_is_back, second_is_done = (asyncio.Event() for _ in "123")
+
+    async def store(records: RecordStore, uri: str, text: str) -> None:
+        raw = {"local_payload": text}
+        await save_record(records, uri, raw, record_type="raw")
+        await save(records, uri, text)
+        if text == "Second":
+            second_is_saved.set()
+            await first_is_back.wait()
+        await records.delete(RecordKey(uri, "notes", "raw"))
+        if text == "First":
+            first_is_back.set()
+            await second_is_done.wait()
+        await records.delete(RecordKey(uri, "notes", "memo"))
+        second_is_done.set()
+
+    register(registry, store)
+
+    # When the text comes once more, before the ingest of a second one has deleted
+    # what the plugin stored before
+    second = asyncio.create_task(ingest(pipeline, sent={NOTE: "Second"}))
+    await second_is_saved.wait()
+    await asyncio.gather(second, ingest(pipeline, sent={NOTE: "First"}))
+
+    # Then the note has the text that it is made from
+    assert read_notes(storage, NOTE) == [("First", "First")]
+
+
+async def test_a_deletion_leaves_the_text_of_another_plugin(
+    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+) -> None:
+    # Given two plugins that have stored a text
+    note_is_saved = asyncio.Event()
+
+    async def save_and_tell(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
+        note_is_saved.set()
+
+    slow = SlowToTidyUp("others")
+    registry.register(slow, semantic_types=["*"])
+    register(registry, save_and_tell)
+    slow.may_delete.set()
+    await ingest(pipeline, sent={NOTE: "First"})
+
+    # When a second text comes, and then the first once more, before one of the plugins
+    # deletes its raw record
+    slow.may_delete.clear()
+    slow.has_saved.clear()
+    second = asyncio.create_task(ingest(pipeline, sent={NOTE: "Second"}))
+    await slow.has_saved.wait()
+    note_is_saved.clear()
+    once_more = asyncio.create_task(ingest(pipeline, sent={NOTE: "First"}))
+    await note_is_saved.wait()
+    slow.may_delete.set()
+    await asyncio.gather(second, once_more)
+
+    # Then the other plugin's note still has the text that it is made from
+    assert read_notes(storage, NOTE) == [("First", "First")]

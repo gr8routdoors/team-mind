@@ -7,6 +7,7 @@ from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.storage.records import (
     SENT_TEXT,
     Document,
+    RecordId,
     RecordKey,
     RecordType,
     Segment,
@@ -51,6 +52,14 @@ def find_versions_of(
         for version in find_versions(connection, key.uri, key.plugin)
         if version.record_type == key.record_type
     ]
+
+
+def is_whole(connection: sqlite3.Connection, doc_id: RecordId) -> bool:
+    """Tell whether a document that is there is no segment of another one."""
+    found = connection.execute(
+        "SELECT 1 FROM documents WHERE id = ? AND parent_id IS NULL", (doc_id,)
+    )
+    return found.fetchone() is not None
 
 
 def read_whole(connection: sqlite3.Connection, uri: str) -> list[Document]:

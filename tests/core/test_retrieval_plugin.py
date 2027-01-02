@@ -10,14 +10,14 @@ from typing import Any, NoReturn
 import pytest
 from files import write_file
 from stand_ins import StandInProcessor, open_record_type
-from stored import ANY_VECTOR, hide, read_records, save_parent, save_record
+from stored import ANY_VECTOR, hide, keep_text, read_records, save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordStore, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -45,7 +45,7 @@ def retrieval(
 
 
 async def save_document(
-    storage: StorageAdapter,
+    storage: RecordStore,
     uri: str,
     metadata: dict[str, Any] | None = None,
     *,
@@ -205,10 +205,10 @@ async def test_only_the_text_of_the_last_ingest_is_kept(
             plugin="second",
             record_type=record_type,
         )
-    storage.keep_sent_text("note://1", "first", "First")
+    await keep_text(storage, "note://1", "first", "First")
 
     # When the other plugin ingests the URI, with or without a text
-    storage.keep_sent_text("note://1", "second", newest)
+    await keep_text(storage, "note://1", "second", newest)
 
     # Then the old text is gone, and a new one is on that plugin's oldest record
     kept = {"_sent_text": newest} if newest else {}
@@ -225,7 +225,7 @@ async def test_an_update_in_place_keeps_the_text_that_was_sent_in(
 ) -> None:
     # Given a record with a text that was sent in
     await save_record(storage, "note://1", {"v": 1})
-    storage.keep_sent_text("note://1", "notes", "All of it")
+    await keep_text(storage, "note://1", "notes", "All of it")
 
     # When a plugin updates the record
     await save_record(storage, "note://1", {"v": 2}, near=near)
@@ -247,10 +247,10 @@ async def test_a_plugin_that_stored_nothing_changes_no_text(
 ) -> None:
     # Given a text kept with one plugin's record
     await save_document(storage, "note://1", plugin="first")
-    storage.keep_sent_text("note://1", "first", "First")
+    await keep_text(storage, "note://1", "first", "First")
 
     # When a plugin without a record ingests the URI
-    storage.keep_sent_text("note://1", "second", "Second")
+    await keep_text(storage, "note://1", "second", "Second")
 
     # Then the text is still there
     assert metadata_of_all(storage) == [{"_sent_text": "First"}]
@@ -264,7 +264,7 @@ async def test_a_text_that_a_plugin_keeps_itself_is_left_alone(
     await save_record(storage, "note://1", own)
 
     # When the text that was sent in is kept
-    storage.keep_sent_text("note://1", "notes", "Full")
+    await keep_text(storage, "note://1", "notes", "Full")
 
     # Then the plugin's version is the only one
     assert metadata_of_all(storage) == [own]
@@ -322,7 +322,7 @@ async def test_a_plugin_that_fails_after_an_update_leaves_the_new_text(
 ) -> None:
     # Given a stored document with the text that was sent in for it
     await save_document(storage, "note://1", plugin="broken")
-    storage.keep_sent_text("note://1", "broken", "Stored")
+    await keep_text(storage, "note://1", "broken", "Stored")
 
     # When a new text is sent to a plugin that updates the document and then fails
     plugin = UpdatesThenFails("broken", record_types=[open_record_type("document")])
@@ -435,7 +435,7 @@ async def test_a_segment_that_keeps_its_text_is_read_on_its_own(
         )
     ]
     await hide(storage, pages[2])
-    storage.keep_sent_text(scan, "scans", "Everything")
+    await keep_text(storage, scan, "scans", "Everything")
 
     # When the pages are read
     read = [await read_all(retrieval, f"{scan}#{number}") for number in range(3)]
@@ -529,7 +529,7 @@ async def test_a_part_never_stands_for_the_whole(
     await save_record(
         storage, "note://1", {"local_payload": "Part 1"}, parent_id=parent
     )
-    storage.keep_sent_text("note://1", "notes", "Part 1, part 2")
+    await keep_text(storage, "note://1", "notes", "Part 1, part 2")
 
     # When the address is read, then the whole text comes back
     assert await read_all(retrieval, "note://1") == ["Part 1, part 2"]
@@ -624,7 +624,7 @@ async def test_the_text_that_was_sent_goes_before_what_a_plugin_keeps(
 
     # When a text is sent to the second, and then to the third
     for plugin in ("no_text", "nothing"):
-        storage.keep_sent_text("note://1", plugin, "Sent")
+        await keep_text(storage, "note://1", plugin, "Sent")
 
         # Then it comes back once each time, followed by the first one's version
         assert await read_all(retrieval, "note://1") == ["Sent", "Older"]
@@ -642,7 +642,7 @@ async def test_a_text_that_was_sent_in_goes_before_the_file(
     uri = page.as_uri()
     await save_record(storage, uri, {"n": 1}, plugin=holder)
     await save_document(storage, uri)
-    storage.keep_sent_text(uri, holder, "Sent")
+    await keep_text(storage, uri, holder, "Sent")
 
     # When the address is read, then the text comes back instead of the file, and so
     # does the record
@@ -724,7 +724,7 @@ async def test_a_retracted_record_comes_back_only_by_itself(
 ) -> None:
     # Given a text that was sent in and retracted since
     sent = await save_document(storage, "topic://x")
-    storage.keep_sent_text("topic://x", "notes", "Sent")
+    await keep_text(storage, "topic://x", "notes", "Sent")
     await hide(storage, sent)
 
     # When it is read, then it still comes back

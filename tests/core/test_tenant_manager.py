@@ -23,10 +23,10 @@ def tenant_names(tenants: TenantStorageManager) -> list[str]:
 
 def is_open(storage: StorageAdapter) -> bool:
     try:
-        storage.read_sent_texts("note://1")
+        with storage.transaction():
+            return True
     except RuntimeError:
         return False
-    return True
 
 
 # --- STORY-001: system.sqlite and TenantStorageManager ---

@@ -56,13 +56,15 @@ class Save(Protocol):
 async def save_with_vector(
     storage: StorageAdapter, key: RecordKey, **fields: Any
 ) -> int:
-    return await storage.save(RecordDraft(key=key, vector=ANY_VECTOR, **fields))
+    saved = await storage.save(RecordDraft(key=key, vector=ANY_VECTOR, **fields))
+    return saved.id
 
 
 async def save_without_vector(
     storage: StorageAdapter, key: RecordKey, **fields: Any
 ) -> int:
-    return await storage.save(RecordDraft(key=key, **fields))
+    saved = await storage.save(RecordDraft(key=key, **fields))
+    return saved.id
 
 
 async def save_document(storage: StorageAdapter, key: RecordKey, **fields: Any) -> int:

@@ -7,7 +7,7 @@ SPEC-011 / STORY-010: Segment Ordering
 from typing import NamedTuple
 
 import pytest
-from stored import hide, save_parent, save_record
+from stored import hide, keep_text, save_parent, save_record
 
 from team_mind_mcp.storage import Document, Segment, StorageAdapter
 
@@ -150,7 +150,7 @@ async def test_a_text_that_was_sent_in_is_apart_from_the_metadata(
 ) -> None:
     # Given a document with the text that was sent in for it
     await save_parent(storage, PAGE, {"title": "Page"})
-    storage.keep_sent_text(PAGE, "notes", "Sent")
+    await keep_text(storage, PAGE, "notes", "Sent")
 
     # When it is read, then the text is not among its metadata
     [found] = await storage.documents_at(PAGE)

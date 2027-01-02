@@ -4,11 +4,10 @@ import asyncio
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Generator, Mapping
+from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 from dataclasses import replace
 
-from team_mind_mcp.sent_texts import is_outdated, note_removed, note_stored
 from team_mind_mcp.storage.errors import SourceChangedError
 from team_mind_mcp.storage.interface import RecordStore
 from team_mind_mcp.storage.records import (
@@ -25,8 +24,10 @@ from team_mind_mcp.storage.records import (
     RecordScore,
     RecordType,
     Revision,
+    SavedRecord,
     SavedSource,
     SearchFilters,
+    SentText,
     SourceDraft,
     StoredRecord,
     StoredSource,
@@ -163,38 +164,52 @@ class StorageAdapter(RecordStore):
                 segment.id: ratings.read(self._connection, segment.id)
                 for segment in old.segments
             }
-            self._delete([version.id for version in old.versions])
-            saved = self._add_source(source)
-            for segment, segment_id in zip(
-                source.segments, saved.segment_ids, strict=True
-            ):
+            writes.delete_documents(
+                self._connection, [version.id for version in old.versions]
+            )
+            document_id, segment_ids = self._add_source(source)
+            for segment, segment_id in zip(source.segments, segment_ids, strict=True):
                 if segment.takes_over is None:
                     continue
                 if given := feedback.get(segment.takes_over):
                     ratings.hand_over(self._connection, segment_id, given)
-            if source.sent:
-                self.keep_sent_text(
-                    key.uri,
-                    key.plugin,
-                    source.sent.text,
-                    outdated=source.sent.replaces,
-                )
+            sent = source.sent or SentText(None, replaces={})
+            self._keep_text(key.uri, key.plugin, sent, over_a_newer_one=True)
+            saved = SavedSource(
+                document_id=document_id,
+                segment_ids=segment_ids,
+                sent_text=self._read_text_of(key),
+            )
         await self.let_others_write()
         return saved
 
-    def _add_source(self, source: SourceDraft) -> SavedSource:
+    def _add_source(self, source: SourceDraft) -> tuple[RecordId, list[RecordId]]:
         """Add a document with its segments, inside the caller's transaction."""
         document_id = writes.add_document(self._connection, source.document)
-        note_stored(self, source.document.key.uri, source.document.key.plugin)
         segment_ids = [
             self._save(replace(segment.record, parent_id=document_id))
             for segment in source.segments
         ]
-        return SavedSource(document_id, segment_ids)
+        return document_id, segment_ids
 
-    async def save(self, record: RecordDraft) -> RecordId:
+    async def save(self, record: RecordDraft) -> SavedRecord:
+        key = record.key
         with self.transaction():
-            return self._save(record)
+            stored = documents.find_versions_of(self._connection, key)
+            was_its_place = sent_texts.are_places_of(
+                self._connection, [version.id for version in stored[:1]], record.sent
+            )
+            record_id = self._save(record)
+            is_whole = documents.is_whole(self._connection, record_id)
+            if record.sent and (is_whole or was_its_place):
+                self._keep_text(
+                    key.uri, key.plugin, record.sent, over_a_newer_one=is_whole
+                )
+            return SavedRecord(
+                id=record_id,
+                is_segment=not is_whole,
+                sent_text=self._read_text_of(key),
+            )
 
     def _save(self, record: RecordDraft) -> RecordId:
         """Add a record or replace the one with its key, in the caller's transaction."""
@@ -212,8 +227,6 @@ class StorageAdapter(RecordStore):
         writes.add_weight(
             self._connection, record_id, record.starting_score, record.half_life_days
         )
-        if record.parent_id is None:
-            note_stored(self, record.key.uri, record.key.plugin)
         return record_id
 
     def _change_record(self, record_id: RecordId, record: RecordDraft) -> None:
@@ -232,41 +245,28 @@ class StorageAdapter(RecordStore):
         unless the new metadata has a text as its ``local_payload``. If the record
         becomes a segment, the text moves to one that isn't.
         """
-        before = sent_texts.read_holder(self._connection, record_id)
-        becomes_a_segment = record.parent_id is not None and not before.is_segment
+        text = sent_texts.read_held_by(self._connection, record_id)
+        has_to_move = text is not None and record.parent_id is not None
         has_local_payload = isinstance(record.metadata.get("local_payload"), str)
-        if before.text is not None and not (has_local_payload or becomes_a_segment):
-            record = replace(
-                record, metadata={**record.metadata, SENT_TEXT: before.text}
+        if text is not None and not (has_local_payload or has_to_move):
+            record = replace(record, metadata={**record.metadata, SENT_TEXT: text})
+        writes.change_document(self._connection, record_id, record)
+        if has_to_move:
+            sent_texts.put_back(
+                self._connection, record.key.uri, record.key.plugin, text
             )
 
-        writes.change_document(self._connection, record_id, record)
-
-        uri, plugin = before.uri, before.plugin
-        if not before.is_segment and not becomes_a_segment:
-            note_stored(self, uri, plugin)
-        elif becomes_a_segment and before.text is not None:
-            if not is_outdated(self, uri, plugin, before.text):
-                self.move_sent_text(uri, plugin, before.text)
-        elif becomes_a_segment and before.has_local_payload:
-            note_removed(self, uri, plugin, None)
-
-    async def delete(self, key: RecordKey) -> int:
+    async def delete(self, key: RecordKey, sent: SentText | None = None) -> int:
         with self.transaction():
             stored = documents.find_versions_of(self._connection, key)
-            return self._delete([version.id for version in stored])
-
-    def _delete(self, doc_ids: list[int]) -> int:
-        """Delete documents, inside the caller's transaction.
-
-        They are all of one plugin, under one URI.
-        """
-        holders = [sent_texts.read_holder(self._connection, each) for each in doc_ids]
-        count = writes.delete_documents(self._connection, doc_ids)
-        text = next((each.text for each in holders if each.text is not None), None)
-        if text is not None or any(each.has_local_payload for each in holders):
-            note_removed(self, holders[0].uri, holders[0].plugin, text)
-        return count
+            doc_ids = [version.id for version in stored]
+            were_its_place = sent_texts.are_places_of(self._connection, doc_ids, sent)
+            text = self._read_text_of(key)
+            count = writes.delete_documents(self._connection, doc_ids)
+            sent_texts.put_back(self._connection, key.uri, key.plugin, text)
+            if sent and were_its_place:
+                self._keep_text(key.uri, key.plugin, sent, over_a_newer_one=False)
+            return count
 
     # --- Reading ---
 
@@ -275,6 +275,33 @@ class StorageAdapter(RecordStore):
 
     async def documents_at(self, uri: str) -> list[Document]:
         return documents.read_whole(self._connection, uri)
+
+    # --- Texts that were sent in ---
+
+    async def sent_texts_at(self, uri: str) -> dict[str, str]:
+        return sent_texts.read_copies(self._connection, uri)
+
+    def _read_text_of(self, key: RecordKey) -> str | None:
+        """The text that is kept for a plugin under a URI."""
+        return sent_texts.read_copies(self._connection, key.uri).get(key.plugin)
+
+    async def keep_sent_text(self, uri: str, plugin: str, sent: SentText) -> None:
+        # Mostly there is nothing to change, and then other programs needn't wait.
+        if sent_texts.find_changes(
+            self._connection, uri, plugin, sent, over_a_newer_one=False
+        ):
+            with self.transaction():
+                self._keep_text(uri, plugin, sent, over_a_newer_one=False)
+
+    def _keep_text(
+        self, uri: str, plugin: str, sent: SentText, *, over_a_newer_one: bool
+    ) -> None:
+        """Keep a text with a plugin's documents, inside the caller's transaction."""
+        changes = sent_texts.find_changes(
+            self._connection, uri, plugin, sent, over_a_newer_one=over_a_newer_one
+        )
+        if changes:
+            sent_texts.make(self._connection, uri, changes)
 
     # --- Searching ---
 
@@ -296,53 +323,6 @@ class StorageAdapter(RecordStore):
 
     async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
         return ratings.read_log(self._connection, uris, limit)
-
-    # --- Texts that were sent in ---
-
-    def keep_sent_text(
-        self,
-        uri: str,
-        plugin: str,
-        text: str | None,
-        *,
-        outdated: Mapping[str, str] | None = None,
-    ) -> None:
-        """Make a text the whole content of what a plugin stored under a URI.
-
-        Each plugin that stored the text has a copy of its own, so that it stays when
-        another plugin's documents are deleted. A plugin with a ``local_payload`` of
-        its own gets none. Nothing changes if the plugin stored no document under the
-        URI.
-
-        Args:
-            uri: The URI that was ingested.
-            plugin: The plugin that ingested it.
-            text: The text that was sent in, or None if the plugin read the
-                content from its source.
-            outdated: The copies of an earlier text that are removed, by the plugin
-                that has them. By default, that is every other text.
-        """
-        if text is None and not self.read_sent_texts(uri):
-            return  # Most sources: nothing to remove, so no write lock to wait for.
-        with self.transaction():
-            sent_texts.keep(self._connection, uri, plugin, text, outdated)
-
-    def move_sent_text(self, uri: str, plugin: str, text: str) -> None:
-        """Keep a text on another document of a plugin, as the one that held it is gone.
-
-        Nothing changes if the plugin has no document left under the URI, or if it
-        has a copy of a text there by now.
-        """
-        with self.transaction():
-            if plugin not in self.read_sent_texts(uri):
-                self.keep_sent_text(uri, plugin, text, outdated={})
-
-    def read_sent_texts(self, uri: str) -> dict[str, str]:
-        """Return the texts that were sent in for a URI, by the plugin that has a copy.
-
-        Plugins only have different ones if they were at work at different times.
-        """
-        return sent_texts.read_copies(self._connection, uri)
 
     # --- Upkeep of the vectors ---
 

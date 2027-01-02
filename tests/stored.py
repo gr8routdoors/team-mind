@@ -24,6 +24,7 @@ from team_mind_mcp.storage import (
     RecordScore,
     RecordStore,
     SearchFilters,
+    SentText,
     SourceDraft,
     StorageAdapter,
 )
@@ -71,7 +72,8 @@ async def save_record(
         half_life_days=half_life_days,
         parent_id=parent_id,
     )
-    return await records.save(record)
+    saved = await records.save(record)
+    return saved.id
 
 
 async def save_parent(
@@ -99,6 +101,14 @@ async def save_parent(
         SourceDraft(document, segments=[]), replacing=stored.revision
     )
     return saved.document_id
+
+
+async def keep_text(
+    records: RecordStore, uri: str, plugin: str, text: str | None
+) -> None:
+    """Keep a text with what a plugin stored, as the only one that was ever sent in."""
+    earlier = await records.sent_texts_at(uri)
+    await records.keep_sent_text(uri, plugin, SentText(text, replaces=earlier))
 
 
 def save_copy(storage: StorageAdapter, record_id: int) -> int:
