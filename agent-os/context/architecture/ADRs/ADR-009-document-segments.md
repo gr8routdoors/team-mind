@@ -120,12 +120,12 @@ When `parent_id` is non-null, the client knows this result is a segment and can 
 A new storage method enables navigation from a segment to its full context:
 
 ```python
-def get_document_with_segments(self, doc_id: int) -> dict:
-    """Return a document with its child segments and aggregate score.
+async def documents_at(self, uri: str) -> list[Document]:
+    """Read the whole documents that are stored under a URI, oldest first.
 
-    If doc_id is a parent: returns parent metadata + its child segments.
-    If doc_id is a segment: returns the same for its parent.
-    If doc_id is standalone (no parent, no children): returns just the document.
+    The URI of a parent: the document with its child segments.
+    The URI of a segment: the same for its parent.
+    The URI of a standalone record: just the document, without segments.
     Tombstoned segments are left out.
     """
 ```

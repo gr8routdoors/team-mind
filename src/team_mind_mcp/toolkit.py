@@ -96,7 +96,7 @@ def _resolve_existing_doc_id(
     context id is therefore used only when it is one of the matching rows.
     """
     matching_ids = [
-        doc["id"] for doc in storage.lookup_existing_docs(uri, plugin, record_type)
+        version.id for version in storage.lookup_existing_docs(uri, plugin, record_type)
     ]
     if context is not None:
         for doc_id in context.previous_doc_ids:

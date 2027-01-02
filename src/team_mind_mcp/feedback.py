@@ -4,10 +4,10 @@ import json
 
 from mcp.types import TextContent, Tool
 
-from team_mind_mcp.file_uris import enclosing_uris
+from team_mind_mcp.file_uris import addresses_to_try
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.plugins import ToolProvider
-from team_mind_mcp.storage import FeedbackLogEntry
+from team_mind_mcp.storage import FeedbackEntry, RecordStore
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 # How many entries list_feedback returns when the caller doesn't say.
@@ -111,7 +111,7 @@ class FeedbackPlugin(ToolProvider):
         if name == "provide_feedback":
             return self._provide_feedback(arguments)
         if name == "list_feedback":
-            return self._list_feedback(arguments)
+            return await self._list_feedback(arguments)
         raise ValueError(f"Unsupported tool: {name}")
 
     def _provide_feedback(self, arguments: JsonObject) -> list[TextContent]:
@@ -137,18 +137,44 @@ class FeedbackPlugin(ToolProvider):
             result["reason"] = reason
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
-    def _list_feedback(self, arguments: JsonObject) -> list[TextContent]:
+    async def _list_feedback(self, arguments: JsonObject) -> list[TextContent]:
         """List the ratings of a document and its segments, newest first."""
         tenant_id: str = arguments["tenant_id"]
         uri: str = arguments["uri"]
         limit: int = arguments.get("limit", _DEFAULT_LIMIT)
 
-        storage = self.tenant_manager.get_adapter(tenant_id)
-        canonical, *enclosing = enclosing_uris(uri)
-        entries: list[FeedbackLogEntry] = []
-        # What the address is a part of is only asked if nothing is stored there.
-        for spellings in [canonical, uri], *([address] for address in enclosing):
-            entries = storage.read_feedback_log(spellings, limit)
-            if entries or any(map(storage.find_root_documents, spellings)):
-                break
-        return [TextContent(type="text", text=json.dumps(entries, indent=2))]
+        with self.tenant_manager.keep_open(tenant_id) as records:
+            entries = await _find_feedback(records, uri, limit)
+        listed = [_show(entry) for entry in entries]
+        return [TextContent(type="text", text=json.dumps(listed, indent=2))]
+
+
+async def _find_feedback(
+    records: RecordStore, uri: str, limit: int
+) -> list[FeedbackEntry]:
+    """Find the feedback on what a URI names, or else on what that is a part of.
+
+    The latter is only asked for if nothing is stored under the URI.
+    """
+    for spellings in addresses_to_try(uri):
+        entries = await records.feedback_at(spellings, limit=limit)
+        if entries:
+            return entries
+        for spelling in spellings:
+            if await records.documents_at(spelling):
+                return []
+    return []
+
+
+def _show(entry: FeedbackEntry) -> JsonObject:
+    """One call that gave feedback, as clients see it."""
+    return {
+        "doc_id": entry.record_id,
+        "uri": entry.uri,
+        "plugin": entry.plugin,
+        "record_type": entry.record_type,
+        "signal": entry.signal,
+        "tombstone": entry.hidden,
+        "reason": entry.reason,
+        "created_at": entry.created_at,
+    }

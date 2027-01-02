@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypeAlias, TypedDict
+from typing import NamedTuple, TypeAlias, TypedDict
 
 from team_mind_mcp.json_types import JsonObject
 
@@ -53,15 +53,28 @@ class Envelope:
     parent_id: int | None = None
 
 
-class ExistingDocument(TypedDict):
-    """Which version of its source a stored document was made from, and by what."""
+@dataclass(frozen=True, kw_only=True)
+class StoredVersion:
+    """Which version of its source a record was made from, and by what."""
 
     id: int
+    record_type: str
     content_hash: str | None
     plugin_version: str | None
 
 
-class StoredRecord(TypedDict):
+class RecordType(NamedTuple):
+    """A kind of record, which belongs to one plugin."""
+
+    plugin: str
+    name: str
+
+    def __str__(self) -> str:
+        return f"{self.plugin}:{self.name}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class StoredRecord:
     """A record as its plugin wrote it."""
 
     id: int
@@ -111,15 +124,20 @@ class RecordFeedback(TypedDict):
     last_accessed: str | None
 
 
-class FeedbackLogEntry(TypedDict):
-    """One feedback call, under the URI of the whole document."""
+@dataclass(frozen=True, kw_only=True)
+class FeedbackEntry:
+    """One call that rated a record, hid it or showed it again.
 
-    doc_id: int
+    The URI is that of the whole document. ``hidden`` is what the call set, or None if
+    it was only a rating.
+    """
+
+    record_id: int
     uri: str
     plugin: str
     record_type: str
     signal: int
-    tombstone: bool | None
+    hidden: bool | None
     reason: str | None
     created_at: str
 
@@ -131,31 +149,36 @@ class SegmentFeedback(TypedDict):
     feedback: RecordFeedback | None
 
 
-class ParentDocument(TypedDict):
-    """A whole document, with the average score of its segments if it has any."""
-
-    id: int
-    uri: str
-    plugin: str
-    record_type: str
-    metadata: JsonObject
-    aggregate_score: float | None
-    segment_count: int
-    tombstoned: bool
-
-
-class Segment(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class Segment:
     """A part of a document that is found and rated by itself."""
 
     id: int
     uri: str
     record_type: str
     metadata: JsonObject
-    usage_score: float
+    score: float
 
 
-class DocumentWithSegments(TypedDict):
-    """A document and its segments in order, without the hidden ones."""
+@dataclass(frozen=True, kw_only=True)
+class Document:
+    """A whole document, with its segments in order but without the hidden ones.
 
-    parent: ParentDocument
+    ``sent_text`` is the text that was sent in for it, if this document keeps that.
+    """
+
+    id: int
+    uri: str
+    plugin: str
+    record_type: str
+    metadata: JsonObject
+    sent_text: str | None
+    is_hidden: bool
     segments: list[Segment]
+
+    @property
+    def average_score(self) -> float | None:
+        """The average score of the segments, or None if there are none to show."""
+        if not self.segments:
+            return None
+        return sum(segment.score for segment in self.segments) / len(self.segments)

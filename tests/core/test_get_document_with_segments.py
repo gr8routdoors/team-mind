@@ -9,12 +9,12 @@ from typing import NamedTuple
 import pytest
 from stored import save_parent, save_record
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import Document, Segment, StorageAdapter
 
 PAGE = "file:///page.md"
 
 
-class Document(NamedTuple):
+class SavedIds(NamedTuple):
     """The ids of a stored document and of its segments that aren't hidden."""
 
     parent: int
@@ -23,7 +23,7 @@ class Document(NamedTuple):
 
 
 @pytest.fixture
-def document(storage: StorageAdapter) -> Document:
+def document(storage: StorageAdapter) -> SavedIds:
     """A document with two segments, and two hidden ones with other scores.
 
     The segments are not in the order of their URIs. Another document has one too.
@@ -42,7 +42,7 @@ def document(storage: StorageAdapter) -> Document:
     first = save_record(
         storage, f"{PAGE}#1", {"text": "Start"}, parent_id=parent, starting_score=1.0
     )
-    return Document(parent, last, first)
+    return SavedIds(parent, last, first)
 
 
 @pytest.fixture
@@ -64,76 +64,94 @@ nothing_to_show = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.parametrize("asked", ["parent", "last", "first"])
-def test_a_document_comes_with_its_segments(
-    storage: StorageAdapter, document: Document, asked: str
+@pytest.mark.parametrize("asked", [PAGE, f"{PAGE}#9", f"{PAGE}#1", f"{PAGE}#2"])
+async def test_a_document_comes_with_its_segments(
+    storage: StorageAdapter, document: SavedIds, asked: str
 ) -> None:
     """
-    STORY-005 / AC-001: A document's id returns it with its segments
-    STORY-005 / AC-002: so does the id of any of its segments
+    STORY-005 / AC-001: A document is returned with its segments
+    STORY-005 / AC-002: so is the document of any of its segments
     STORY-005 / AC-004: a hidden segment is left out, also from the score
-    STORY-005 / AC-005: the document has their average score and their number
+    STORY-005 / AC-005: the document has their average score
     STORY-010: the segments are in the order in which they were saved
     """
     # Given a document with segments, some of them hidden
-    # When it is asked for by its own id or a segment's
-    found = storage.get_document_with_segments(getattr(document, asked))
+    # When it is asked for by its own URI or a segment's
+    [found] = await storage.documents_at(asked)
 
     # Then all that isn't hidden is returned, in order
-    assert found == {
-        "parent": {
-            "id": document.parent,
-            "uri": PAGE,
-            "plugin": "notes",
-            "record_type": "document",
-            "metadata": {"title": "Page"},
-            "aggregate_score": 2.5,
-            "segment_count": 2,
-            "tombstoned": False,
-        },
-        "segments": [
-            {
-                "id": document.last,
-                "uri": f"{PAGE}#9",
-                "record_type": "note",
-                "metadata": {"text": "End"},
-                "usage_score": 4.0,
-            },
-            {
-                "id": document.first,
-                "uri": f"{PAGE}#1",
-                "record_type": "note",
-                "metadata": {"text": "Start"},
-                "usage_score": 1.0,
-            },
+    assert found == Document(
+        id=document.parent,
+        uri=PAGE,
+        plugin="notes",
+        record_type="document",
+        metadata={"title": "Page"},
+        sent_text=None,
+        is_hidden=False,
+        segments=[
+            Segment(
+                id=document.last,
+                uri=f"{PAGE}#9",
+                record_type="note",
+                metadata={"text": "End"},
+                score=4.0,
+            ),
+            Segment(
+                id=document.first,
+                uri=f"{PAGE}#1",
+                record_type="note",
+                metadata={"text": "Start"},
+                score=1.0,
+            ),
         ],
-    }
+    )
+    assert found.average_score == 2.5
 
 
 @nothing_to_show
-def test_a_document_without_segments_comes_alone(
+async def test_a_document_without_segments_comes_alone(
     storage: StorageAdapter, without_segments: int
 ) -> None:
     """
     STORY-005 / AC-003: A standalone record has no segments and no combined score
     STORY-005 / AC-005: nor has a document whose segments are all hidden
     """
-    assert storage.get_document_with_segments(without_segments) == {
-        "parent": {
-            "id": without_segments,
-            "uri": PAGE,
-            "plugin": "notes",
-            "record_type": "document",
-            "metadata": {"title": "Page"},
-            "aggregate_score": None,
-            "segment_count": 0,
-            "tombstoned": False,
-        },
-        "segments": [],
-    }
+    [found] = await storage.documents_at(PAGE)
+    assert (found.id, found.metadata) == (without_segments, {"title": "Page"})
+    assert found.segments == []
+    assert found.average_score is None
 
 
-def test_an_unknown_document_is_an_error(storage: StorageAdapter) -> None:
-    """STORY-005 / AC-006: An unknown id is an error"""
-    with pytest.raises(ValueError, match="No document with id=9999"):
-        storage.get_document_with_segments(9999)
+async def test_everything_under_a_uri_is_returned_once_and_oldest_first(
+    storage: StorageAdapter,
+) -> None:
+    # Given a hidden record and a document under one URI, with a segment there too
+    note = save_record(storage, PAGE)
+    storage.update_weight(note, signal=0, tombstone=True)
+    parent = save_parent(storage, PAGE)
+    save_record(storage, PAGE, parent_id=parent)
+
+    # When that URI is asked for, then both are there, and the hidden one says so
+    found = await storage.documents_at(PAGE)
+    assert [(each.id, each.is_hidden) for each in found] == [
+        (note, True),
+        (parent, False),
+    ]
+
+
+async def test_a_text_that_was_sent_in_is_apart_from_the_metadata(
+    storage: StorageAdapter,
+) -> None:
+    # Given a document with the text that was sent in for it
+    save_parent(storage, PAGE, {"title": "Page"})
+    storage.keep_sent_text(PAGE, "notes", "Sent")
+
+    # When it is read, then the text is not among its metadata
+    [found] = await storage.documents_at(PAGE)
+    assert (found.sent_text, found.metadata) == ("Sent", {"title": "Page"})
+
+
+async def test_nothing_is_found_under_an_unknown_uri(storage: StorageAdapter) -> None:
+    """STORY-005 / AC-006: What isn't stored can't be read"""
+    save_record(storage, PAGE)
+    assert await storage.documents_at("file:///none.md") == []

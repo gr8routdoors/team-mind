@@ -26,8 +26,14 @@ stories:
       storage/interface.py and its value types exist. Reading documents, both
       searches, the feedback log and the upkeep of vectors go through them, and
       are awaited. Team Mind ranks what a search by meaning finds.
-    status: failing
+    status: passing
     verified_by:
+      - tests/core/test_searching_records.py
+      - tests/core/test_get_document_with_segments.py
+      - tests/core/test_idempotent_ingestion.py
+      - tests/core/test_feedback_tool.py
+      - tests/core/test_retrieval_plugin.py
+      - tests/core/test_reindex.py
 
   STORY-003:
     name: Rate and hide through the interface

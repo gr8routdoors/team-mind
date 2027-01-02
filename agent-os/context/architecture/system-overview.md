@@ -140,6 +140,14 @@ graph LR
 - `find_by_meaning` ranks. It asks the store for a few times as many of the nearest records as are needed, and takes a part of each one's score off its distance, so that a good score can lift a record over nearer ones.
 - `ask_tenants` asks the same of several tenants, one after the other. `search_tenants` ranks the answers together and shows them as the tools do.
 
+### Reading
+
+These also go through `RecordStore`:
+
+- `documents_at(uri)` reads the whole documents under a URI with their segments, for `get_full_document` and `get_document_segments`. `feedback_at(uris)` lists the ratings with their reasons, for `list_feedback`. What a URI can stand for, in which order, is worked out by `addresses_to_try` in `file_uris.py`.
+- `versions_at(uri, plugin)` tells the ingestion pipeline what a plugin has stored from a source, for the `IngestionContext`.
+- `each_record(record_type)` and `replace_vector(record, vector)` are for `reindex`, which gives every record a new vector after the model has changed.
+
 ### Scatter-Gather Query Flow
 
 ```mermaid

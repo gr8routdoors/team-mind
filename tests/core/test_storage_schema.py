@@ -209,7 +209,7 @@ def test_an_older_database_is_brought_up_to_date(
     assert count_parts(old_storage) == Parts(documents=1)
 
 
-def test_an_older_database_gets_a_log_and_a_count_of_ratings(
+async def test_an_older_database_gets_a_log_and_a_count_of_ratings(
     storage: StorageAdapter,
 ) -> None:
     # Given a database with a record, from before ratings were counted or logged
@@ -224,8 +224,8 @@ def test_an_older_database_gets_a_log_and_a_count_of_ratings(
 
     # Then the rating is counted, and its reason is kept
     assert read_weight(storage, record).signal_count == 1
-    [entry] = storage.read_feedback_log(["note://1"], limit=5)
-    assert entry["reason"] == "right"
+    [entry] = await storage.feedback_at(["note://1"], limit=5)
+    assert entry.reason == "right"
 
 
 async def test_a_record_from_before_weights_counts_as_unrated(

@@ -8,8 +8,8 @@ from files import write_file
 from stored import read_records
 
 from team_mind_mcp.file_uris import (
+    addresses_to_try,
     canonical_uri,
-    enclosing_uris,
     path_from_uri,
     source_uri,
 )
@@ -149,7 +149,9 @@ def test_a_part_leads_to_the_whole_source(uri: str, whole: str) -> None:
 def test_a_part_is_in_everything_down_to_the_whole_source(
     uri: str, enclosing: list[str]
 ) -> None:
-    assert enclosing_uris(uri) == [canonical_uri(uri), *enclosing]
+    spellings, *wider = addresses_to_try(uri)
+    assert spellings == list(dict.fromkeys([canonical_uri(uri), uri]))
+    assert wider == [[address] for address in enclosing]
 
 
 @pytest.mark.usefixtures("markdown")

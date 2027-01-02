@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from contextlib import contextmanager
 
 from team_mind_mcp.json_types import JsonObject
@@ -13,16 +13,17 @@ from team_mind_mcp.storage.interface import RecordStore
 from team_mind_mcp.storage.records import (
     NO_FILTERS,
     SENT_TEXT,
-    DocumentWithSegments,
+    Document,
     Envelope,
-    ExistingDocument,
-    FeedbackLogEntry,
+    FeedbackEntry,
     NearRecord,
     RatedRecord,
     RecordFeedback,
+    RecordType,
     SearchFilters,
     SegmentFeedback,
     StoredRecord,
+    StoredVersion,
     Vector,
 )
 from team_mind_mcp.storage.sqlite import (
@@ -38,6 +39,9 @@ from team_mind_mcp.storage.sqlite import (
 # A program that waits to write looks every 0.1 seconds whether it can.
 _SECONDS_BEFORE_A_PAUSE = 0.2
 _SECONDS_OF_A_PAUSE = 0.12
+
+# How many records are read at once by something that goes through all of them.
+_RECORDS_AT_A_TIME = 64
 
 
 class StorageAdapter(RecordStore):
@@ -356,8 +360,8 @@ class StorageAdapter(RecordStore):
         segments included.
         """
         with self.transaction():
-            stored = documents.find_versions(self._connection, uri, plugin, record_type)
-            return self._delete([document["id"] for document in stored])
+            stored = self.lookup_existing_docs(uri, plugin, record_type)
+            return self._delete([version.id for version in stored])
 
     def delete_by_id(self, doc_id: int) -> int:
         """Delete a record, and its segments if it has any.
@@ -383,29 +387,21 @@ class StorageAdapter(RecordStore):
 
     # --- Reading ---
 
+    async def versions_at(self, uri: str, plugin: str) -> list[StoredVersion]:
+        return documents.find_versions(self._connection, uri, plugin)
+
     def lookup_existing_docs(
         self, uri: str, plugin: str, record_type: str
-    ) -> list[ExistingDocument]:
+    ) -> list[StoredVersion]:
         """Tell which versions of a source a plugin stored under a URI as this type."""
-        return documents.find_versions(self._connection, uri, plugin, record_type)
+        return [
+            version
+            for version in documents.find_versions(self._connection, uri, plugin)
+            if version.record_type == record_type
+        ]
 
-    def find_root_documents(self, uri: str) -> list[int]:
-        """Return the ids of the documents stored under a URI, oldest first.
-
-        A segment's URI finds the document that the segment belongs to.
-        """
-        return documents.find_roots(self._connection, uri)
-
-    def get_document_with_segments(self, doc_id: int) -> DocumentWithSegments:
-        """Read a document with its segments in order, without the hidden ones.
-
-        The id can be that of a segment too. A document is read even if it is hidden
-        itself, and says so.
-
-        Raises:
-            ValueError: There is no such document.
-        """
-        return documents.read_whole(self._connection, doc_id)
+    async def documents_at(self, uri: str) -> list[Document]:
+        return documents.read_whole(self._connection, uri)
 
     # --- Searching ---
 
@@ -442,16 +438,7 @@ class StorageAdapter(RecordStore):
                 self._connection, doc_id, signal, tombstone=tombstone, reason=reason
             )
 
-    def read_feedback_log(self, uris: list[str], limit: int) -> list[FeedbackLogEntry]:
-        """List the feedback given on a document and its segments, newest first.
-
-        Feedback on a record that has been removed since is listed too.
-
-        Args:
-            uris: The URI of a document, or of a segment that it has now, in each
-                spelling that it may be stored under.
-            limit: The most entries to return.
-        """
+    async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
         return ratings.read_log(self._connection, uris, limit)
 
     def read_segment_feedback(
@@ -532,35 +519,22 @@ class StorageAdapter(RecordStore):
     async def has_outdated_vectors(self) -> bool:
         return vectors.are_outdated(self._connection)
 
-    def mark_vectors_current(self) -> None:
-        """Note that every vector is of the current version."""
-        vectors.mark_current(self._connection)
-
-    def count_vectors(self) -> Counter[str]:
-        """Count the records that have a vector by record type (``plugin:type``)."""
+    async def count_vectors(self) -> Counter[RecordType]:
         return vectors.count(self._connection)
 
-    def read_records(
-        self, plugin: str, record_type: str, *, after_id: int, limit: int
-    ) -> list[StoredRecord]:
-        """Read the ``id`` and ``metadata`` of the next records of a type, by id.
+    async def each_record(self, record_type: RecordType) -> AsyncIterator[StoredRecord]:
+        last_id = 0
+        while records := documents.read_records_after(
+            self._connection, record_type, last_id, _RECORDS_AT_A_TIME
+        ):
+            for record in records:
+                yield record
+            last_id = records[-1].id
 
-        Documents that only hold their segments aren't among them.
-        """
-        return documents.read_records_after(
-            self._connection, plugin, record_type, after_id, limit
-        )
-
-    def replace_vector(
-        self, doc_id: int, metadata: JsonObject, vector: Sequence[float]
-    ) -> None:
-        """Replace a record's vector, unless the record has changed or gone.
-
-        Args:
-            doc_id: The record's id.
-            metadata: The metadata that the vector was made from.
-            vector: The new vector.
-        """
+    async def replace_vector(self, record: StoredRecord, vector: Vector) -> None:
         with self.transaction():
-            if documents.find_metadata(self._connection, doc_id) == metadata:
-                vectors.put(self._connection, doc_id, vector)
+            if documents.find_metadata(self._connection, record.id) == record.metadata:
+                vectors.put(self._connection, record.id, vector)
+
+    async def mark_vectors_current(self) -> None:
+        vectors.mark_current(self._connection)

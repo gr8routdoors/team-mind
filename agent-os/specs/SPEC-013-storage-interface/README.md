@@ -64,7 +64,7 @@ See `stories.yml`. Each is one or more pull requests, and restructures code with
 | ID | Story | Status |
 |----|-------|--------|
 | STORY-001 | Split the SQLite code by what it does | passing |
-| STORY-002 | Read and search through the interface | failing |
+| STORY-002 | Read and search through the interface | passing |
 | STORY-003 | Rate and hide through the interface | failing |
 | STORY-004 | Store a source with one call | failing |
 | STORY-005 | Write through the interface | failing |

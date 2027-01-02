@@ -8,6 +8,7 @@ from collections.abc import Sequence
 import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
+from team_mind_mcp.storage.records import RecordType
 
 
 def load_extension(connection: sqlite3.Connection) -> None:
@@ -66,16 +67,13 @@ def remove(connection: sqlite3.Connection, doc_id: int) -> None:
     connection.execute("DELETE FROM vec_documents WHERE id = ?", (doc_id,))
 
 
-def count(connection: sqlite3.Connection) -> Counter[str]:
-    """Count the records that have a vector, by record type (``plugin:type``)."""
-    return Counter(
-        dict(
-            connection.execute(
-                "SELECT d.plugin || ':' || d.record_type, COUNT(*) "
-                "FROM vec_documents v JOIN documents d ON d.id = v.id GROUP BY 1"
-            )
-        )
+def count(connection: sqlite3.Connection) -> Counter[RecordType]:
+    """Count the records that have a vector, by their type."""
+    rows = connection.execute(
+        "SELECT d.plugin, d.record_type, COUNT(*) "
+        "FROM vec_documents v JOIN documents d ON d.id = v.id GROUP BY 1, 2"
     )
+    return Counter({RecordType(plugin, name): n for plugin, name, n in rows})
 
 
 def are_outdated(connection: sqlite3.Connection) -> bool:

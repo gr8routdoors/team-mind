@@ -310,9 +310,9 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
     def _is_stored(self, storage: StorageAdapter, uri: str, source_hash: str) -> bool:
         """Whether this version of a source is stored, by this version of the plugin."""
         return any(
-            document["content_hash"] == source_hash
-            and document["plugin_version"] == self.version
-            for document in storage.lookup_existing_docs(
+            version.content_hash == source_hash
+            and version.plugin_version == self.version
+            for version in storage.lookup_existing_docs(
                 uri, self.name, "markdown_source"
             )
         )

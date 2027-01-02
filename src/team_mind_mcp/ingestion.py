@@ -22,7 +22,7 @@ from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import Ingest, ingesting
 from team_mind_mcp.sources import find_sources
-from team_mind_mcp.storage import SENT_TEXT, StorageAdapter
+from team_mind_mcp.storage import SENT_TEXT, RecordStore, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     text_to_embed,
@@ -110,46 +110,40 @@ def _errors_in_payload(payload: JsonObject, schema: JsonSchema) -> list[str]:
     return errors
 
 
-def _look_up_context(
-    storage: StorageAdapter | None,
-    uri: str,
-    plugin: str,
-    plugin_version: str,
-    record_types: list[str],
+async def _look_up_context(
+    records: RecordStore | None, uri: str, processor: IngestProcessor
 ) -> IngestionContext:
-    """Tell what a plugin has stored for a URI before."""
-    if storage is None:
+    """Tell what a processor has stored for a URI before."""
+    if records is None:
         return IngestionContext(uri=uri)
+    stored = await records.versions_at(uri, processor.name)
     existing = [
-        document
-        for record_type in record_types
-        for document in storage.lookup_existing_docs(uri, plugin, record_type)
+        version
+        for spec in processor.record_types
+        for version in stored
+        if version.record_type == spec.name
     ]
     if not existing:
         return IngestionContext(uri=uri)
-    previous_version = existing[-1].get("plugin_version")
+    previous = existing[-1]
     return IngestionContext(
         uri=uri,
         is_update=True,
-        plugin_version_changed=previous_version not in (None, plugin_version),
-        previous_doc_ids=[document["id"] for document in existing],
-        previous_content_hash=existing[-1].get("content_hash"),
-        previous_plugin_version=previous_version,
+        plugin_version_changed=previous.plugin_version not in (None, processor.version),
+        previous_doc_ids=[version.id for version in existing],
+        previous_content_hash=previous.content_hash,
+        previous_plugin_version=previous.plugin_version,
     )
 
 
-def _share_of(
+async def _share_of(
     bundle: IngestionBundle, processor: IngestProcessor, uris: list[str]
 ) -> IngestionBundle:
     """The part of a bundle that one processor works on, and sees."""
-    record_types = [spec.name for spec in processor.record_types]
     return IngestionBundle(
         uris=uris,
         contexts={
-            uri: _look_up_context(
-                bundle.storage, uri, processor.name, processor.version, record_types
-            )
-            for uri in uris
+            uri: await _look_up_context(bundle.storage, uri, processor) for uri in uris
         },
         semantic_types=bundle.semantic_types,
         reliability_hint=bundle.reliability_hint,
@@ -264,7 +258,7 @@ class IngestionPipeline:
             await self._broadcast_events(bundle.events)
             return bundle
 
-    def _divide(
+    async def _divide(
         self, bundle: IngestionBundle
     ) -> list[tuple[IngestProcessor, IngestionBundle]]:
         """Give each processor for the bundle's semantic types a bundle of its own.
@@ -283,7 +277,7 @@ class IngestionPipeline:
                 declared=bundle.declared_media_types,
             )
             if uris:
-                shares.append((processor, _share_of(bundle, processor, uris)))
+                shares.append((processor, await _share_of(bundle, processor, uris)))
 
         accepted = {uri for _, share in shares for uri in share.uris}
         bundle.unaccepted = {
@@ -316,7 +310,7 @@ class IngestionPipeline:
         A processor that raises is logged and named in ``plugin_errors``. What
         the others stored still counts, and still reaches the observers.
         """
-        shares = self._divide(bundle)
+        shares = await self._divide(bundle)
         outcomes = await asyncio.gather(
             *(self._run_processor(processor, share) for processor, share in shares),
             return_exceptions=True,

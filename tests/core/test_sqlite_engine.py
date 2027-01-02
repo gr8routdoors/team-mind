@@ -69,7 +69,7 @@ def test_without_the_vector_extension_nothing_is_opened(
 
     # And it has no connection left
     with pytest.raises(RuntimeError, match="not initialized"):
-        storage.count_vectors()
+        storage.read_sent_texts("note://1")
     [connection] = connections
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         connection.execute("SELECT 1")

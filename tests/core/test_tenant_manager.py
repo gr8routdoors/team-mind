@@ -23,7 +23,7 @@ def tenant_names(tenants: TenantStorageManager) -> list[str]:
 
 def is_open(storage: StorageAdapter) -> bool:
     try:
-        storage.count_vectors()
+        storage.read_sent_texts("note://1")
     except RuntimeError:
         return False
     return True
@@ -260,8 +260,8 @@ async def test_a_tenant_never_sees_the_records_of_another(
     record = save_record(alice, "note://1")
 
     # Then only that one has it
-    [found] = alice.lookup_existing_docs("note://1", "notes", "note")
-    assert found["id"] == record
+    [found] = await alice.versions_at("note://1", "notes")
+    assert found.id == record
     assert await find_uris(alice) == ["note://1"]
-    assert bob.lookup_existing_docs("note://1", "notes", "note") == []
+    assert await bob.versions_at("note://1", "notes") == []
     assert await find_uris(bob) == []

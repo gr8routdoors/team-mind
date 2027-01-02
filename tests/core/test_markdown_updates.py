@@ -74,8 +74,8 @@ async def test_a_chunk_keeps_its_feedback_in_a_new_version(
     assert read_weight(storage, chunks[-1].id).signal_count == 1
 
     # And the reason for it is about the new record
-    [entry] = storage.read_feedback_log([NOTE], limit=5)
-    assert (entry["doc_id"], entry["reason"]) == (chunks[-1].id, "clear")
+    [entry] = await storage.feedback_at([NOTE], limit=5)
+    assert (entry.record_id, entry.reason) == (chunks[-1].id, "clear")
 
 
 async def test_a_newer_text_waits_for_the_older_one(
