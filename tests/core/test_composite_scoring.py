@@ -146,8 +146,8 @@ async def test_records_that_are_filtered_out_take_no_places(
     storage: StorageAdapter,
 ) -> None:
     # Given one record of a type, behind many nearer ones of another
-    for _ in range(30):
-        await save_record(storage, "near", near=vector(0.0))
+    for n in range(30):
+        await save_record(storage, f"near {n}", near=vector(0.0))
     await save_record(storage, "far", near=vector(0.5), record_type="recipe")
 
     # When one record of that type is asked for, then it is found

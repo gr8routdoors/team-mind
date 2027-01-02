@@ -380,7 +380,7 @@ The `documents` table is shared, but your data is yours:
 ```
 
 **Key points:**
-- The `plugin` column marks ownership. `write_record` takes it from `spec.plugin`, so set that to your plugin's `name`. The lower-level storage methods take it as `plugin=`.
+- The `plugin` column marks ownership. `write_record` takes it from `spec.plugin`, so set that to your plugin's `name`. The store takes it as part of a `RecordKey`.
 - The `record_type` column is whatever you declared in your `record_types` property. One plugin can have multiple record types.
 - The `metadata` column is a JSON blob — you define its shape. Your record type's `schema` is a JSON Schema that both tells others what to expect **and is enforced on every write** (SPEC-012): a payload that fails it is rejected and nothing is stored. The `metadata` you store is the validated payload, 1:1. The pipeline adds one key, `_sent_text`, to a document whose text was sent by value.
 - The `uri` column identifies the record. For embedded content, it can be any identifier you choose (e.g., `user://preferences/hiking`).

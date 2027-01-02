@@ -43,8 +43,9 @@ class RecordStore(ABC):
         """Store a record, in place of the one with its key if there is one.
 
         A record that was there keeps its id, its score, its ratings and whether it is
-        hidden. What the new one leaves at None below ``half_life_days`` stays too. In a
-        store that holds several records with the key, the oldest is the one replaced.
+        hidden. Its parent, plugin version, semantic type and media type stay too where
+        the new one has None. None as the vector or half-life means that it has none.
+        In a store that holds several records with the key, the oldest is replaced.
 
         Returns:
             The id of the record.

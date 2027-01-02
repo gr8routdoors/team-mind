@@ -159,13 +159,14 @@ async def write_record(
         uri: What the record is about, or where it is from.
         spec: Its type, which has the plugin that the record belongs to.
         reliability_hint: How far the sender trusts it, from 0 to 1.
-        parent_id: The document that it is a segment of.
-        semantic_type: What the source means. For this one and the next two, None
-            leaves a stored record as it is, and a new one without.
+        parent_id: The document that it is a segment of. For this one and the next
+            three, None leaves a stored record as it is.
+        semantic_type: What the source means.
         media_type: The format of the source.
         plugin_version: The version of the plugin that made the record.
         vector: The vector of its :func:`text_to_embed`, if that is made already.
             Otherwise it is made here, which holds up everything else for a moment.
+            A type that names no text to search by never gets one.
             A plugin that stores many records makes them beforehand.
 
     Returns:

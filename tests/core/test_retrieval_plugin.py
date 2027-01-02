@@ -735,7 +735,7 @@ async def test_a_retracted_record_comes_back_only_by_itself(
 
     # When another document has a segment at that address
     other = await save_parent(storage, "note://1", {"local_payload": "Whole"})
-    await save_document(storage, "topic://x", parent_id=other)
+    await save_document(storage, "topic://x", record_type="summary", parent_id=other)
 
     # Then only that document comes back
     assert await read_all(retrieval, "topic://x") == ["Whole"]
