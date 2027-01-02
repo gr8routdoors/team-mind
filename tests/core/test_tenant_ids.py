@@ -15,14 +15,14 @@ from team_mind_mcp.storage import InvalidTenantIdError, RecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
-def data_file(tenants: SqliteStorage, tenant_id: str) -> Path:
+def data_file(storage: SqliteStorage, tenant_id: str) -> Path:
     """Where the data of a tenant belongs."""
-    return Path(tenants.folder, "tenants", tenant_id, "data.sqlite")
+    return Path(storage.folder, "tenants", tenant_id, "data.sqlite")
 
 
-def register_without_checks(tenants: SqliteStorage, tenant_id: str | None) -> None:
+def register_without_checks(storage: SqliteStorage, tenant_id: str | None) -> None:
     """Add a tenant to the registry without the checks that a new one gets."""
-    database = Path(tenants.folder, "system.sqlite")
+    database = Path(storage.folder, "system.sqlite")
     with closing(sqlite3.connect(database)) as registry, registry:
         registry.execute("INSERT INTO tenants (tenant_id) VALUES (?)", (tenant_id,))
 
@@ -47,14 +47,14 @@ def register_without_checks(tenants: SqliteStorage, tenant_id: str | None) -> No
     ],
 )
 async def test_ordinary_names_get_their_own_folder(
-    tenants: SqliteStorage, tenant_id: str
+    storage: SqliteStorage, tenant_id: str
 ) -> None:
     # When a tenant with an ordinary name is created and opened
-    await tenants.create_tenant(tenant_id)
-    await tenants.records_of(tenant_id)
+    await storage.create_tenant(tenant_id)
+    await storage.records_of(tenant_id)
 
     # Then its data is kept in a folder of that name
-    assert data_file(tenants, tenant_id).is_file()
+    assert data_file(storage, tenant_id).is_file()
 
 
 @pytest.mark.parametrize(
@@ -89,14 +89,14 @@ async def test_ordinary_names_get_their_own_folder(
     ],
 )
 async def test_a_name_that_cannot_be_a_folder_everywhere_is_refused(
-    tenants: SqliteStorage, tenant_id: Any
+    storage: SqliteStorage, tenant_id: Any
 ) -> None:
     # When a tenant is created whose id some system can't use as a folder name
     with pytest.raises(InvalidTenantIdError):
-        await tenants.create_tenant(tenant_id)
+        await storage.create_tenant(tenant_id)
 
     # Then it isn't added
-    assert [tenant.tenant_id for tenant in await tenants.list_tenants()] == ["default"]
+    assert [tenant.tenant_id for tenant in await storage.list_tenants()] == ["default"]
 
 
 @pytest.mark.parametrize(
@@ -110,18 +110,18 @@ async def test_a_name_that_cannot_be_a_folder_everywhere_is_refused(
     ],
 )
 async def test_names_that_some_disks_mix_up_are_refused(
-    tenants: SqliteStorage, existing: str, look_alike: str
+    storage: SqliteStorage, existing: str, look_alike: str
 ) -> None:
     # Given a tenant
-    await tenants.create_tenant(existing)
+    await storage.create_tenant(existing)
 
     # When one is added that some disks would give the same folder
     with pytest.raises(InvalidTenantIdError, match="too close to the existing"):
-        await tenants.create_tenant(look_alike)
+        await storage.create_tenant(look_alike)
 
     # Then the existing one still works
-    await tenants.create_tenant(existing)
-    await tenants.records_of(existing)
+    await storage.create_tenant(existing)
+    await storage.records_of(existing)
 
 
 async def test_a_relative_data_folder_works(
@@ -129,13 +129,13 @@ async def test_a_relative_data_folder_works(
 ) -> None:
     # Given a data folder named relative to the current one
     monkeypatch.chdir(tmp_path)
-    tenants = SqliteStorage("data")
-    await tenants.open()
+    storage = SqliteStorage("data")
+    await storage.open()
 
     # When a tenant is created and opened
-    await tenants.create_tenant("acme")
-    await tenants.records_of("acme")
-    await tenants.close()
+    await storage.create_tenant("acme")
+    await storage.records_of("acme")
+    await storage.close()
 
     # Then its data is kept there
     assert (tmp_path / "data" / "tenants" / "acme" / "data.sqlite").is_file()
@@ -143,23 +143,23 @@ async def test_a_relative_data_folder_works(
 
 def try_to_create(folder: str, tenant_id: str, start: Barrier) -> None:
     """Add a tenant to a data folder, at the moment that all others do too."""
-    tenants = SqliteStorage(folder)
-    asyncio.run(tenants.open())
+    storage = SqliteStorage(folder)
+    asyncio.run(storage.open())
     start.wait()
     with suppress(InvalidTenantIdError):
-        asyncio.run(tenants.create_tenant(tenant_id))
-    asyncio.run(tenants.close())
+        asyncio.run(storage.create_tenant(tenant_id))
+    asyncio.run(storage.close())
 
 
 async def test_look_alikes_added_at_the_same_moment_do_not_both_get_in(
-    tenants: SqliteStorage,
+    storage: SqliteStorage,
 ) -> None:
     # Given four processes that share the data folder
     names = ["acme", "Acme", "ACME", "aCme"]
     context = multiprocessing.get_context("spawn")
     start = context.Barrier(len(names))
     processes = [
-        context.Process(target=try_to_create, args=(tenants.folder, name, start))
+        context.Process(target=try_to_create, args=(storage.folder, name, start))
         for name in names
     ]
 
@@ -171,51 +171,51 @@ async def test_look_alikes_added_at_the_same_moment_do_not_both_get_in(
     assert [process.exitcode for process in processes] == [0] * len(names)
 
     # Then only one of them is added
-    [default, added] = [tenant.tenant_id for tenant in await tenants.list_tenants()]
+    [default, added] = [tenant.tenant_id for tenant in await storage.list_tenants()]
     assert default == "default"
     assert added in names
 
 
 @pytest.mark.parametrize("tenant_id", ["org:team", "a.", "CON"])
 async def test_a_tenant_from_before_the_rules_still_opens(
-    tenants: SqliteStorage, tenant_id: str
+    storage: SqliteStorage, tenant_id: str
 ) -> None:
     # Given a registered tenant whose id would be refused today
-    register_without_checks(tenants, tenant_id)
+    register_without_checks(storage, tenant_id)
 
     # When it is created again and opened
-    await tenants.create_tenant(tenant_id)
-    await tenants.records_of(tenant_id)
+    await storage.create_tenant(tenant_id)
+    await storage.records_of(tenant_id)
 
     # Then it has its own folder
-    assert data_file(tenants, tenant_id).is_file()
+    assert data_file(storage, tenant_id).is_file()
 
 
 @pytest.mark.parametrize("tenant_id", ["", ".", "..", "../x", "a/b", "a/../b", "/x"])
 async def test_a_registered_id_that_names_no_folder_is_not_opened(
-    tenants: SqliteStorage, tenant_id: str
+    storage: SqliteStorage, tenant_id: str
 ) -> None:
     # Given a registry that lists an id that doesn't name a folder
-    register_without_checks(tenants, tenant_id)
+    register_without_checks(storage, tenant_id)
 
     # When it is opened, then it is refused
     with pytest.raises(InvalidTenantIdError):
-        await tenants.records_of(tenant_id)
+        await storage.records_of(tenant_id)
 
 
 async def test_a_registry_row_without_an_id_does_no_harm(
-    tenants: SqliteStorage,
+    storage: SqliteStorage,
 ) -> None:
     # Given a registry row that has no id
-    register_without_checks(tenants, None)
+    register_without_checks(storage, None)
 
     # When a tenant is added and all are queried
-    await tenants.create_tenant("acme")
+    await storage.create_tenant("acme")
 
     async def find_something(_: RecordStore) -> list[str]:
         return ["something"]
 
-    found = await ask_tenants(tenants, find_something)
+    found = await ask_tenants(storage, find_something)
 
     # Then the row is passed over
     assert sorted(found) == [("acme", "something"), ("default", "something")]

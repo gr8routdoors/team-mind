@@ -46,7 +46,7 @@ from team_mind_mcp.storage.sqlite.data_file import DataFile
 _RECORDS_AT_A_TIME = 64
 
 
-class StorageAdapter(RecordStore):
+class SqliteRecordStore(RecordStore):
     """The records of one tenant, in an SQLite file."""
 
     def __init__(self, path: str, open_file: Callable[[], DataFile]) -> None:

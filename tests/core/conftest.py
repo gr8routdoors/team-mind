@@ -1,6 +1,6 @@
 """Shared fixtures for the tests that call the code directly.
 
-``tenants``, ``storage``, ``registry`` and ``pipeline`` belong together, as they do in
+``storage``, ``records``, ``registry`` and ``pipeline`` belong together, as they do in
 the server: a plugin added to the registry gets what the pipeline ingests, and what it
 stores is in the storage.
 """
@@ -14,25 +14,25 @@ from files import write_file
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 @pytest.fixture
-async def tenants(
+async def storage(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> AsyncIterator[SqliteStorage]:
     """The storage of every tenant. There is only the default one at first."""
-    tenants = SqliteStorage(str(tmp_path_factory.mktemp("team-mind")))
-    await tenants.open()
-    yield tenants
-    await tenants.close()
+    storage = SqliteStorage(str(tmp_path_factory.mktemp("team-mind")))
+    await storage.open()
+    yield storage
+    await storage.close()
 
 
 @pytest.fixture
-async def storage(tenants: SqliteStorage) -> StorageAdapter:
-    """The storage of the default tenant, with nothing in it."""
-    return await tenants.records_of("default")
+async def records(storage: SqliteStorage) -> SqliteRecordStore:
+    """The records of the default tenant, of which there are none yet."""
+    return await storage.records_of("default")
 
 
 @pytest.fixture
@@ -42,15 +42,15 @@ def registry() -> PluginRegistry:
 
 
 @pytest.fixture
-def pipeline(registry: PluginRegistry, tenants: SqliteStorage) -> IngestionPipeline:
+def pipeline(registry: PluginRegistry, storage: SqliteStorage) -> IngestionPipeline:
     """The pipeline that serves the plugins in ``registry``."""
-    return IngestionPipeline(registry, storage=tenants)
+    return IngestionPipeline(registry, storage=storage)
 
 
 @pytest.fixture
-def markdown(registry: PluginRegistry, tenants: SqliteStorage) -> MarkdownPlugin:
+def markdown(registry: PluginRegistry, storage: SqliteStorage) -> MarkdownPlugin:
     """The Markdown plugin, registered to receive every semantic type."""
-    plugin = MarkdownPlugin(tenants)
+    plugin = MarkdownPlugin(storage)
     registry.register(plugin, semantic_types=["*"])
     return plugin
 

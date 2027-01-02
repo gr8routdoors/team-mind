@@ -31,23 +31,24 @@ from team_mind_mcp.storage import (
     FoundRecord,
     NearRecord,
     RatedRecord,
+    RecordStore,
     SearchFilters,
-    StorageAdapter,
 )
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 Search: TypeAlias = Callable[..., Awaitable[Sequence[FoundRecord]]]
 
 
 async def by_meaning(
-    storage: StorageAdapter, filters: SearchFilters = NO_FILTERS, *, limit: int = 5
+    records: RecordStore, filters: SearchFilters = NO_FILTERS, *, limit: int = 5
 ) -> list[NearRecord]:
-    return await find_by_meaning(storage, ANY_VECTOR, limit=limit, filters=filters)
+    return await find_by_meaning(records, ANY_VECTOR, limit=limit, filters=filters)
 
 
 async def by_score(
-    storage: StorageAdapter, filters: SearchFilters = NO_FILTERS, *, limit: int = 5
+    records: RecordStore, filters: SearchFilters = NO_FILTERS, *, limit: int = 5
 ) -> list[RatedRecord]:
-    return await storage.find_best_rated(limit=limit, filters=filters)
+    return await records.find_best_rated(limit=limit, filters=filters)
 
 
 both_ways = pytest.mark.parametrize("search", [by_meaning, by_score])
@@ -60,46 +61,46 @@ def uris(found: Sequence[FoundRecord]) -> list[str]:
 # --- What is found, and in which order ---
 
 
-async def test_the_nearest_records_are_found_in_order(storage: StorageAdapter) -> None:
+async def test_the_nearest_records_are_found_in_order(records: RecordStore) -> None:
     """SPEC-001 / STORY-002 / AC-004: Retrieve by Vector Similarity"""
     # Given three records, with the nearest neither first nor last
-    await save_record(storage, "farthest", near=vector(-1.0))
-    await save_record(storage, "nearest", near=vector(1.0))
-    await save_record(storage, "near", near=vector(0.0, 1.0))
+    await save_record(records, "farthest", near=vector(-1.0))
+    await save_record(records, "nearest", near=vector(1.0))
+    await save_record(records, "near", near=vector(0.0, 1.0))
 
     # When two are asked for, then they are the nearest two, best first
-    assert await find_uris(storage, near=vector(1.0), limit=2) == ["nearest", "near"]
+    assert await find_uris(records, near=vector(1.0), limit=2) == ["nearest", "near"]
 
 
 @both_ways
 async def test_a_higher_starting_score_comes_first(
-    storage: StorageAdapter, search: Search
+    records: RecordStore, search: Search
 ) -> None:
     """
     SPEC-007 / STORY-003 / AC-004: Higher Initial Score Ranks Higher
     SPEC-010 / STORY-005: Results are ranked by their score, up to the limit
     """
     # Given equally near records, with the best neither first nor last
-    await save_record(storage, "low", starting_score=0.1)
-    await save_record(storage, "high", starting_score=0.9)
-    await save_record(storage, "middle", starting_score=0.5)
+    await save_record(records, "low", starting_score=0.1)
+    await save_record(records, "high", starting_score=0.9)
+    await save_record(records, "middle", starting_score=0.5)
 
     # When two are asked for, then they are the best two, best first
-    assert uris(await search(storage, limit=2)) == ["high", "middle"]
+    assert uris(await search(records, limit=2)) == ["high", "middle"]
 
 
 async def test_a_ranking_by_score_counts_what_is_left_of_it(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
 ) -> None:
     """SPEC-010 / STORY-005: The score is counted with its decay"""
     # Given a score of 4 of which half is left, between two that don't fade
-    faded = await save_record(storage, "faded", starting_score=4.0, half_life_days=30)
-    make_older(storage, faded, days=30)
-    await save_record(storage, "above", starting_score=2.1)
-    await save_record(storage, "below", starting_score=1.9)
+    faded = await save_record(records, "faded", starting_score=4.0, half_life_days=30)
+    make_older(records, faded, days=30)
+    await save_record(records, "above", starting_score=2.1)
+    await save_record(records, "below", starting_score=1.9)
 
     # When all are ranked by their score
-    found = await by_score(storage)
+    found = await by_score(records)
 
     # Then it comes between the two, and still says what its score was
     assert uris(found) == ["above", "faded", "below"]
@@ -108,19 +109,19 @@ async def test_a_ranking_by_score_counts_what_is_left_of_it(
 
 
 async def test_the_score_does_not_change_what_is_nearest(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
 ) -> None:
     """SPEC-013 / STORY-002: The store finds, and Team Mind ranks"""
     # Given a record that is rated well, and a nearer one that is hidden
-    await save_record(storage, "near", near=vector(0.1))
-    liked = await save_record(storage, "liked", near=vector(0.2), half_life_days=30)
-    await rate(storage, liked, 5)
-    make_older(storage, liked, days=60)
-    hidden = await save_record(storage, "hidden", near=vector(0.0))
-    await hide(storage, hidden)
+    await save_record(records, "near", near=vector(0.1))
+    liked = await save_record(records, "liked", near=vector(0.2), half_life_days=30)
+    await rate(records, liked, 5)
+    make_older(records, liked, days=60)
+    hidden = await save_record(records, "hidden", near=vector(0.0))
+    await hide(records, hidden)
 
     # When the store is asked for the nearest
-    near, far = await storage.find_nearest(vector(0.0), limit=3)
+    near, far = await records.find_nearest(vector(0.0), limit=3)
 
     # Then they come by their distance, with what their rank depends on
     assert (near.uri, far.uri) == ("near", "liked")
@@ -131,7 +132,7 @@ async def test_the_score_does_not_change_what_is_nearest(
 
 @both_ways
 async def test_a_result_has_the_whole_record_and_its_parent(
-    storage: StorageAdapter, search: Search
+    records: RecordStore, search: Search
 ) -> None:
     """
     SPEC-011 / STORY-004 / AC-001: A search by closeness gives each parent's id
@@ -140,18 +141,18 @@ async def test_a_result_has_the_whole_record_and_its_parent(
     SPEC-011 / STORY-004 / AC-004: A parent itself is never found
     """
     # Given a document with a segment, and a record on its own
-    parent = await save_parent(storage, "file:///page.md")
+    parent = await save_parent(records, "file:///page.md")
     segment = await save_record(
-        storage,
+        records,
         "file:///page.md#1",
         {"title": "Part"},
         parent_id=parent,
         starting_score=2.0,
     )
-    alone = await save_record(storage, "note://1", plugin="other", record_type="task")
+    alone = await save_record(records, "note://1", plugin="other", record_type="task")
 
     # When everything is searched
-    first, second = await search(storage)
+    first, second = await search(records)
 
     # Then the segment is found with its parent's id
     assert (first.id, first.uri) == (segment, "file:///page.md#1")
@@ -165,33 +166,33 @@ async def test_a_result_has_the_whole_record_and_its_parent(
 
 
 async def test_a_record_without_a_vector_is_found_by_its_metadata(
-    storage: StorageAdapter,
+    records: RecordStore,
 ) -> None:
     """SPEC-012 / STORY-002 / AC-003: Found by Its Metadata, Not by Closeness"""
     # Given two records without a vector
     for name in ("Acme", "Globex"):
-        await save_record(storage, f"company://{name}", {"name": name}, near=None)
+        await save_record(records, f"company://{name}", {"name": name}, near=None)
 
     # When one is searched by its metadata, then only a search by score finds it
     wanted = {"name": "Acme"}
-    assert uris(await by_score(storage, SearchFilters(metadata=wanted))) == [
+    assert uris(await by_score(records, SearchFilters(metadata=wanted))) == [
         "company://Acme"
     ]
-    assert await by_meaning(storage, SearchFilters(metadata=wanted)) == []
+    assert await by_meaning(records, SearchFilters(metadata=wanted)) == []
 
 
 # --- Filters ---
 
 
 @pytest.fixture
-async def notes(storage: StorageAdapter) -> int:
+async def notes(records: RecordStore) -> int:
     """Four notes, and a hidden one that is like the first. Returns its id."""
-    await save_record(storage, "rain", {"topic": "weather", "mood": "sad"})
-    await save_record(storage, "sun", {"topic": "weather", "mood": "happy"})
-    await save_record(storage, "election", {"topic": "news"})
-    await save_record(storage, "empty")
-    hidden = await save_record(storage, "fog", {"topic": "weather", "mood": "sad"})
-    await hide(storage, hidden)
+    await save_record(records, "rain", {"topic": "weather", "mood": "sad"})
+    await save_record(records, "sun", {"topic": "weather", "mood": "happy"})
+    await save_record(records, "election", {"topic": "news"})
+    await save_record(records, "empty")
+    hidden = await save_record(records, "fog", {"topic": "weather", "mood": "sad"})
+    await hide(records, hidden)
     return hidden
 
 
@@ -210,7 +211,7 @@ async def notes(storage: StorageAdapter) -> int:
 )
 @both_ways
 async def test_a_result_has_every_field_that_is_asked_for(
-    storage: StorageAdapter,
+    records: RecordStore,
     search: Search,
     filters: dict[str, str] | None,
     found: list[str],
@@ -218,22 +219,22 @@ async def test_a_result_has_every_field_that_is_asked_for(
     """SPEC-010 / STORY-004: Metadata filters"""
     # Given notes with different metadata, one of them without any
     # When they are filtered, then a note needs all the fields with these values
-    results = await search(storage, SearchFilters(metadata=filters))
+    results = await search(records, SearchFilters(metadata=filters))
     assert sorted(uris(results)) == found
 
 
 @both_ways
 async def test_a_hidden_record_is_not_found_by_its_metadata(
-    storage: StorageAdapter, search: Search, notes: int
+    records: RecordStore, search: Search, notes: int
 ) -> None:
     """SPEC-010 / STORY-004: A hidden record stays hidden"""
     # Given a note, and a hidden one with the same metadata
     sad = {"mood": "sad"}
-    assert uris(await search(storage, SearchFilters(metadata=sad))) == ["rain"]
+    assert uris(await search(records, SearchFilters(metadata=sad))) == ["rain"]
 
     # When the hidden one is shown again, then both are found
-    await show(storage, notes)
-    assert sorted(uris(await search(storage, SearchFilters(metadata=sad)))) == [
+    await show(records, notes)
+    assert sorted(uris(await search(records, SearchFilters(metadata=sad)))) == [
         "fog",
         "rain",
     ]
@@ -251,16 +252,16 @@ async def test_a_hidden_record_is_not_found_by_its_metadata(
     ],
 )
 async def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
-    storage: StorageAdapter, filters: SearchFilters, found: list[str]
+    records: RecordStore, filters: SearchFilters, found: list[str]
 ) -> None:
     """SPEC-010 / STORY-005: The other filters still apply"""
     # Given records of two plugins and two types
-    await save_record(storage, "note")
-    await save_record(storage, "task", record_type="task")
-    await save_record(storage, "other note", plugin="other")
+    await save_record(records, "note")
+    await save_record(records, "task", record_type="task")
+    await save_record(records, "other note", plugin="other")
 
     # When only some are asked for, then only those are ranked
-    assert sorted(uris(await by_score(storage, filters))) == found
+    assert sorted(uris(await by_score(records, filters))) == found
 
 
 @pytest.mark.parametrize(
@@ -268,8 +269,8 @@ async def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
 )
 @both_ways
 async def test_a_filter_takes_only_plain_field_names(
-    storage: StorageAdapter, search: Search, field: str
+    records: RecordStore, search: Search, field: str
 ) -> None:
     """SPEC-010 / STORY-004: A field name can't be part of a query"""
     with pytest.raises(ValueError, match="Invalid metadata filter key"):
-        await search(storage, SearchFilters(metadata={field: "value"}))
+        await search(records, SearchFilters(metadata={field: "value"}))

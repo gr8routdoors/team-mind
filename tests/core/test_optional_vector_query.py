@@ -11,12 +11,12 @@ from tool_calls import ask
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import Storage, StorageAdapter
+from team_mind_mcp.storage import RecordStore, Storage
 
 
 @pytest.fixture
-def retrieval(tenants: Storage, registry: PluginRegistry) -> DocumentRetrievalPlugin:
-    return DocumentRetrievalPlugin(tenants, registry)
+def retrieval(storage: Storage, registry: PluginRegistry) -> DocumentRetrievalPlugin:
+    return DocumentRetrievalPlugin(storage, registry)
 
 
 BY_CLOSENESS = ["match", "other match", "favorite"]
@@ -24,7 +24,7 @@ BY_SCORE = ["favorite", "other match", "match"]
 
 
 @pytest.fixture
-async def records(storage: StorageAdapter) -> None:
+async def records(records: RecordStore) -> None:
     """Records that come in another order by score than by their text."""
     for uri, category, text, score in [
         ("other match", "news", "The match was a draw!", 1.0),
@@ -32,7 +32,7 @@ async def records(storage: StorageAdapter) -> None:
         ("match", "sports", "The match was a draw.", 0.0),
     ]:
         await save_record(
-            storage,
+            records,
             uri,
             {"category": category},
             near=embed_text(text),

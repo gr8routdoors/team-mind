@@ -15,7 +15,7 @@ from team_mind_mcp.file_uris import (
 )
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.sources import sources_at
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 @pytest.mark.parametrize(
@@ -156,7 +156,7 @@ def test_a_part_is_in_everything_down_to_the_whole_source(
 
 @pytest.mark.usefixtures("markdown")
 async def test_a_declared_type_follows_a_file_to_its_canonical_uri(
-    tmp_path: Path, storage: StorageAdapter, pipeline: IngestionPipeline
+    tmp_path: Path, records: SqliteRecordStore, pipeline: IngestionPipeline
 ) -> None:
     # Given a file whose extension says nothing
     page = tmp_path / "my notes.data"
@@ -169,5 +169,5 @@ async def test_a_declared_type_follows_a_file_to_its_canonical_uri(
     )
 
     # Then the type still leads it to the Markdown plugin, under its own address
-    [document] = read_records(storage, "markdown_source")
+    [document] = read_records(records, "markdown_source")
     assert (document.uri, document.media_type) == (uri, "text/markdown")

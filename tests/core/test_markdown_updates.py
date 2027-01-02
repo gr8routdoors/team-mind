@@ -27,10 +27,10 @@ from team_mind_mcp.storage import (
     Revision,
     SavedSource,
     SourceDraft,
-    StorageAdapter,
 )
 from team_mind_mcp.storage.sqlite import writes
 from team_mind_mcp.storage.sqlite.data_file import DataFile
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 NOTE = "note://1"
@@ -38,9 +38,9 @@ NOTE = "note://1"
 pytestmark = pytest.mark.usefixtures("markdown")
 
 
-def read_chunks(storage: StorageAdapter) -> list[str]:
+def read_chunks(records: SqliteRecordStore) -> list[str]:
     """The text of every stored chunk, oldest first."""
-    chunks = read_records(storage, "markdown_chunk")
+    chunks = read_records(records, "markdown_chunk")
     return [chunk.metadata["chunk"] for chunk in chunks]
 
 
@@ -63,33 +63,33 @@ def while_embedding(
 
 
 async def test_a_chunk_keeps_its_feedback_in_a_new_version(
-    storage: StorageAdapter, pipeline: IngestionPipeline
+    records: SqliteRecordStore, pipeline: IngestionPipeline
 ) -> None:
     # Given a text of which only the second paragraph is rated
     await ingest(pipeline, sent={NOTE: "One.\n\nTwo."})
-    _, rated = read_records(storage, "markdown_chunk")
-    await rate(storage, rated.id, 3, reason="clear")
-    rating = read_weight(storage, rated.id)
+    _, rated = read_records(records, "markdown_chunk")
+    await rate(records, rated.id, 3, reason="clear")
+    rating = read_weight(records, rated.id)
 
     # When a paragraph is added above it
     await ingest(pipeline, sent={NOTE: "New.\n\nOne.\n\nTwo."})
 
     # Then that paragraph has the rating, and no other one does
-    chunks = read_records(storage, "markdown_chunk")
+    chunks = read_records(records, "markdown_chunk")
     scores = {
-        chunk.metadata["chunk"]: read_weight(storage, chunk.id).usage_score
+        chunk.metadata["chunk"]: read_weight(records, chunk.id).usage_score
         for chunk in chunks
     }
     assert scores == {"New.": 0, "One.": 0, "Two.": rating.usage_score}
-    assert read_weight(storage, chunks[-1].id).signal_count == 1
+    assert read_weight(records, chunks[-1].id).signal_count == 1
 
     # And the reason for it is about the new record
-    [entry] = await storage.feedback_at([NOTE], limit=5)
+    [entry] = await records.feedback_at([NOTE], limit=5)
     assert (entry.record_id, entry.reason) == (chunks[-1].id, "clear")
 
 
 async def test_a_newer_text_waits_for_the_older_one(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -108,7 +108,7 @@ async def test_a_newer_text_waits_for_the_older_one(
     await asyncio.gather(*newer)
 
     # Then the newer one is stored last
-    assert read_chunks(storage) == ["Newer."]
+    assert read_chunks(records) == ["Newer."]
 
 
 # --- Storing fails ---
@@ -131,7 +131,7 @@ def fail_at(monkeypatch: pytest.MonkeyPatch, uri: str, failure: BaseException) -
 
 
 async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     page: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -151,15 +151,15 @@ async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     # Then the failure is named, the old version is whole, and the new page is stored
     assert outcome.failures == {uri: "it could not be stored: disk is full"}
     assert outcome.stored_uris == [new_uri]
-    assert read_chunks(storage) == ["Old.", "New."]
+    assert read_chunks(records) == ["Old.", "New."]
 
     # And when they are ingested without the failure, then both are stored once
     await ingest(pipeline, uri, new_uri)
-    assert read_chunks(storage) == ["New.", "One.", "Two."]
+    assert read_chunks(records) == ["New.", "One.", "Two."]
 
 
 async def test_an_interruption_leaves_the_old_version(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     page: Path,
@@ -172,22 +172,22 @@ async def test_an_interruption_leaves_the_old_version(
 
     # When someone stops the program at the second chunk. The plugin is called
     # directly, since an interruption of a pipeline would also stop the test.
-    bundle = IngestionBundle(uris=[uri], records=storage)
+    bundle = IngestionBundle(uris=[uri], records=records)
     with monkeypatch.context() as stop:
         fail_at(stop, f"{uri}#chunk-1", KeyboardInterrupt())
         with pytest.raises(KeyboardInterrupt):
             await markdown.process_bundle(bundle)
 
     # Then the old version is whole
-    assert read_chunks(storage) == ["Old."]
+    assert read_chunks(records) == ["Old."]
 
     # And when the page is ingested later, then the new one is
     await ingest(pipeline, uri)
-    assert read_chunks(storage) == ["One.", "Two."]
+    assert read_chunks(records) == ["One.", "Two."]
 
 
 async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     monkeypatch: pytest.MonkeyPatch,
@@ -202,48 +202,48 @@ async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
 
     # Then the sender hears of it, and the old text and its chunk still agree
     assert outcome.failures == {NOTE: "it could not be stored: disk is full"}
-    assert read_chunks(storage) == ["Old."]
-    assert await storage.sent_texts_at(NOTE) == {markdown.name: "Old."}
+    assert read_chunks(records) == ["Old."]
+    assert await records.sent_texts_at(NOTE) == {markdown.name: "Old."}
 
 
 # --- Another program stores the same source ---
 
 
 @pytest.fixture
-async def other_tenants(tenants: SqliteStorage) -> AsyncIterator[SqliteStorage]:
-    """The same databases as in ``tenants``, as another program has them open."""
-    same_folder = SqliteStorage(tenants.folder)
+async def other_storage(storage: SqliteStorage) -> AsyncIterator[SqliteStorage]:
+    """The same databases as in ``storage``, as another program has them open."""
+    same_folder = SqliteStorage(storage.folder)
     await same_folder.open()
     yield same_folder
     await same_folder.close()
 
 
 @pytest.fixture
-def other_program(other_tenants: SqliteStorage) -> IngestionPipeline:
+def other_program(other_storage: SqliteStorage) -> IngestionPipeline:
     """The pipeline of that program, with a Markdown plugin of its own."""
     registry = PluginRegistry()
-    registry.register(MarkdownPlugin(other_tenants), semantic_types=["*"])
-    return IngestionPipeline(registry, storage=other_tenants)
+    registry.register(MarkdownPlugin(other_storage), semantic_types=["*"])
+    return IngestionPipeline(registry, storage=other_storage)
 
 
 async def test_a_text_that_another_program_stores_first_is_stored_once(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
-    other_tenants: SqliteStorage,
+    other_storage: SqliteStorage,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given another program that stores the same text just before this one does
-    replace_source = StorageAdapter.replace_source
+    replace_source = SqliteRecordStore.replace_source
     its_records: list[int] = []
 
     async def replace_too_late(
-        records: StorageAdapter, source: SourceDraft, *, replacing: Revision
+        records: SqliteRecordStore, source: SourceDraft, *, replacing: Revision
     ) -> SavedSource:
-        monkeypatch.setattr(StorageAdapter, "replace_source", replace_source)
+        monkeypatch.setattr(SqliteRecordStore, "replace_source", replace_source)
         its_records.append(
             await save_parent(
-                await other_tenants.records_of("default"),
+                await other_storage.records_of("default"),
                 NOTE,
                 plugin=markdown.name,
                 record_type="markdown_source",
@@ -253,18 +253,18 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
         )
         return await replace_source(records, source, replacing=replacing)
 
-    monkeypatch.setattr(StorageAdapter, "replace_source", replace_too_late)
+    monkeypatch.setattr(SqliteRecordStore, "replace_source", replace_too_late)
 
     # When it is ingested
     outcome = await ingest(pipeline, sent={NOTE: "Same."})
 
     # Then the other program's record is the only one
     assert outcome.unchanged_uris == [NOTE]
-    assert [record.id for record in read_records(storage)] == its_records
+    assert [record.id for record in read_records(records)] == its_records
 
 
 async def test_a_text_that_was_sent_in_goes_on_top_of_another_programs(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     other_program: IngestionPipeline,
@@ -273,8 +273,8 @@ async def test_a_text_that_was_sent_in_goes_on_top_of_another_programs(
     # Given another program that stores another text meanwhile, which is then rated
     async def store_and_rate() -> None:
         await ingest(other_program, sent={NOTE: "One.\n\nTwo."})
-        _, two = read_records(storage, "markdown_chunk")
-        await rate(storage, two.id, 4)
+        _, two = read_records(records, "markdown_chunk")
+        await rate(records, two.id, 4)
 
     while_embedding(monkeypatch, store_and_rate)
 
@@ -283,16 +283,16 @@ async def test_a_text_that_was_sent_in_goes_on_top_of_another_programs(
 
     # Then it is stored in place of the other one, and has the rating
     assert outcome.stored_uris == [NOTE]
-    assert read_chunks(storage) == ["Two.", "Three."]
-    assert await storage.sent_texts_at(NOTE) == {markdown.name: "Two.\n\nThree."}
-    two, three = read_records(storage, "markdown_chunk")
-    assert read_weight(storage, two.id).signal_count == 1
-    assert read_weight(storage, three.id).signal_count == 0
+    assert read_chunks(records) == ["Two.", "Three."]
+    assert await records.sent_texts_at(NOTE) == {markdown.name: "Two.\n\nThree."}
+    two, three = read_records(records, "markdown_chunk")
+    assert read_weight(records, two.id).signal_count == 1
+    assert read_weight(records, three.id).signal_count == 0
 
 
 @pytest.mark.parametrize("sent", [None, "First."], ids=["from a file", "sent in"])
 async def test_a_text_sent_in_during_a_batch_is_kept(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     other_program: IngestionPipeline,
@@ -314,12 +314,12 @@ async def test_a_text_sent_in_during_a_batch_is_kept(
     await ingest(pipeline, sent={uri: sent})
 
     # Then the end of the batch leaves that text in place
-    assert read_chunks(storage) == ["Newer."]
-    assert await storage.sent_texts_at(uri) == {markdown.name: "Newer."}
+    assert read_chunks(records) == ["Newer."]
+    assert await records.sent_texts_at(uri) == {markdown.name: "Newer."}
 
 
 async def test_an_older_version_does_not_replace_a_newer_one(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     other_program: IngestionPipeline,
     page: Path,
@@ -340,12 +340,12 @@ async def test_an_older_version_does_not_replace_a_newer_one(
     outcome = await ingest(pipeline, uri)
 
     # Then the version that was read before the change is not stored over it
-    assert read_chunks(storage) == ["Third."]
+    assert read_chunks(records) == ["Third."]
     assert outcome.failures == {}
 
 
 async def test_a_file_that_others_keep_storing_is_given_up(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     other_program: IngestionPipeline,
     page: Path,
@@ -366,17 +366,17 @@ async def test_a_file_that_others_keep_storing_is_given_up(
 
     # Then it ends, names the file, and leaves the newest text in place
     assert "other programs keep storing it" in outcome.failures[uri]
-    assert read_chunks(storage) == [texts[-1]]
+    assert read_chunks(records) == [texts[-1]]
 
 
 async def test_an_unchanged_text_does_not_wait_for_other_writers(
-    storage: StorageAdapter, pipeline: IngestionPipeline
+    records: SqliteRecordStore, pipeline: IngestionPipeline
 ) -> None:
     # Given a stored text
     await ingest(pipeline, sent={NOTE: "Same."})
 
     # When it is ingested again while another program is writing
-    with another_program_writing(storage):
+    with another_program_writing(records):
         outcome = await ingest(pipeline, sent={NOTE: "Same."})
 
     # Then it is skipped, with nothing to wait for
@@ -384,7 +384,7 @@ async def test_an_unchanged_text_does_not_wait_for_other_writers(
 
 
 async def test_other_work_goes_on_during_a_batch(
-    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
+    records: SqliteRecordStore, pipeline: IngestionPipeline, page: Path
 ) -> None:
     # Given a batch of two files and a sent text, and other work that watches it
     files = [write_file(page.with_name(name), name) for name in ("1.md", "2.md")]
@@ -392,7 +392,7 @@ async def test_other_work_goes_on_during_a_batch(
 
     async def watch() -> None:
         while True:
-            sources = read_records(storage, "markdown_source")
+            sources = read_records(records, "markdown_source")
             texts = {source.uri: source.metadata.get(SENT_TEXT) for source in sources}
             texts_by_time.append(texts)
             await asyncio.sleep(0)

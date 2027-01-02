@@ -30,7 +30,8 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent, RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import Storage, StorageAdapter
+from team_mind_mcp.storage import Storage
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.toolkit import RecordValidationError, write_record
 
 # --- Records ---
@@ -38,7 +39,7 @@ from team_mind_mcp.toolkit import RecordValidationError, write_record
 
 @pytest.mark.usefixtures("markdown")
 async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
-    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
+    records: SqliteRecordStore, pipeline: IngestionPipeline, page: Path
 ) -> None:
     """
     SPEC-001 AC-001: Markdown Semantic Ingestion
@@ -52,11 +53,11 @@ async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
     await ingest(pipeline, uri)
 
     # Then there is a record for the page, which only holds its segments
-    source, *chunks = read_records(storage)
+    source, *chunks = read_records(records)
     assert (source.uri, source.record_type) == (uri, "markdown_source")
     assert source.parent_id is None
     assert source.metadata == {"source_uri": uri, "chunk_count": 2}
-    assert count_parts(storage, source.id) == Parts(documents=1)
+    assert count_parts(records, source.id) == Parts(documents=1)
 
     # And a segment for each paragraph, with its text and nothing else
     assert [(chunk.uri, chunk.metadata) for chunk in chunks] == [
@@ -67,9 +68,9 @@ async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
     # And each segment can be rated, and found by its text
     for chunk in chunks:
         assert (chunk.record_type, chunk.parent_id) == ("markdown_chunk", source.id)
-        assert count_parts(storage, chunk.id) == WHOLE_RECORD
+        assert count_parts(records, chunk.id) == WHOLE_RECORD
         expected = embed_text(chunk.metadata["chunk"])
-        assert read_vector(storage, chunk.id) == pytest.approx(expected, abs=1e-5)
+        assert read_vector(records, chunk.id) == pytest.approx(expected, abs=1e-5)
 
 
 @pytest.mark.parametrize(
@@ -79,7 +80,7 @@ async def test_a_page_is_stored_with_a_segment_for_each_paragraph(
 )
 @pytest.mark.usefixtures("markdown")
 async def test_every_kind_of_blank_line_separates_paragraphs(
-    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path, blank_line: str
+    records: SqliteRecordStore, pipeline: IngestionPipeline, page: Path, blank_line: str
 ) -> None:
     # Given a page with such blank lines
     uri = write_file(page, f"One,\nstill one.{blank_line}Two.{blank_line}")
@@ -88,14 +89,14 @@ async def test_every_kind_of_blank_line_separates_paragraphs(
     await ingest(pipeline, uri)
 
     # Then each paragraph is a chunk
-    chunks = read_records(storage, "markdown_chunk")
+    chunks = read_records(records, "markdown_chunk")
     texts = [chunk.metadata["chunk"] for chunk in chunks]
     assert texts == ["One,\nstill one.", "Two."]
 
 
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone(
-    storage: StorageAdapter, pipeline: IngestionPipeline, tmp_path: Path
+    records: SqliteRecordStore, pipeline: IngestionPipeline, tmp_path: Path
 ) -> None:
     """
     SPEC-001 AC-003: Skips Non-Markdown Resources
@@ -113,8 +114,8 @@ async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone
     outcome = await ingest(pipeline, page, text, table, image)
 
     # Then the first two are stored with their media types
-    records = read_records(storage)
-    assert [(record.uri, record.media_type) for record in records] == [
+    stored = read_records(records)
+    assert [(record.uri, record.media_type) for record in stored] == [
         (page, "text/markdown"),
         (f"{page}#chunk-0", "text/markdown"),
         (text, "text/plain"),
@@ -135,7 +136,7 @@ async def test_markdown_and_plain_text_are_stored_and_other_files_are_left_alone
     ids=["none", "one", "two"],
 )
 async def test_records_and_events_have_the_semantic_types_of_the_page(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     page: Path,
@@ -152,7 +153,7 @@ async def test_records_and_events_have_the_semantic_types_of_the_page(
     outcome = await pipeline.ingest([uri], semantic_types=semantic_types)
 
     # Then both of its records have them
-    source, chunk = read_records(storage)
+    source, chunk = read_records(records)
     assert (source.semantic_type, chunk.semantic_type) == (stored, stored)
 
     # And so does the event for each of the two
@@ -172,7 +173,7 @@ async def test_records_and_events_have_the_semantic_types_of_the_page(
 
 
 async def test_a_chunk_has_to_be_a_text(
-    storage: StorageAdapter, markdown: MarkdownPlugin
+    records: SqliteRecordStore, markdown: MarkdownPlugin
 ) -> None:
     """
     SPEC-012 AC-003: Markdown writes go through validation
@@ -182,13 +183,13 @@ async def test_a_chunk_has_to_be_a_text(
 
     # When one without a text is written, then it is refused
     with pytest.raises(RecordValidationError, match="chunk: 123 is not of type"):
-        await write_record(storage, chunk.name, {"chunk": 123}, "note://1", spec=chunk)
-    assert count_parts(storage) == NOTHING
+        await write_record(records, chunk.name, {"chunk": 123}, "note://1", spec=chunk)
+    assert count_parts(records) == NOTHING
 
 
 @pytest.mark.parametrize("record_type", ["markdown_source", "markdown_chunk"])
 async def test_the_plugin_stores_nothing_that_its_schemas_refuse(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     page: Path,
@@ -210,7 +211,7 @@ async def test_the_plugin_stores_nothing_that_its_schemas_refuse(
     # Then it is refused, and nothing of it is stored
     reason = outcome.failures[page.as_uri()]
     assert f"'{record_type}' failed validation: 'missing' is a required" in reason
-    assert count_parts(storage) == NOTHING
+    assert count_parts(records) == NOTHING
 
 
 # --- Reliability ---
@@ -243,10 +244,10 @@ class CertainMarkdown(MarkdownPlugin):
     ],
 )
 async def test_a_chunk_starts_with_the_reliability_of_its_page(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
-    tenants: Storage,
+    storage: Storage,
     page: Path,
     plugin_type: type[MarkdownPlugin],
     hint: float | None,
@@ -264,15 +265,15 @@ async def test_a_chunk_starts_with_the_reliability_of_its_page(
     AC-002: Plugin Declares Default
     """
     # Given a plugin, and a page with two paragraphs
-    registry.register(plugin_type(tenants), semantic_types=["*"])
+    registry.register(plugin_type(storage), semantic_types=["*"])
     uri = write_file(page, "One.\n\nTwo.")
 
     # When the page is ingested with or without a reliability
     await pipeline.ingest([uri], reliability_hint=hint)
 
     # Then both chunks have the score
-    chunks = read_records(storage, "markdown_chunk")
-    scores = [read_weight(storage, chunk.id).usage_score for chunk in chunks]
+    chunks = read_records(records, "markdown_chunk")
+    scores = [read_weight(records, chunk.id).usage_score for chunk in chunks]
     assert scores == [score, score]
 
 

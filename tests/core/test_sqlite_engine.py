@@ -15,8 +15,9 @@ from typing import Any
 import pytest
 from stored import find_uris, keep_text, open_file, read_records, run_sql, save_record
 
-from team_mind_mcp.storage import RecordKey, StorageAdapter
+from team_mind_mcp.storage import RecordKey, RecordStore
 from team_mind_mcp.storage.sqlite.data_file import DataFile
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 @pytest.fixture
@@ -42,9 +43,9 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def file(storage: StorageAdapter) -> Iterator[DataFile]:
+def file(records: SqliteRecordStore) -> Iterator[DataFile]:
     """The file of the storage, opened once more to write to it in steps."""
-    with closing(DataFile(storage.path)) as file:
+    with closing(DataFile(records.path)) as file:
         file.open()
         yield file
 
@@ -61,9 +62,9 @@ def uris_seen_by(program: sqlite3.Connection) -> list[str]:
 
 
 @pytest.fixture
-def other_program(storage: StorageAdapter) -> Iterator[sqlite3.Connection]:
+def other_program(records: SqliteRecordStore) -> Iterator[sqlite3.Connection]:
     """Another program's connection to the same database. It never waits."""
-    with closing(sqlite3.connect(storage.path, timeout=0)) as connection:
+    with closing(sqlite3.connect(records.path, timeout=0)) as connection:
         connection.isolation_level = None
         yield connection
 
@@ -141,28 +142,28 @@ def test_others_can_read_during_a_large_step(
 
 @pytest.mark.usefixtures("no_waiting")
 async def test_a_source_with_no_sent_text_needs_no_turn_to_write(
-    storage: StorageAdapter, other_program: sqlite3.Connection
+    records: RecordStore, other_program: sqlite3.Connection
 ) -> None:
     # Given a stored source, and another program that is writing
-    await save_record(storage, "note://1")
+    await save_record(records, "note://1")
     other_program.execute("BEGIN IMMEDIATE")
     with pytest.raises(sqlite3.OperationalError, match="locked"):
-        await save_record(storage, "note://2")
+        await save_record(records, "note://2")
 
     # When the pipeline drops the text that might have been sent in for the source
     # Then there is nothing to drop, so nothing to wait for
-    await keep_text(storage, "note://1", "notes", None)
+    await keep_text(records, "note://1", "notes", None)
 
 
 @pytest.mark.usefixtures("no_waiting")
 async def test_a_database_opens_while_another_program_writes(
-    storage: StorageAdapter, other_program: sqlite3.Connection
+    records: SqliteRecordStore, other_program: sqlite3.Connection
 ) -> None:
     # Given a database without records, and a program that is writing to it
     other_program.execute("BEGIN IMMEDIATE")
 
     # When it is opened once more, then it doesn't have to wait for that program
-    with open_file(storage.path) as opened:
+    with open_file(records.path) as opened:
         assert await opened.has_outdated_vectors() is False
 
 
@@ -193,30 +194,30 @@ def test_a_step_that_fails_leaves_nothing(
 
 
 async def test_a_deletion_that_fails_halfway_deletes_nothing(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
 ) -> None:
     # Given a record that can't be deleted, which is found out after its vector
-    await save_record(storage)
+    await save_record(records)
     run_sql(
-        storage,
+        records,
         "CREATE TRIGGER full_disk BEFORE DELETE ON documents "
         "BEGIN SELECT RAISE(FAIL, 'disk is full'); END",
     )
 
     # When it is to be deleted, then that fails
     with pytest.raises(sqlite3.Error, match="disk is full"):
-        await storage.delete(RecordKey("note://1", "notes", "note"))
+        await records.delete(RecordKey("note://1", "notes", "note"))
 
     # And it is still there, with its vector
-    assert await find_uris(storage) == ["note://1"]
+    assert await find_uris(records) == ["note://1"]
 
 
 async def test_the_storage_goes_on_after_sqlite_undid_a_step_by_itself(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
 ) -> None:
     # Given a disk that is full once a certain record is saved
     run_sql(
-        storage,
+        records,
         "CREATE TRIGGER full_disk AFTER INSERT ON documents "
         "WHEN NEW.uri = 'note://too-large' "
         "BEGIN SELECT RAISE(ROLLBACK, 'disk is full'); END",
@@ -224,11 +225,11 @@ async def test_the_storage_goes_on_after_sqlite_undid_a_step_by_itself(
 
     # When that record is saved, then the error tells of it
     with pytest.raises(sqlite3.Error, match="disk is full"):
-        await save_record(storage, "note://too-large")
+        await save_record(records, "note://too-large")
 
     # And another record is stored as usual
-    await save_record(storage, "note://later")
-    assert [record.uri for record in read_records(storage)] == ["note://later"]
+    await save_record(records, "note://later")
+    assert [record.uri for record in read_records(records)] == ["note://later"]
 
 
 # --- Giving other programs a turn ---
@@ -247,14 +248,14 @@ def work_hard() -> None:
 
 
 async def test_another_program_can_write_during_a_large_batch(
-    storage: StorageAdapter, file: DataFile
+    records: SqliteRecordStore, file: DataFile
 ) -> None:
-    await save_record(storage, "note://old")
+    await save_record(records, "note://old")
     with ThreadPoolExecutor() as elsewhere:
         # Given another program that wants to write while a batch goes on
         with file.transaction():
             change = "UPDATE documents SET plugin = 'other' WHERE uri = 'note://old'"
-            writing = elsewhere.submit(run_sql, storage, change)
+            writing = elsewhere.submit(run_sql, records, change)
             add(file, "note://new")
             work_hard()
             assert not writing.done()
@@ -266,7 +267,7 @@ async def test_another_program_can_write_during_a_large_batch(
 
         # Then the other program got its turn before the batch was done
         assert writing.done()
-    assert read_records(storage)[0].plugin == "other"
+    assert read_records(records)[0].plugin == "other"
 
 
 async def test_a_batch_that_writes_little_is_not_slowed_down(file: DataFile) -> None:

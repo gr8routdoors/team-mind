@@ -17,7 +17,7 @@ from team_mind_mcp import cli
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 stated_or_not = pytest.mark.parametrize(
@@ -59,7 +59,7 @@ async def test_the_pipeline_hands_on_the_reliability(
 @stated_or_not
 async def test_the_tool_hands_on_the_reliability(
     registry: PluginRegistry,
-    tenants: SqliteStorage,
+    storage: SqliteStorage,
     processor: StandInProcessor,
     page: Path,
     options: dict[str, Any],
@@ -70,7 +70,7 @@ async def test_the_tool_hands_on_the_reliability(
     AC-004: No Hint Means None
     """
     # Given the ingestion tool, which offers the option
-    plugin = IngestionPlugin(registry, storage=tenants)
+    plugin = IngestionPlugin(registry, storage=storage)
     [schema] = [
         tool.inputSchema
         for tool in plugin.get_tools()
@@ -92,20 +92,20 @@ async def test_the_tool_hands_on_the_reliability(
 )
 def test_the_command_line_hands_on_the_reliability(
     monkeypatch: pytest.MonkeyPatch,
-    tenants: SqliteStorage,
-    storage: StorageAdapter,
+    storage: SqliteStorage,
+    records: SqliteRecordStore,
     page: Path,
     options: list[str],
     score: float,
 ) -> None:
     """AC-003: CLI Accepts Flag"""
     # Given a command to ingest a page
-    command = ["team-mind-mcp", "--db-path", tenants.folder, "ingest", str(page)]
+    command = ["team-mind-mcp", "--db-path", storage.folder, "ingest", str(page)]
     monkeypatch.setattr("sys.argv", [*command, *options])
 
     # When it is run
     assert cli.main() == 0
 
     # Then the reliability is the score that the page's text starts with
-    [chunk] = read_records(storage, "markdown_chunk")
-    assert read_weight(storage, chunk.id).usage_score == score
+    [chunk] = read_records(records, "markdown_chunk")
+    assert read_weight(records, chunk.id).usage_score == score

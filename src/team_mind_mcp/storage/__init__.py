@@ -1,4 +1,4 @@
-"""What Team Mind stores, and the SQLite store that keeps it."""
+"""What Team Mind stores, and the interfaces of the store that keeps it."""
 
 from team_mind_mcp.storage.errors import SourceChangedError, TenantNotFoundError
 from team_mind_mcp.storage.interface import RecordStore, Storage
@@ -34,7 +34,6 @@ from team_mind_mcp.storage.records import (
     Tenant,
     Vector,
 )
-from team_mind_mcp.storage.sqlite.adapter import StorageAdapter
 from team_mind_mcp.storage.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.storage.wrapper import RecordStoreWrapper
 
@@ -68,7 +67,6 @@ __all__ = [
     "SourceChangedError",
     "SourceDraft",
     "Storage",
-    "StorageAdapter",
     "StoredRecord",
     "StoredSegment",
     "StoredSource",

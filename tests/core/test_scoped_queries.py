@@ -5,11 +5,12 @@ SPEC-002 / STORY-003: Scoped Storage Queries
 import pytest
 from stored import find_uris, save_record, vector
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordStore
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 @pytest.fixture
-async def scattered(storage: StorageAdapter) -> StorageAdapter:
+async def scattered(records: SqliteRecordStore) -> SqliteRecordStore:
     """Six records of three plugins, each further from ``vector(0.0)``."""
     for distance, (uri, plugin, record_type) in enumerate(
         [
@@ -22,13 +23,13 @@ async def scattered(storage: StorageAdapter) -> StorageAdapter:
         ]
     ):
         await save_record(
-            storage,
+            records,
             uri,
             near=vector(float(distance)),
             plugin=plugin,
             record_type=record_type,
         )
-    return storage
+    return records
 
 
 @pytest.mark.parametrize(
@@ -60,7 +61,7 @@ async def scattered(storage: StorageAdapter) -> StorageAdapter:
     ],
 )
 async def test_a_search_keeps_to_the_plugins_and_types_it_names(
-    scattered: StorageAdapter,
+    scattered: RecordStore,
     plugins: list[str] | None,
     record_types: list[str] | None,
     found: list[str],
@@ -84,7 +85,7 @@ async def test_a_search_keeps_to_the_plugins_and_types_it_names(
 
 
 async def test_the_limit_counts_only_what_the_filter_lets_through(
-    scattered: StorageAdapter,
+    scattered: RecordStore,
 ) -> None:
     """
     AC-008: Filters with a KNN Limit
