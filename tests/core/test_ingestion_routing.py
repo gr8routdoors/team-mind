@@ -1,7 +1,7 @@
 """
 SPEC-010 / STORY-003: Ingestion Pipeline Routing
 
-An ingestion is for one tenant, and everything it stores goes into that one's storage.
+An ingestion is for one tenant, and everything it stores goes to that one's records.
 """
 
 from pathlib import Path
@@ -25,7 +25,7 @@ from team_mind_mcp.storage.sqlite.store import SqliteStorage
         pytest.param({"tenant_id": "new"}, "new", id="one that is created"),
     ],
 )
-async def test_a_processor_gets_the_storage_of_the_tenant(
+async def test_a_processor_gets_the_records_of_the_tenant(
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     storage: SqliteStorage,
@@ -41,7 +41,7 @@ async def test_a_processor_gets_the_storage_of_the_tenant(
     # When a page is ingested for a tenant
     await pipeline.ingest([page.as_uri()], **options)
 
-    # Then the processor is given that tenant and its storage
+    # Then the processor is given that tenant and its records
     [received] = processor.received
     assert received.tenant_id == tenant_id
     saved = await save_record(received.records, "note://1")

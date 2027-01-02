@@ -24,7 +24,7 @@ BY_SCORE = ["favorite", "other match", "match"]
 
 
 @pytest.fixture
-async def records(records: RecordStore) -> None:
+async def ranked(records: RecordStore) -> None:
     """Records that come in another order by score than by their text."""
     for uri, category, text, score in [
         ("other match", "news", "The match was a draw!", 1.0),
@@ -40,7 +40,7 @@ async def records(records: RecordStore) -> None:
         )
 
 
-@pytest.mark.usefixtures("records")
+@pytest.mark.usefixtures("ranked")
 @pytest.mark.parametrize(
     ("options", "found"),
     [
@@ -61,7 +61,7 @@ async def test_the_mode_says_what_records_are_ranked_by(
     assert [record["uri"] for record in results] == found
 
 
-@pytest.mark.usefixtures("records")
+@pytest.mark.usefixtures("ranked")
 async def test_a_ranking_by_score_needs_no_text(
     retrieval: DocumentRetrievalPlugin,
 ) -> None:
@@ -69,7 +69,7 @@ async def test_a_ranking_by_score_needs_no_text(
     assert [record["uri"] for record in results] == BY_SCORE
 
 
-@pytest.mark.usefixtures("records")
+@pytest.mark.usefixtures("ranked")
 @pytest.mark.parametrize(
     ("options", "found"),
     [

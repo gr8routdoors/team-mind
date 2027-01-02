@@ -44,7 +44,7 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def file(records: SqliteRecordStore) -> Iterator[DataFile]:
-    """The file of the storage, opened once more to write to it in steps."""
+    """The file with the records, opened once more to write to it in steps."""
     with closing(DataFile(records.path)) as file:
         file.open()
         yield file
@@ -212,7 +212,7 @@ async def test_a_deletion_that_fails_halfway_deletes_nothing(
     assert await find_uris(records) == ["note://1"]
 
 
-async def test_the_storage_goes_on_after_sqlite_undid_a_step_by_itself(
+async def test_saving_goes_on_after_sqlite_undid_a_step_by_itself(
     records: SqliteRecordStore,
 ) -> None:
     # Given a disk that is full once a certain record is saved

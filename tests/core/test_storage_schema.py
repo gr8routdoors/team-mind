@@ -119,8 +119,8 @@ def test_a_new_database_has_its_indexes(records: SqliteRecordStore) -> None:
 
 
 @pytest.fixture
-def old_storage(tmp_path: Path) -> SqliteRecordStore:
-    """A storage that isn't open yet. SQL that runs on it makes an older file."""
+def old_records(tmp_path: Path) -> SqliteRecordStore:
+    """Records whose file isn't there yet. SQL that runs on them makes an older one."""
     path = str(tmp_path / "old.sqlite")
     return SqliteRecordStore(path, lambda: DataFile(path))
 
@@ -155,7 +155,7 @@ def old_storage(tmp_path: Path) -> SqliteRecordStore:
     ],
 )
 def test_an_older_database_is_brought_up_to_date(
-    old_storage: SqliteRecordStore,
+    old_records: SqliteRecordStore,
     records: SqliteRecordStore,
     columns: list[str],
     indexes: dict[str, str],
@@ -171,12 +171,12 @@ def test_an_older_database_is_brought_up_to_date(
     # Given a database with a record, from before there were weights
     first_columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT", "uri TEXT NOT NULL"]
     definition = ", ".join([*first_columns, "metadata JSON", *columns])
-    run_sql(old_storage, f"CREATE TABLE documents ({definition})")
+    run_sql(old_records, f"CREATE TABLE documents ({definition})")
     for name, indexed in indexes.items():
-        run_sql(old_storage, f"CREATE INDEX {name} ON documents({indexed})")
+        run_sql(old_records, f"CREATE INDEX {name} ON documents({indexed})")
     row = {"uri": "note://1", "metadata": '{"title": "A"}', **stored}
     run_sql(
-        old_storage,
+        old_records,
         f"INSERT INTO documents ({', '.join(row)}) "
         f"VALUES ({', '.join('?' for _ in row)})",
         *row.values(),
@@ -184,17 +184,17 @@ def test_an_older_database_is_brought_up_to_date(
 
     # When it is opened, twice
     for _ in range(2):
-        with open_file(old_storage.path):
+        with open_file(old_records.path):
             pass
 
     # Then it has the same tables and indexes as a new one
     for table in ("documents", "doc_weights", "feedback_log"):
-        assert read_columns(old_storage, table) == read_columns(records, table)
-    assert read_indexes(old_storage) == read_indexes(records)
+        assert read_columns(old_records, table) == read_columns(records, table)
+    assert read_indexes(old_records) == read_indexes(records)
 
     # And the record is still there, without a weight
     plugin, record_type = stored.values() or ("", "")
-    assert read_records(old_storage) == [
+    assert read_records(old_records) == [
         StoredRecord(
             id=1,
             uri="note://1",
@@ -208,7 +208,7 @@ def test_an_older_database_is_brought_up_to_date(
             metadata={"title": "A"},
         )
     ]
-    assert count_parts(old_storage) == Parts(documents=1)
+    assert count_parts(old_records) == Parts(documents=1)
 
 
 async def test_an_older_database_gets_a_log_and_a_count_of_ratings(

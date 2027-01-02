@@ -63,13 +63,13 @@ async def test_every_record_of_every_tenant_gets_a_new_vector(
     monkeypatch.setattr("team_mind_mcp.reindex._TEXTS_AT_A_TIME", 2)
     monkeypatch.setattr("team_mind_mcp.storage.sqlite.records._RECORDS_AT_A_TIME", 3)
     await storage.create_tenant("second")
-    storages = [await storage.records_of(tenant) for tenant in ("default", "second")]
+    all_records = [await storage.records_of(tenant) for tenant in ("default", "second")]
     saved = [
         (records, number, await save_old_fact(records, number))
-        for records in storages
+        for records in all_records
         for number in range(5)
     ]
-    for records in storages:
+    for records in all_records:
         await mark_outdated(records)
 
     # When the index is rebuilt
