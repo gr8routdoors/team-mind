@@ -3,7 +3,7 @@
 import pytest
 from stored import hide, rate, run_sql, save_parent, save_record
 
-from team_mind_mcp.revisions import match_pieces
+from team_mind_mcp.revisions import Piece, match_pieces
 from team_mind_mcp.storage import RecordFeedback, SegmentFeedback, StorageAdapter
 
 KEYS = "Rotate the signing keys every quarter."
@@ -11,6 +11,11 @@ LUNCH = "The office lunch is on Friday."
 
 
 # --- Which piece is which ---
+
+
+def texts(pieces: list[str]) -> list[Piece]:
+    """Pieces that are all of one kind."""
+    return [Piece("text", each) for each in pieces]
 
 
 @pytest.mark.parametrize(
@@ -67,7 +72,7 @@ def test_pieces_are_found_again(
 ) -> None:
     # Given the pieces of a text and those of its new version
     # When they are matched, then each new piece gets the old one that it was
-    assert match_pieces(old, new) == matches
+    assert match_pieces(texts(old), texts(new)) == matches
 
 
 @pytest.fixture
@@ -81,7 +86,7 @@ def test_an_edited_piece_of_a_long_text_is_found(long_text: list[str]) -> None:
     new = [text.replace("details", "background") for text in reversed(long_text)]
 
     # When they are matched, then each is found by the word that is its own
-    assert match_pieces(long_text, new) == list(reversed(range(500)))
+    assert match_pieces(texts(long_text), texts(new)) == list(reversed(range(500)))
 
 
 def test_words_that_are_everywhere_do_not_tell_which_piece_it_was(
@@ -91,7 +96,36 @@ def test_words_that_are_everywhere_do_not_tell_which_piece_it_was(
     new = ["See the section about it for the details."]
 
     # When they are matched, then that one is new
-    assert match_pieces(long_text, new) == [None]
+    assert match_pieces(texts(long_text), texts(new)) == [None]
+
+
+def test_a_piece_of_another_kind_is_another_piece() -> None:
+    # Given a heading and an item with the same text
+    old = [Piece("heading", KEYS), Piece("item", KEYS)]
+
+    # When only the item is left, or an edit of it
+    same = [Piece("item", KEYS)]
+    edited = [Piece("item", "Rotate the signing keys every month.")]
+
+    # Then it is found as the item that it was, and the heading is gone
+    assert match_pieces(old, same) == [1]
+    assert match_pieces(old, edited) == [1]
+    assert match_pieces(old[:1], same) == [None]
+    assert match_pieces(old[:1], edited) == [None]
+
+
+def test_a_piece_of_data_is_found_only_as_it_was() -> None:
+    # Given two pieces that share what their fields are called
+    old = [
+        Piece("task", '{"done": false, "title": "water"}', is_text=False),
+        Piece("task", '{"done": false, "title": "sweep"}', is_text=False),
+    ]
+
+    # When the first gives way to another one, and the second moves up
+    new = [old[1], old[0]._replace(text='{"done": false, "title": "taxes"}')]
+
+    # Then that other one is new
+    assert match_pieces(old, new) == [1, None]
 
 
 # --- The feedback on a piece ---

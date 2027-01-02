@@ -146,7 +146,7 @@ class SegmentDraft:
 2. Take the text that was sent in, or read it.
 3. Stop if the same text was stored by the same plugin version. Nothing is embedded in that case.
 4. Parse, check the payloads and embed the segments.
-5. Find each old segment in the new version with `match_pieces`, by the text that it is found by, or by its whole payload if it has no such text.
+5. Find each old segment in the new version of the same record type with `match_pieces`, by the text that it is found by. One without such a text is found only if its whole payload is the same.
 6. Call `replace_source`. If the source has changed meanwhile, a text that was sent in is the newest, and is tried again from step 1 with the vectors that it has. A text from the source is read again, after the other URIs, at most five times.
 
 An error costs only its own URI, and is noted in `bundle.failures` in the words used today. The function returns what it stored, and makes the plugin's events from it: one for each record type that the plugin declares, also for a type that has no records any more.

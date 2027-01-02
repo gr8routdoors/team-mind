@@ -5,6 +5,8 @@ What a plugin gets from ``store_sources`` whatever its sources look like. How a 
 version replaces the old one is tested with the Markdown plugin, which uses it too.
 """
 
+from collections.abc import Sequence
+
 import pytest
 from ingesting import ingest
 from stored import hide, rate, read_records, read_weight
@@ -21,6 +23,7 @@ from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.source_records import (
     ParsedSegment,
     ParsedSource,
+    ReadSource,
     StoredSources,
     store_sources,
 )
@@ -56,6 +59,9 @@ def text_type(name: str, *, embed_source: list[str] | None = None) -> RecordType
 class ListPlugin(IngestProcessor):
     """Stores lists, of which only the items can be searched."""
 
+    def __init__(self, read: ReadSource = refuse_to_read) -> None:
+        self._read = read
+
     @property
     def name(self) -> str:
         return "lists"
@@ -75,7 +81,7 @@ class ListPlugin(IngestProcessor):
 
     async def store(self, bundle: IngestionBundle) -> StoredSources:
         return await store_sources(
-            bundle, self, document_type="list", read=refuse_to_read, parse=parse_list
+            bundle, self, document_type="list", read=self._read, parse=parse_list
         )
 
 
@@ -131,7 +137,7 @@ async def test_a_type_without_new_records_is_named_too(
 
 
 @pytest.mark.usefixtures("lists")
-async def test_a_segment_without_a_text_to_search_keeps_its_feedback(
+async def test_a_segment_without_a_text_to_search_is_found_by_all_of_it(
     storage: StorageAdapter, pipeline: IngestionPipeline
 ) -> None:
     # Given a list with two headings, which can't be searched, and the second is hidden
@@ -139,15 +145,29 @@ async def test_a_segment_without_a_text_to_search_keeps_its_feedback(
     _, spam = read_records(storage, "heading")
     await hide(storage, spam.id)
 
-    # When an item is added between them
-    await ingest(pipeline, sent={LIST: "# Fruit\napples\n# Spam"})
+    # When an item is added between them, and the first heading is another one
+    await ingest(pipeline, sent={LIST: "# Bread\nspam\n# Spam"})
 
-    # Then that heading is still hidden, and no other one is
+    # Then the second heading is still hidden, and the new one isn't
     hidden = {
         heading.metadata["text"]: read_weight(storage, heading.id).tombstoned
         for heading in read_records(storage, "heading")
     }
-    assert hidden == {"# Fruit": False, "# Spam": True}
+    assert hidden == {"# Bread": False, "# Spam": True}
+
+    # When that heading gives way to another one
+    await ingest(pipeline, sent={LIST: "# Bread\nspam\n# Ham"})
+
+    # Then nothing is hidden any more
+    assert not any(
+        read_weight(storage, record.id).tombstoned
+        for name in ("heading", "item")
+        for record in read_records(storage, name)
+    )
+
+
+async def too_late(_texts: Sequence[str]) -> list[list[float]]:
+    raise AssertionError("embedding is slow, so what is wrong has to be found before")
 
 
 @pytest.mark.usefixtures("lists")
@@ -174,6 +194,7 @@ async def test_a_source_that_does_not_fit_leaves_the_old_version(
     plugin_type: type[ListPlugin],
     text: str,
     reason: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given a stored list with a rated item
     await ingest(pipeline, sent={LIST: "apples"})
@@ -181,6 +202,7 @@ async def test_a_source_that_does_not_fit_leaves_the_old_version(
     await rate(storage, apples.id, 3)
 
     # When a new version can't be stored as the plugin parsed it
+    monkeypatch.setattr("team_mind_mcp.source_records.embed_in_background", too_late)
     bundle = IngestionBundle(uris=[LIST], contents={LIST: text}, storage=storage)
     stored = await plugin_type().store(bundle)
 
@@ -207,6 +229,29 @@ async def test_a_source_that_cannot_be_read_does_not_stop_the_others(
         LIST: f"it could not be read: {LIST} is out of reach",
     }
     assert stored.uris == [OTHER]
+
+
+async def test_a_source_that_is_stored_by_others_during_the_reading_is_read_again(
+    storage: StorageAdapter,
+) -> None:
+    # Given another program that stores a newer list while this one reads an older one
+    texts = iter(["apples", "apples\npears\nplums"])
+
+    async def read_slowly(uri: str) -> str:
+        text = next(texts)
+        if text == "apples":
+            newer = {uri: "apples\npears"}
+            other = IngestionBundle(uris=[uri], contents=newer, storage=storage)
+            await ListPlugin().store(other)
+        return text
+
+    # When this one stores it
+    bundle = IngestionBundle(uris=[LIST], storage=storage)
+    await ListPlugin(read_slowly).store(bundle)
+
+    # Then it doesn't put the older list back, but what is there by now
+    items = [item.metadata["text"] for item in read_records(storage, "item")]
+    assert items == ["apples", "pears", "plums"]
 
 
 async def test_a_bundle_without_storage_is_refused() -> None:

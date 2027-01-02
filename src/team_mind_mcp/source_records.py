@@ -25,7 +25,7 @@ from team_mind_mcp.plugins import (
     IngestProcessor,
     RecordTypeSpec,
 )
-from team_mind_mcp.revisions import match_pieces
+from team_mind_mcp.revisions import Piece, match_pieces
 from team_mind_mcp.storage import SegmentFeedback, StorageAdapter, StoredVersion
 from team_mind_mcp.storage.errors import SourceChangedError
 from team_mind_mcp.toolkit import (
@@ -133,9 +133,11 @@ async def store_sources(
             "bundle.storage must be set before calling process_bundle; "
             "use IngestionPipeline.ingest() to ensure storage is injected"
         )
-    sources = _Sources(bundle, bundle.storage, processor, document_type, read, parse)
+    writer = _SourceWriter(
+        bundle, bundle.storage, processor, document_type, read, parse
+    )
     async with _turn_for(bundle, processor):
-        return await sources.store()
+        return await writer.store()
 
 
 # The sources that are being stored, by plugin, tenant and URI. A plugin is told apart
@@ -157,8 +159,8 @@ async def _turn_for(
         yield
 
 
-class _Sources:
-    """The sources of one bundle, on their way into the storage."""
+class _SourceWriter:
+    """Stores the sources of one bundle."""
 
     def __init__(
         self,
@@ -368,16 +370,18 @@ class _Sources:
         if not any(segment["feedback"] for segment in old):
             return
         matches = match_pieces(
-            [self._wording(each["record_type"], each["metadata"]) for each in old],
-            [self._wording(segment.record_type, segment.payload) for segment in new],
+            [self._piece_of(each["record_type"], each["metadata"]) for each in old],
+            [self._piece_of(segment.record_type, segment.payload) for segment in new],
         )
         for segment_id, match in zip(new_ids, matches, strict=True):
             feedback = None if match is None else old[match]["feedback"]
             if feedback:
                 self._storage.restore_feedback(segment_id, feedback)
 
-    def _wording(self, record_type: str, payload: JsonObject) -> str:
+    def _piece_of(self, record_type: str, payload: JsonObject) -> Piece:
         """Return what a segment is recognized by: its text, or else all of it."""
         spec = self._specs.get(record_type)
         text = text_to_embed(payload, spec) if spec else None
-        return text or canonical_json(payload)
+        if text is None:
+            return Piece(record_type, canonical_json(payload), is_text=False)
+        return Piece(record_type, text)

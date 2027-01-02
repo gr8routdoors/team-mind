@@ -6,7 +6,8 @@ People rate and hide what a piece says, though, so that has to follow the piece.
 
 import re
 from collections import Counter, defaultdict
-from typing import TypeAlias
+from collections.abc import Sequence
+from typing import NamedTuple, TypeAlias
 
 # The share of their words that two pieces have in common when one is an edit of the
 # other: 1 for the same words, 0 for none.
@@ -21,15 +22,27 @@ _TOO_COMMON = 20
 _WORD = re.compile(r"[^\W\u2e80-\uffff]+|(?=([\u2e80-\uffff]{2}))")
 
 
-# The words of a piece, each with a number that tells its repetitions apart.
-_Words: TypeAlias = frozenset[tuple[str, int]]
+class Piece(NamedTuple):
+    """A piece of a text. Only those of the same kind can be versions of each other.
+
+    ``is_text`` is false for one that holds data and no text to read. An edit of that
+    can't be told from another piece, so it is found again only as it was.
+    """
+
+    kind: str
+    text: str
+    is_text: bool = True
 
 
-def match_pieces(old: list[str], new: list[str]) -> list[int | None]:
+# The words of a piece with its kind, and a number that tells repetitions apart.
+_Word: TypeAlias = tuple[str, str, int]
+
+
+def match_pieces(old: Sequence[Piece], new: Sequence[Piece]) -> list[int | None]:
     """Tell which old piece each new piece was.
 
-    A piece with the same text is found wherever it moved to. An edited one is the
-    old piece that it has the most words in common with, if that is at least half.
+    The same piece is found wherever it moved to. An edited one is the old piece that
+    it has the most words in common with, if that is at least half.
     Each old piece is found once at most, so a piece that was added next to a similar
     one is new. If the similar one was removed, it looks the same as an edit.
 
@@ -42,13 +55,13 @@ def match_pieces(old: list[str], new: list[str]) -> list[int | None]:
     """
     matches: list[int | None] = [None] * len(new)
 
-    # Several pieces can have the same text. They are matched in order.
-    places: dict[str, list[int]] = defaultdict(list)
+    # Several pieces can be the same. They are matched in order.
+    places: dict[Piece, list[int]] = defaultdict(list)
     for index in reversed(range(len(old))):
         places[old[index]].append(index)
-    for index, text in enumerate(new):
-        if places[text]:
-            matches[index] = places[text].pop()
+    for index, piece in enumerate(new):
+        if places[piece]:
+            matches[index] = places[piece].pop()
 
     unmatched_old = {
         index: _words(old[index]) for left in places.values() for index in left
@@ -66,22 +79,26 @@ def match_pieces(old: list[str], new: list[str]) -> list[int | None]:
     return matches
 
 
-def _words(text: str) -> _Words:
-    """The words of a text."""
-    counted = Counter(match[0] or match[1] for match in _WORD.finditer(text))
+def _words(piece: Piece) -> frozenset[_Word]:
+    """Return what a piece has in common with its next version."""
+    if not piece.is_text:
+        return frozenset()
+    counted = Counter(match[0] or match[1] for match in _WORD.finditer(piece.text))
     return frozenset(
-        (word, number) for word, count in counted.items() for number in range(count)
+        (piece.kind, word, number)
+        for word, count in counted.items()
+        for number in range(count)
     )
 
 
 def _similar_pairs(
-    old: dict[int, _Words], new: dict[int, _Words]
+    old: dict[int, frozenset[_Word]], new: dict[int, frozenset[_Word]]
 ) -> list[tuple[float, int, int, int]]:
     """List the pairs that may be the same piece, the most similar one first.
 
     Of equally similar pairs, the one that moved the least comes first.
     """
-    pieces_with: dict[tuple[str, int], list[int]] = defaultdict(list)
+    pieces_with: dict[_Word, list[int]] = defaultdict(list)
     for index, words in old.items():
         for word in words:
             pieces_with[word].append(index)

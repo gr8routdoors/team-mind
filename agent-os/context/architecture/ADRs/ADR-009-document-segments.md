@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-03-29
-**Superseded in part by:** [ADR-011: Structured Ingestion Contracts](ADR-011-structured-ingestion-contracts.md). Segments are now written with `write_record`, not `save_payload`, and a parent's payload is checked with `validate_record` before `save_parent`.
+**Superseded in part by:** [ADR-011: Structured Ingestion Contracts](ADR-011-structured-ingestion-contracts.md). Segments are now written with `write_record`, not `save_payload`, and a parent's payload is checked with `validate_record` before `save_parent`. Since SPEC-013, a plugin calls `store_sources`, which does all of this.
 **Spec:** SPEC-011 (Document Segments)
 **See also:** [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md), [ADR-008: Multi-Tenancy & Metadata Search](ADR-008-multi-tenancy-metadata-search.md), [Plugin Developer Guide](../plugin-developer-guide.md)
 
@@ -257,7 +257,7 @@ Let plugins continue using shared URIs, metadata fields, or naming conventions t
 - **Parent rows have no vector.** Parents are invisible to KNN search by design. If a use case needs parent-level search, a composite vector feature would need to be added later.
 - **Cascade deletes add complexity.** `delete_by_uri` on a parent must also delete children. The storage layer needs to handle this correctly.
 - **One more row per logical document.** Parents are additional rows that don't participate in search. Marginal storage cost, but non-zero.
-- **Plugin contract expansion.** Plugins that want to use segments need to learn `save_parent` + `parent_id` on `write_record`. Not required — purely opt-in.
+- **Plugin contract expansion.** Plugins that want to use segments need to learn `save_parent` + `parent_id` on `write_record`. Not required — purely opt-in. (Since SPEC-013, one call to `store_sources` takes their place.)
 
 ### Neutral
 

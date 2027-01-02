@@ -1045,6 +1045,8 @@ for uri in bundle.uris:
     )
 ```
 
+If your plugin awaits something between reading and writing, such as `embed_in_background`, two requests for the same URI can overtake each other, and the older text can be stored last. Use `store_sources` where that matters.
+
 **Several records per source:** use a parent with segments, and store them with [`store_sources`](#storing-sources-with-segments). It looks up what is stored, compares the hash of the source and your plugin's version, and replaces the old version as a whole or not at all. You don't need `bundle.contexts` for that.
 
 > **Which hash is it?** For a parent, `previous_content_hash` is a hash of the source's text. For a record written by `write_record` it is a hash of the stored payload, so don't compare it with a hash of the source.
@@ -1270,7 +1272,7 @@ class NotebookPlugin(IngestProcessor):
 
 
 def parse_notebook(uri: str, text: str) -> ParsedSource:
-    notes = text.splitlines()
+    notes = [line for line in text.splitlines() if line.strip()]
     return ParsedSource(
         payload={"note_count": len(notes)},
         segments=[
@@ -1284,9 +1286,9 @@ def parse_notebook(uri: str, text: str) -> ParsedSource:
     )
 ```
 
-`read` is an async function that returns the text at a URI. `read_source` is the one that MarkdownPlugin uses, for local files and web pages. It isn't called for a text that was sent in by value.
+`read` is an async function that returns the text at a URI. `read_source` is the one that MarkdownPlugin uses, for local files and web pages. Pass `partial(read_source, accept_html=False)` if your plugin can't read HTML, so that a sign-in page isn't stored in place of a text. It isn't called for a text that was sent in by value.
 
-`parse` gets the URI and the text, and returns the payload of the parent and the segments in order. Both payloads are checked against the schemas of their record types. Give each segment a URI of its own.
+`parse` gets the URI and the text, and returns the payload of the parent and the segments in order. Both payloads are checked against the schemas of their record types. Give each segment a URI of its own. `parse` isn't async, so other requests wait while it runs: if parsing is slow, as with large PDFs, do that part in `read` with `asyncio.to_thread`, and return the plain text.
 
 ```mermaid
 sequenceDiagram
@@ -1311,14 +1313,14 @@ sequenceDiagram
 - **A source is stored as a whole or not at all.** If anything fails, the old version is still there.
 - **One failure doesn't stop the others.** It is noted in `bundle.failures`, and the caller is told why.
 - **The newest version wins.** Requests for the same source take turns. If another program stores a source while you read it, it is read again, after the others, at most five times.
-- **Other programs get a turn.** Nothing is locked while your plugin reads or parses, and a large batch pauses now and then.
+- **Other programs get a turn.** The database isn't locked while your plugin reads or parses, and a large batch pauses now and then.
 - **Each of your record types gets an event** once anything was stored. One without ids tells observers that the earlier records of that type may be gone.
 
 ### Feedback when segments are replaced
 
 The new segments are new records. Each one takes over the feedback on the old segment that it was: the score, the number of ratings, whether it is hidden, and its entries in the `feedback_log`.
 
-A segment with the same text is found wherever it moved to. An edited one is the old segment that it has the most words in common with, if that is at least half of them. One that was rewritten further counts as new. When a segment was split, its feedback goes to the part that shares the most words with it. The text is what `embed_source` names, or the whole payload if the record type has none.
+Only segments of the same record type are compared. One with the same text is found wherever it moved to. An edited one is the old segment that it has the most words in common with, if that is at least half of them. One that was rewritten further counts as new. When a segment was split, its feedback goes to the part that shares the most words with it. The text is what `embed_source` names. A segment without one is found again only if its whole payload is the same.
 
 Removing a piece and adding a similar one looks the same as an edit, for example when the line about one endpoint gives way to a line about another. The new piece then takes over the feedback, and is hidden if the old one was.
 
