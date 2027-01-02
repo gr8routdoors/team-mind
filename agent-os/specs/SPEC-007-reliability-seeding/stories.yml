@@ -32,8 +32,9 @@ stories:
       The signal_count remains 0 so future feedback averages correctly.
     status: passing
     verified_by:
-      - tests/core/test_saving_records.py
-      - tests/core/test_searching_records.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
+      - tests/core/storage/test_searching_records.py
       - tests/e2e/test_ranking.py
       - tests/core/test_composite_scoring.py
 

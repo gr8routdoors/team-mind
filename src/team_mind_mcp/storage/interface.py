@@ -38,7 +38,8 @@ class RecordStore(ABC):
     """The records of one tenant.
 
     Each call is awaited, and may let other work run. Any of them raises a
-    :class:`StorageError` if the database fails, and then has changed nothing.
+    :class:`StorageError` if the database fails, and then has changed nothing. So does
+    a write whose metadata isn't JSON, with a :class:`TypeError`.
     """
 
     # --- Saving and deleting ---
@@ -230,9 +231,9 @@ class RecordStore(ABC):
 class Storage(ABC):
     """Everything that Team Mind stores: each tenant's records, and what it was told.
 
-    Each call is awaited, and may let other work run. Apart from :meth:`open`, all of
-    them need an open store. Any of them raises a :class:`StorageError` if the database
-    fails.
+    Each call is awaited, and may let other work run. Any of them raises a
+    :class:`StorageError` if the database fails. Before :meth:`open` and after
+    :meth:`close`, the others raise a :class:`RuntimeError`.
     """
 
     @abstractmethod

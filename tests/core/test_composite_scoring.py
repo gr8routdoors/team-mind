@@ -4,13 +4,13 @@ SPEC-004 / STORY-006: Tombstone Support
 """
 
 import pytest
+from looking_inside import WHOLE_RECORD, count_parts, make_older
 from stored import (
     ANY_VECTOR,
-    WHOLE_RECORD,
-    count_parts,
+    at_distance,
+    find_nearest,
     find_uris,
     hide,
-    make_older,
     rate,
     save_record,
     show,
@@ -110,7 +110,7 @@ async def test_a_half_life_halves_what_counts_of_a_score(
 
     # When time passes
     make_older(records, record, days=days_old)
-    [found] = await records.find_nearest(ANY_VECTOR, limit=1)
+    [found] = await find_nearest(records)
 
     # Then the score still reads 4, and the ranking counts what is left of it
     weighed = (found.distance - rank_by_meaning(found)) / SCORE_INFLUENCE
@@ -133,26 +133,13 @@ async def test_filters_keep_the_order_by_feedback(records: RecordStore) -> None:
 
 async def test_a_well_rated_record_passes_nearer_ones(records: RecordStore) -> None:
     # Given two records near the search, and a well rated one slightly further away
-    await save_record(records, "nearest", near=vector(0.0))
-    await save_record(records, "near", near=vector(0.1))
-    well_rated = await save_record(records, "well rated", near=vector(0.2))
+    await save_record(records, "nearest", near=ANY_VECTOR)
+    await save_record(records, "near", near=at_distance(0.1))
+    well_rated = await save_record(records, "well rated", near=at_distance(0.2))
     await rate(records, well_rated, 5)
 
     # When one result is asked for, then the well rated one is returned
-    assert await find_uris(records, near=vector(0.0), limit=1) == ["well rated"]
-
-
-async def test_records_that_are_filtered_out_take_no_places(
-    records: RecordStore,
-) -> None:
-    # Given one record of a type, behind many nearer ones of another
-    for n in range(30):
-        await save_record(records, f"near {n}", near=vector(0.0))
-    await save_record(records, "far", near=vector(0.5), record_type="recipe")
-
-    # When one record of that type is asked for, then it is found
-    found = await find_uris(records, near=vector(0.0), limit=1, record_types=["recipe"])
-    assert found == ["far"]
+    assert await find_uris(records, limit=1) == ["well rated"]
 
 
 async def test_a_large_limit_is_served_up_to_what_one_search_can_find(

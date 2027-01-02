@@ -15,26 +15,28 @@ from typing import TypeAlias
 import pytest
 from stored import (
     ANY_VECTOR,
+    at_distance,
+    find_nearest,
     find_uris,
     hide,
-    make_older,
     rate,
     save_parent,
     save_record,
     show,
     vector,
 )
+from stores import StoreUnderTest
 
 from team_mind_mcp.search import find_by_meaning
 from team_mind_mcp.storage import (
     NO_FILTERS,
     FoundRecord,
+    MetadataFilters,
     NearRecord,
     RatedRecord,
     RecordStore,
     SearchFilters,
 )
-from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 Search: TypeAlias = Callable[..., Awaitable[Sequence[FoundRecord]]]
 
@@ -42,12 +44,14 @@ Search: TypeAlias = Callable[..., Awaitable[Sequence[FoundRecord]]]
 async def by_meaning(
     records: RecordStore, filters: SearchFilters = NO_FILTERS, *, limit: int = 5
 ) -> list[NearRecord]:
+    await records.wait_until_findable()
     return await find_by_meaning(records, ANY_VECTOR, limit=limit, filters=filters)
 
 
 async def by_score(
     records: RecordStore, filters: SearchFilters = NO_FILTERS, *, limit: int = 5
 ) -> list[RatedRecord]:
+    await records.wait_until_findable()
     return await records.find_best_rated(limit=limit, filters=filters)
 
 
@@ -90,12 +94,12 @@ async def test_a_higher_starting_score_comes_first(
 
 
 async def test_a_ranking_by_score_counts_what_is_left_of_it(
-    records: SqliteRecordStore,
+    store: StoreUnderTest, records: RecordStore
 ) -> None:
     """SPEC-010 / STORY-005: The score is counted with its decay"""
     # Given a score of 4 of which half is left, between two that don't fade
     faded = await save_record(records, "faded", starting_score=4.0, half_life_days=30)
-    make_older(records, faded, days=30)
+    store.make_older(records, faded, days=30)
     await save_record(records, "above", starting_score=2.1)
     await save_record(records, "below", starting_score=1.9)
 
@@ -109,22 +113,25 @@ async def test_a_ranking_by_score_counts_what_is_left_of_it(
 
 
 async def test_the_score_does_not_change_what_is_nearest(
-    records: SqliteRecordStore,
+    store: StoreUnderTest, records: RecordStore
 ) -> None:
     """SPEC-013 / STORY-002: The store finds, and Team Mind ranks"""
     # Given a record that is rated well, and a nearer one that is hidden
-    await save_record(records, "near", near=vector(0.1))
-    liked = await save_record(records, "liked", near=vector(0.2), half_life_days=30)
+    await save_record(records, "near", near=at_distance(0.1))
+    liked = await save_record(
+        records, "liked", near=at_distance(0.2), half_life_days=30
+    )
     await rate(records, liked, 5)
-    make_older(records, liked, days=60)
-    hidden = await save_record(records, "hidden", near=vector(0.0))
+    store.make_older(records, liked, days=60)
+    hidden = await save_record(records, "hidden", near=ANY_VECTOR)
     await hide(records, hidden)
 
     # When the store is asked for the nearest
-    near, far = await records.find_nearest(vector(0.0), limit=3)
+    near, far = await find_nearest(records)
 
     # Then they come by their distance, with what their rank depends on
     assert (near.uri, far.uri) == ("near", "liked")
+    assert near.distance == pytest.approx(0.1)
     assert far.distance == pytest.approx(0.2)
     assert (far.score, far.half_life_days) == (5, 30)
     assert far.age_in_days == pytest.approx(60, abs=0.01)
@@ -251,8 +258,9 @@ async def test_a_hidden_record_is_not_found_by_its_metadata(
         (SearchFilters(record_types=[]), []),
     ],
 )
-async def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
-    records: RecordStore, filters: SearchFilters, found: list[str]
+@both_ways
+async def test_a_search_can_be_kept_to_plugins_and_record_types(
+    records: RecordStore, search: Search, filters: SearchFilters, found: list[str]
 ) -> None:
     """SPEC-010 / STORY-005: The other filters still apply"""
     # Given records of two plugins and two types
@@ -260,8 +268,34 @@ async def test_a_ranking_by_score_can_be_kept_to_plugins_and_record_types(
     await save_record(records, "task", record_type="task")
     await save_record(records, "other note", plugin="other")
 
-    # When only some are asked for, then only those are ranked
-    assert sorted(uris(await by_score(records, filters))) == found
+    # When only some are asked for, then only those are found
+    assert sorted(uris(await search(records, filters))) == found
+
+
+@pytest.mark.parametrize(
+    ("wanted", "found"),
+    [
+        ({"size": 3}, ["number"]),
+        ({"size": 3.0}, ["number"]),
+        ({"size": "3"}, ["text"]),
+        ({"size": 1}, []),
+        ({"size": True}, ["truth"]),
+        ({"size": "true"}, []),
+    ],
+)
+@both_ways
+async def test_a_field_has_to_have_the_type_that_is_asked_for(
+    records: RecordStore, search: Search, wanted: MetadataFilters, found: list[str]
+) -> None:
+    """SPEC-013 / STORY-002: A filter compares a value with its type"""
+    # Given records whose field looks alike
+    await save_record(records, "number", {"size": 3})
+    await save_record(records, "text", {"size": "3"})
+    await save_record(records, "truth", {"size": True})
+    await save_record(records, "nothing", {"size": None})
+
+    # When one value is asked for, then only the record with exactly that is found
+    assert uris(await search(records, SearchFilters(metadata=wanted))) == found
 
 
 @pytest.mark.parametrize(

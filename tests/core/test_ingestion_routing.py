@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from looking_inside import NOTHING, count_parts, read_records
 from stand_ins import StandInProcessor
-from stored import NOTHING, count_parts, read_records, save_record
+from stored import save_record
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.registry import PluginRegistry

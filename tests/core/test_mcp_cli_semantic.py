@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from command_line import run_command
 from files import write_file
+from looking_inside import read_records
 from stand_ins import StandInProcessor
-from stored import read_records
 from tool_calls import ask_for_text
 
 from team_mind_mcp.cli import load_cli_config

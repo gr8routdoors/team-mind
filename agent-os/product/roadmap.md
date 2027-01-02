@@ -83,7 +83,7 @@
   - Ruff, formatting and Pyright strict report zero for source and tests, with no ignore list.
   - A pull request fails its checks on any of them, or on a failing test.
   - No function is over 15 in complexity or branches.
-  - Only the SQLite store and its own tests run SQL or import `sqlite3`, apart from the few real-server tests that look inside the data files. The shared storage tests pass on it.
+  - Only the SQLite store and its own tests run SQL or import `sqlite3`, apart from the two test helpers that look inside the data files for the other tests. The shared storage tests pass on it.
   - The tests that drive the real server and command line pass with the same expected results as before.
   - The plugin guide's examples that run as tests pass the same checks.
 

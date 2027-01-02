@@ -1,12 +1,9 @@
-"""Ingesting for a test, also while another program uses the same database."""
+"""Ingesting for a test."""
 
-import sqlite3
-from collections.abc import Generator, Mapping
-from contextlib import closing, contextmanager
+from collections.abc import Mapping
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_report import IngestionOutcome
-from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 async def ingest(
@@ -29,11 +26,3 @@ async def ingest(
         contents=texts,
         declared_media_types=dict.fromkeys(texts, "text/markdown"),
     )
-
-
-@contextmanager
-def another_program_writing(records: SqliteRecordStore) -> Generator[None]:
-    """Keep everyone else from writing to the database for a while."""
-    with closing(sqlite3.connect(records.path)) as program:
-        program.execute("BEGIN IMMEDIATE")
-        yield

@@ -11,7 +11,7 @@ stories:
       document — backward compatible with all existing data).
     status: passing
     verified_by:
-      - tests/core/test_storage_schema.py
+      - tests/core/sqlite/test_storage_schema.py
 
   STORY-002:
     name: Save Parent Storage Method
@@ -24,7 +24,8 @@ stories:
       children). Returns the document ID for child segments to reference.
     status: passing
     verified_by:
-      - tests/core/test_saving_records.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
       - tests/core/test_markdown_plugin.py
       - tests/e2e/test_ranking.py
 
@@ -37,7 +38,8 @@ stories:
       inserted document row. When None, behavior is identical to today.
     status: passing
     verified_by:
-      - tests/core/test_saving_records.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
       - tests/core/test_write_record.py
       - tests/e2e/test_plugins.py
 
@@ -54,7 +56,7 @@ stories:
       appear in results from either method.
     status: passing
     verified_by:
-      - tests/core/test_searching_records.py
+      - tests/core/storage/test_searching_records.py
       - tests/e2e/test_plugins.py
       - tests/e2e/test_ranking.py
 
@@ -70,7 +72,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_get_document_with_segments.py
+      - tests/core/storage/test_get_document_with_segments.py
 
   STORY-006:
     name: Aggregate Parent Scoring
@@ -82,7 +84,7 @@ stories:
       non-tombstoned children.
     status: passing
     verified_by:
-      - tests/core/test_get_document_with_segments.py
+      - tests/core/storage/test_get_document_with_segments.py
 
   STORY-007:
     name: Delete Operations (Cascade + delete_by_id)
@@ -98,7 +100,7 @@ stories:
       No cascade flag — parents always cascade, segments are always surgical.
     status: passing
     verified_by:
-      - tests/core/test_delete_operations.py
+      - tests/core/storage/test_delete_operations.py
       - tests/e2e/test_ingestion.py
 
   STORY-008:
@@ -152,7 +154,7 @@ stories:
       mechanism guaranteeing order.
     status: passing
     verified_by:
-      - tests/core/test_get_document_with_segments.py
+      - tests/core/storage/test_get_document_with_segments.py
       - tests/e2e/test_plugins.py
 
   STORY-011:

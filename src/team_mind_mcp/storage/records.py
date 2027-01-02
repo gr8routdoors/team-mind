@@ -7,11 +7,14 @@ from typing import NamedTuple, NewType, TypeAlias
 
 from team_mind_mcp.json_types import JsonObject
 
-# The numbers that stand for what a text means.
+# The numbers that stand for what a text means, with a length of 1.
 Vector: TypeAlias = Sequence[float]
 
 # Tells a record from all others of its tenant. It is never used again.
 RecordId: TypeAlias = int
+
+# A moment in UTC, such as "2027-01-31 18:05:09".
+Moment: TypeAlias = str
 
 # Changes whenever something else is stored or deleted under a key. Only the store
 # knows what it means.
@@ -273,7 +276,7 @@ class RecordScore:
     score: float
     ratings: int
     hidden: bool
-    last_feedback_at: str
+    last_feedback_at: Moment
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -291,7 +294,7 @@ class FeedbackEntry:
     signal: int
     hidden: bool | None
     reason: str | None
-    created_at: str
+    created_at: Moment
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -337,7 +340,7 @@ class Tenant:
     """A tenant, whose records are apart from those of the others."""
 
     tenant_id: str
-    created_at: str
+    created_at: Moment
     metadata: JsonObject | None
 
 

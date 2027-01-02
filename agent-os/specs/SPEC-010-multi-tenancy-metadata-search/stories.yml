@@ -14,7 +14,8 @@ stories:
       TenantStorageManager operating on system.sqlite.
     status: passing
     verified_by:
-      - tests/core/test_sqlite_storage.py
+      - tests/core/storage/test_tenants_and_plugins.py
+      - tests/core/sqlite/test_sqlite_storage.py
       - tests/e2e/test_tenants.py
       - tests/core/test_plugin_lifecycle.py
 
@@ -29,7 +30,8 @@ stories:
       unregistered tenants.
     status: passing
     verified_by:
-      - tests/core/test_sqlite_storage.py
+      - tests/core/storage/test_tenants_and_plugins.py
+      - tests/core/sqlite/test_sqlite_storage.py
       - tests/e2e/test_tenants.py
 
   STORY-003:
@@ -56,8 +58,8 @@ stories:
     verified_by:
       - tests/e2e/test_tenants.py
       - tests/e2e/test_ranking.py
-      - tests/core/test_searching_records.py
-      - tests/core/test_storage_schema.py
+      - tests/core/storage/test_searching_records.py
+      - tests/core/sqlite/test_storage_schema.py
     description: >
       Add metadata_filters parameter (dict[str, str] | None) to
       retrieve_by_vector_similarity. Each entry becomes a WHERE clause
@@ -70,8 +72,8 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_tenants.py
-      - tests/core/test_searching_records.py
-      - tests/core/test_storage_schema.py
+      - tests/core/storage/test_searching_records.py
+      - tests/core/sqlite/test_storage_schema.py
       - tests/core/test_optional_vector_query.py
       - tests/e2e/test_ranking.py
     description: >
@@ -132,7 +134,8 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_tenants.py
-      - tests/core/test_sqlite_storage.py
+      - tests/core/storage/test_tenants_and_plugins.py
+      - tests/core/sqlite/test_sqlite_storage.py
       - tests/core/test_ingestion_routing.py
 
   STORY-009:

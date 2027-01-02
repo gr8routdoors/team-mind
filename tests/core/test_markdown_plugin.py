@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from files import write_file
 from ingesting import ingest
-from stored import (
+from looking_inside import (
     NOTHING,
     WHOLE_RECORD,
     Parts,

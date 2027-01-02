@@ -9,7 +9,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from stored import open_file, read_records, run_sql, save_record
+from looking_inside import open_file, read_records, run_sql
+from stored import save_record
 
 from team_mind_mcp.storage import PluginRecord
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore

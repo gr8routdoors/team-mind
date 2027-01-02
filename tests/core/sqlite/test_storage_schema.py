@@ -12,18 +12,16 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from stored import (
+from looking_inside import (
     Parts,
     StoredRecord,
     count_parts,
-    find_uris,
     open_file,
-    rate,
     read_records,
     read_weight,
     run_sql,
-    save_record,
 )
+from stored import find_uris, rate, save_record
 
 from team_mind_mcp.storage import SearchFilters
 from team_mind_mcp.storage.sqlite.data_file import DataFile

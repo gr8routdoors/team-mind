@@ -1,5 +1,7 @@
 """
-What a store keeps of a record, whichever way it is saved.
+The rows that the SQLite store keeps of a record, whichever way it is saved.
+
+What can be seen of them from outside is in ``tests/core/storage``.
 
 SPEC-001 / STORY-002: Embedded Storage Engine
 SPEC-002 / STORY-002: Plugin and Record Type of a Record
@@ -7,42 +9,36 @@ SPEC-004 / STORY-002: A Weight for Each Record
 SPEC-004 / STORY-004: Decay Policy of a Record Type
 SPEC-007 / STORY-003: Starting Score
 SPEC-011 / STORY-002: Save a Parent Document
-SPEC-011 / STORY-003: Save a Segment with Its Parent
 SPEC-012 / STORY-002: Save a Record without a Vector
 """
 
-from dataclasses import astuple
+from dataclasses import astuple, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import pytest
-from stored import (
-    ANY_VECTOR,
-    NOTHING,
+from looking_inside import (
     WHOLE_RECORD,
     Parts,
     StoredRecord,
     StoredWeight,
     count_parts,
     read_record,
+    read_records,
     read_vector,
     read_weight,
-    save_parent,
-    save_record,
-    vector,
 )
+from stored import ANY_VECTOR, hide, rate, save_parent, save_record, vector
 
-from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.storage import (
     DocumentDraft,
     RecordDraft,
     RecordKey,
-    RecordNotFoundError,
     RecordStore,
+    SegmentDraft,
     SourceDraft,
 )
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
-from team_mind_mcp.toolkit import write_record
 
 KEY = RecordKey("note://1", "notes", "note")
 
@@ -157,49 +153,6 @@ async def test_a_record_has_defaults_for_what_it_is_not_given(
     assert count_parts(records, saved) == parts
 
 
-async def test_a_record_keeps_its_vector(records: SqliteRecordStore) -> None:
-    """SPEC-001 / STORY-002 / AC-003: Save Payload"""
-    # When two records are saved with different vectors
-    first = await save_record(records, near=vector(0.1, 0.2))
-    second = await save_record(records, "note://2", near=vector(0.3))
-
-    # Then each has its own
-    assert read_vector(records, first) == pytest.approx(vector(0.1, 0.2))
-    assert read_vector(records, second) == pytest.approx(vector(0.3))
-
-
-# --- Its parent ---
-
-
-@record_ways
-async def test_a_segment_is_stored_with_its_parent(
-    records: SqliteRecordStore, save: Save
-) -> None:
-    """SPEC-011 / STORY-003 / AC-003: The Parent Is Stored if It Exists"""
-    # Given two documents
-    await save_parent(records, "file:///other.md")
-    parent = await save_parent(records, "file:///page.md")
-
-    # When a record is saved as a segment of the second
-    segment = await save(records, KEY, metadata={}, content_hash="", parent_id=parent)
-
-    # Then that one is its parent
-    assert read_record(records, segment).parent_id == parent
-
-
-@record_ways
-async def test_a_segment_of_an_unknown_document_is_refused(
-    records: SqliteRecordStore, save: Save
-) -> None:
-    """SPEC-011 / STORY-003 / AC-002: An Unknown Parent Is an Error"""
-    # When a record is saved as a segment of a document that isn't there
-    with pytest.raises(RecordNotFoundError, match="No document with id=9999"):
-        await save(records, KEY, metadata={}, content_hash="", parent_id=9999)
-
-    # Then nothing is stored
-    assert count_parts(records) == NOTHING
-
-
 # --- Its weight ---
 
 
@@ -246,16 +199,89 @@ async def test_a_new_record_has_a_weight_without_ratings(
     assert abs(datetime.now(UTC) - created_at) < timedelta(minutes=1)
 
 
-async def test_a_record_does_not_fade_unless_its_type_says_so(
+# --- What becomes of the rows later ---
+
+
+async def test_an_update_changes_the_metadata_and_nothing_else(
     records: SqliteRecordStore,
 ) -> None:
-    """
-    SPEC-004 / STORY-004 / AC-001: Field Exists and Defaults to None
-    SPEC-004 / STORY-004 / AC-003: Backward Compatible
-    """
-    # Given a record type that says nothing about how fast its records age
-    note = RecordTypeSpec("note", "A note.", {"type": "object"}, plugin="notes")
+    # Given a rated record
+    record = await save_record(records, metadata={"version": 1}, starting_score=0.5)
+    await rate(records, record, 5)
+    before = read_record(records, record)
+    weight = read_weight(records, record)
 
-    # When a record of that type is written, then it has no half-life
-    record = await write_record(records, "note", {}, "note://1", spec=note)
-    assert read_weight(records, record).decay_half_life_days is None
+    # When it is saved again with other metadata, and without a starting score
+    changed = {"version": 2, "new_field": True}
+    again = await save_record(records, metadata=changed, near=vector(1.0))
+
+    # Then it has the new metadata and vector, and the same id, address and weight
+    assert again == record
+    assert read_records(records) == [replace(before, metadata=changed)]
+    assert read_weight(records, record) == weight
+    assert read_vector(records, record) == vector(1.0)
+
+
+async def test_a_deleted_document_leaves_no_row(records: SqliteRecordStore) -> None:
+    # Given a document with a segment, and a record by itself
+    parent = await save_parent(records, "file:///page.md")
+    await save_record(records, "file:///page.md#1", parent_id=parent)
+    other = await save_record(records)
+
+    # When the document is deleted
+    await records.delete(RecordKey("file:///page.md", "notes", "document"))
+
+    # Then only the rows of the other record are left
+    assert count_parts(records) == count_parts(records, other) == WHOLE_RECORD
+
+
+async def test_a_segment_takes_over_the_row_of_the_feedback(
+    records: SqliteRecordStore,
+) -> None:
+    # Given a document with a segment that is rated and hidden
+    parent = await save_parent(records, "file:///page.md")
+    old = await save_record(records, "file:///page.md#1", parent_id=parent)
+    await rate(records, old, 4)
+    await hide(records, old)
+    given = read_weight(records, old)
+
+    # When a new version takes that segment over
+    document = DocumentDraft(
+        key=RecordKey("file:///page.md", "notes", "document"),
+        metadata={},
+        content_hash="",
+    )
+    segment = RecordDraft(key=KEY, metadata={}, content_hash="", vector=ANY_VECTOR)
+    stored = await records.find_source(document.key)
+    saved = await records.replace_source(
+        SourceDraft(document, [SegmentDraft(segment, takes_over=old)]),
+        replacing=stored.revision,
+    )
+
+    # Then it has all of it, with the time of the last feedback, and is as old as it is
+    [new] = saved.segment_ids
+    weight = read_weight(records, new)
+    assert weight == replace(given, created_at=weight.created_at)
+
+    # And nothing is left of the old version
+    assert count_parts(records) == Parts(documents=2, vectors=1, weights=1)
+
+
+async def test_a_record_keeps_the_types_that_an_update_leaves_out(
+    records: SqliteRecordStore,
+) -> None:
+    # Given a record with a semantic type, a media type and a plugin version
+    draft = RecordDraft(
+        key=KEY,
+        metadata={},
+        content_hash="",
+        plugin_version="1.2.3",
+        semantic_type="recipe",
+        media_type="text/plain",
+    )
+    saved = await records.save(draft)
+    before = read_record(records, saved.id)
+
+    # When it is saved again without them, then it still has all three
+    await records.save(RecordDraft(key=KEY, metadata={}, content_hash=""))
+    assert read_record(records, saved.id) == before

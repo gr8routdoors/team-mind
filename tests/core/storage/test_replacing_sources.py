@@ -5,20 +5,15 @@ from functools import partial
 import pytest
 from stored import (
     ANY_VECTOR,
-    NOTHING,
-    count_parts,
+    find_all,
+    find_nearest,
     find_uris,
     hide,
     keep_text,
     rate,
-    read_record,
-    read_records,
-    read_vector,
-    read_weight,
-    run_sql,
-    save_copy,
     save_parent,
     save_record,
+    show,
     vector,
 )
 
@@ -33,7 +28,6 @@ from team_mind_mcp.storage import (
     SourceDraft,
     StoredSegment,
 )
-from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 SOURCE = RecordKey("file:///a", "notes", "document")
 
@@ -64,7 +58,7 @@ def draft(
     )
 
 
-async def store(records: RecordStore, source: SourceDraft) -> SavedSource:
+async def store_source(records: RecordStore, source: SourceDraft) -> SavedSource:
     """Put a source in place of whatever is stored under its key."""
     old = await records.find_source(source.document.key)
     return await records.replace_source(source, replacing=old.revision)
@@ -77,10 +71,12 @@ async def test_a_source_is_found_with_all_of_its_segments(
     records: RecordStore,
 ) -> None:
     # Given a source with a hidden segment, and another plugin's source at its URI
-    saved = await store(records, draft("one", "two"))
+    saved = await store_source(records, draft("one", "two"))
     one, two = saved.segment_ids
     await hide(records, one)
-    await store(records, draft("three", key=RecordKey(SOURCE.uri, "other", "document")))
+    await store_source(
+        records, draft("three", key=RecordKey(SOURCE.uri, "other", "document"))
+    )
 
     # When it is looked up
     found = await records.find_source(SOURCE)
@@ -106,89 +102,68 @@ async def test_a_source_that_is_not_stored_is_found_empty(
 
 
 async def test_a_new_version_takes_the_place_of_the_old_one(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
     # Given a stored source
-    old = await store(records, draft("one", "two"))
+    old = await store_source(records, draft("one", "two"))
 
     # When a new version replaces it
-    new = await store(records, draft("two", "three"))
+    new = await store_source(records, draft("two", "three"))
 
-    # Then nothing is left of the old one
-    for old_id in [old.document_id, *old.segment_ids]:
-        assert count_parts(records, old_id) == NOTHING
-
-    # And the new one is stored with its segments, which a search finds
-    document, *segments = read_records(records)
+    # Then only the new one can be read under its URI
+    assert new.document_id != old.document_id
+    [document] = await records.documents_at(SOURCE.uri)
     assert (document.id, document.metadata) == (new.document_id, {"title": "two"})
-    assert [segment.id for segment in segments] == new.segment_ids
-    for segment in segments:
+    assert [segment.id for segment in document.segments] == new.segment_ids
+
+    # And a search finds its segments, and nothing of the old one
+    found = await find_nearest(records)
+    assert {segment.uri for segment in found} == {"file:///a#two", "file:///a#three"}
+    for segment in found:
         assert segment.parent_id == new.document_id
-        assert read_weight(records, segment.id).usage_score == 0.5
-        assert read_weight(records, segment.id).decay_half_life_days == 30
-    assert set(await find_uris(records)) == {"file:///a#two", "file:///a#three"}
+        assert (segment.score, segment.half_life_days) == (0.5, 30)
 
 
 async def test_an_old_version_stays_if_the_new_one_cannot_be_stored(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
     # Given a stored source, and a new version whose last segment is no JSON
-    await store(records, draft("one", "two"))
-    before = read_records(records)
+    await store_source(records, draft("one", "two"))
+    before = await records.documents_at(SOURCE.uri)
     new = draft("one", "three")
     new.segments[-1].record.metadata["text"] = object()
 
     # When it is to replace the old one, then that fails
-    with pytest.raises(TypeError, match="not JSON serializable"):
-        await store(records, new)
+    with pytest.raises(TypeError):
+        await store_source(records, new)
 
     # And the old one is as it was
-    assert read_records(records) == before
+    assert await records.documents_at(SOURCE.uri) == before
     assert set(await find_uris(records)) == {"file:///a#one", "file:///a#two"}
 
 
-async def test_every_version_in_an_older_file_is_replaced(
-    records: SqliteRecordStore,
-) -> None:
-    # Given a file in which a source was stored twice, and once as a plain record
-    oldest = await save_parent(records, SOURCE.uri)
-    await save_record(records, "a#1", parent_id=oldest)
-    await save_record(records, "a#2", parent_id=save_copy(records, oldest))
-    plain = await save_record(records, "plain", record_type=SOURCE.record_type)
-    run_sql(records, "UPDATE documents SET uri = ? WHERE id = ?", SOURCE.uri, plain)
-
-    # When it is stored again, then only the new version is left
-    new = await store(records, draft("one"))
-    assert [record.id for record in read_records(records)] == [
-        new.document_id,
-        *new.segment_ids,
-    ]
-
-
 async def test_a_segment_takes_over_a_record_of_another_document(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
-    # Given a rated record of another document, with the URI of a segment. An older
-    # file can hold a second one.
+    # Given a rated record of another document, with the URI of a segment
     other = await save_parent(records)
     moved = await save_record(
-        records, "file:///a#one", near=vector(1.0), parent_id=other
+        records, "file:///a#one", near=vector(0.0, 1.0), parent_id=other
     )
-    save_copy(records, moved)
     await rate(records, moved, 4)
 
     # When the source with that segment is stored
-    saved = await store(records, draft("one"))
+    saved = await store_source(records, draft("one"))
 
     # Then the older record belongs to it, with the new content
     assert saved.segment_ids == [moved]
-    record = read_record(records, moved)
+    [record] = await find_nearest(records)
     assert (record.parent_id, record.metadata) == (saved.document_id, {"text": "one"})
-    assert read_vector(records, moved) == ANY_VECTOR
+    assert record.distance == pytest.approx(0, abs=1e-6)
 
     # And it keeps its rating, which now fades as the source says
-    weight = read_weight(records, moved)
-    assert (weight.signal_count, weight.decay_half_life_days) == (1, 30)
+    assert record.half_life_days == 30
+    assert (await rate(records, moved, 4)).ratings == 2
 
 
 def test_two_segments_with_the_same_key_are_refused() -> None:
@@ -202,22 +177,22 @@ def test_two_segments_with_the_same_key_are_refused() -> None:
 
 
 async def test_a_source_that_has_changed_meanwhile_is_left_alone(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
     # Given what was found before anything was stored, and after that
     before = await records.find_source(SOURCE)
-    await store(records, draft("one"))
+    await store_source(records, draft("one"))
     first = await records.find_source(SOURCE)
 
     # When the same text is stored once more, which makes it another version
-    await store(records, draft("one"))
-    stored = read_records(records)
+    await store_source(records, draft("one"))
+    stored = await records.documents_at(SOURCE.uri)
 
     # Then neither of the two can be replaced any more
     for outdated in (before, first):
         with pytest.raises(SourceChangedError):
             await records.replace_source(draft("two"), replacing=outdated.revision)
-    assert read_records(records) == stored
+    assert await records.documents_at(SOURCE.uri) == stored
 
 
 async def test_a_record_that_is_updated_in_place_has_changed_too(
@@ -238,7 +213,7 @@ async def test_what_is_stored_under_other_keys_changes_nothing(
     records: RecordStore,
 ) -> None:
     # Given a source that was looked up
-    await store(records, draft("one"))
+    await store_source(records, draft("one"))
     found = await records.find_source(SOURCE)
 
     # When another type, another plugin and another URI get something
@@ -254,44 +229,40 @@ async def test_what_is_stored_under_other_keys_changes_nothing(
 
 
 async def test_a_segment_takes_over_the_feedback_on_the_old_one(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
     # Given a source of which the second segment is rated and hidden
-    old = await store(records, draft("one", "two"))
+    old = await store_source(records, draft("one", "two"))
     rated = old.segment_ids[1]
     await rate(records, rated, 4, reason="right")
-    await hide(records, rated)
-    given = read_weight(records, rated)
+    given = await hide(records, rated)
 
     # When a new version takes that segment over under another name
     source = draft("new", "one", takes_over={"new": rated, "one": old.segment_ids[0]})
-    new, unrated = (await store(records, source)).segment_ids
+    new, unrated = (await store_source(records, source)).segment_ids
 
-    # Then the new segment has the score, the count, the mark and the time of it
-    taken_over = read_weight(records, new)
-    assert taken_over.usage_score == given.usage_score
-    assert taken_over.signal_count == given.signal_count
-    assert taken_over.tombstoned
-    assert taken_over.last_accessed == given.last_accessed
+    # Then the new segment is hidden, and the one that nobody rated isn't
+    [document] = await records.documents_at(SOURCE.uri)
+    assert [(each.id, each.score) for each in document.segments] == [(unrated, 0.5)]
 
-    # And its log, and the next rating builds on it
+    # And it has the log of the old one
     entries = await records.feedback_at([SOURCE.uri], limit=5)
     assert [(entry.record_id, entry.reason) for entry in entries] == [
         (new, None),
         (new, "right"),
     ]
-    assert (await rate(records, new, 0)).ratings == given.signal_count + 1
 
-    # And the one that nobody rated starts with its own score
-    assert read_weight(records, unrated).usage_score == 0.5
-    assert read_weight(records, unrated).last_accessed is None
+    # And its score, on which the next rating builds
+    shown = await show(records, new)
+    assert (shown.score, shown.ratings) == (given.score, given.ratings)
+    assert (await rate(records, new, 0)).ratings == given.ratings + 1
 
 
 async def test_a_rating_that_arrives_just_before_is_not_lost(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
     # Given a source that was looked up before someone rates its segment
-    [old] = (await store(records, draft("one"))).segment_ids
+    [old] = (await store_source(records, draft("one"))).segment_ids
     found = await records.find_source(SOURCE)
     score = await rate(records, old, 4)
 
@@ -300,46 +271,28 @@ async def test_a_rating_that_arrives_just_before_is_not_lost(
     saved = await records.replace_source(source, replacing=found.revision)
 
     # Then the new segment has the rating
-    [new] = saved.segment_ids
-    assert read_weight(records, new).usage_score == score.score
+    [new] = await find_all(records)
+    assert [new.id] == saved.segment_ids
+    assert new.score == score.score
 
 
 async def test_feedback_that_belongs_to_another_source_stays_there(
-    records: SqliteRecordStore,
+    records: RecordStore,
 ) -> None:
     # Given a rated segment that another source has taken over after it was looked up
-    [moved] = (await store(records, draft("one"))).segment_ids
+    [moved] = (await store_source(records, draft("one"))).segment_ids
     await rate(records, moved, 4, reason="right")
-    other = RecordKey("file:///other", "notes", "document")
-    run_sql(
-        records,
-        "UPDATE documents SET parent_id = ? WHERE id = ?",
-        await save_parent(records, other.uri),
-        moved,
-    )
+    other = await save_parent(records, "file:///other")
+    await save_record(records, "file:///a#one", parent_id=other)
 
     # When its old source is replaced, and the new version would take it over too
     source = draft("new", takes_over={"new": moved})
-    [new] = (await store(records, source)).segment_ids
+    [new] = (await store_source(records, source)).segment_ids
 
     # Then the feedback is still on the record of the other source
-    assert read_weight(records, new).signal_count == 0
-    [entry] = await records.feedback_at([SOURCE.uri, other.uri], limit=5)
+    [entry] = await records.feedback_at([SOURCE.uri, "file:///other"], limit=5)
     assert entry.record_id == moved
-
-
-async def test_feedback_from_before_ratings_were_counted_is_taken_over(
-    records: SqliteRecordStore,
-) -> None:
-    # Given a rating by an older version, which didn't store the number of ratings
-    [rated] = (await store(records, draft("one"))).segment_ids
-    score = await rate(records, rated, 4)
-    run_sql(records, "UPDATE doc_weights SET signal_count = 0")
-
-    # When the source is replaced, then the rating is still there
-    source = draft("one", takes_over={"one": rated})
-    [new] = (await store(records, source)).segment_ids
-    assert read_weight(records, new).usage_score == score.score
+    assert (await rate(records, new, 1)).ratings == 1
 
 
 # --- The text that was sent in ---
@@ -349,9 +302,9 @@ async def test_a_source_that_was_read_ends_the_text_that_was_sent_in(
     records: RecordStore,
 ) -> None:
     # Given a source whose text was sent in
-    await store(records, draft("one"))
+    await store_source(records, draft("one"))
     await keep_text(records, SOURCE.uri, SOURCE.plugin, "one")
 
     # When a version that was read replaces it, then the sent text is gone
-    await store(records, draft("two"))
+    await store_source(records, draft("two"))
     assert await records.sent_texts_at(SOURCE.uri) == {}

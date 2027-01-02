@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from command_line import run_command
 from files import write_file
-from stored import read_records
+from looking_inside import read_records
 
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage

@@ -23,6 +23,7 @@ An `async def test_...` needs no mark: pytest runs it as it is.
 
 ### Shared Helpers
 - Helpers that several test files use are plain modules in `tests/`, such as `ingesting.py`, `stored.py`, `tool_calls.py` and `stand_ins.py`. Look there before you write a new one. Fixtures that every test gets are in `tests/conftest.py`.
+- `stored.py` saves, rates and finds records through the storage interface, so it works with any store. A test that has to see or change what the interface doesn't show uses `looking_inside.py`. Apart from the SQLite store's own tests, only that helper and `installation.py` know the tables.
 
 ### Unit tests
 - Fast, isolated unit tests for core deterministic logic (e.g., chunking logic, URI parsing).
@@ -30,7 +31,12 @@ An `async def test_...` needs no mark: pytest runs it as it is.
 
 ### Integration Tests
 - Verify actual integrations with external systems or DBs. 
-- For example, database operations should test against a real, ephemeral in-memory SQLite database (`:memory:`) to validate extensions like `sqlite-vec` behave as expected.
+- Storage is always tested on a real database in a temporary folder, with the real `sqlite-vec` extension, never on a mock.
+
+### Storage Tests
+- **`tests/core/storage/`** holds what every store has to do. These tests only use the interface in `storage/interface.py`, and run once for each store in `tests/stores.py`. A new store gets all of them by adding its own `StoreUnderTest` to `STORES` there.
+- **`tests/core/sqlite/`** holds what is true of the SQLite store alone: its files, tables and indexes, databases from earlier versions, and how it shares a file with other programs.
+- Test new behavior of a store in the shared folder whenever the interface shows it. `tests/core/test_store_boundary.py` checks that nothing else imports SQLite, apart from the two helpers above, and that only the command line chooses the store.
 
 ### End-to-End Tests (`tests/e2e/`)
 - Each test starts the real command line or the real server in a temporary folder and uses it as a person or an MCP client would. None of them import Team Mind's own classes; the sample plugins in `tests/e2e/plugins/` use only what the plugin developer guide documents.

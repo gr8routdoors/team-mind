@@ -9,7 +9,8 @@ from collections.abc import Sequence
 
 import pytest
 from ingesting import ingest
-from stored import hide, rate, read_records, read_weight
+from looking_inside import read_records, read_weight
+from stored import hide, rate
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.json_types import JsonObject

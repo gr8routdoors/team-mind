@@ -6,7 +6,8 @@ SPEC-010 / STORY-007: Feedback in Each Tenant
 from typing import Any
 
 import pytest
-from stored import read_weight, save_parent, save_record
+from looking_inside import read_weight
+from stored import save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin

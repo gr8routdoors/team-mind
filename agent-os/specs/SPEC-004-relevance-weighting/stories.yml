@@ -21,8 +21,9 @@ stories:
       are saved, copying decay_half_life_days from the record type's RecordTypeSpec.
     status: passing
     verified_by:
-      - tests/core/test_saving_records.py
-      - tests/core/test_storage_schema.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
+      - tests/core/sqlite/test_storage_schema.py
       - tests/core/test_write_record.py
       - tests/e2e/test_ranking.py
 
@@ -44,7 +45,8 @@ stories:
       how fast their data ages. The field is nullable (None = no decay).
     status: passing
     verified_by:
-      - tests/core/test_saving_records.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
       - tests/core/test_write_record.py
       - tests/e2e/test_ranking.py
 
@@ -80,7 +82,8 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_ranking.py
-      - tests/core/test_doc_updates.py
+      - tests/core/storage/test_rating_records.py
+      - tests/core/storage/test_saving_records.py
 
   STORY-008:
     name: Document Update and Deletion
@@ -92,9 +95,10 @@ stories:
       (read_segment_feedback) and gives it to the new records (restore_feedback).
     status: passing
     verified_by:
-      - tests/core/test_doc_updates.py
+      - tests/core/storage/test_rating_records.py
+      - tests/core/storage/test_saving_records.py
       - tests/e2e/test_ranking.py
-      - tests/core/test_delete_operations.py
+      - tests/core/storage/test_delete_operations.py
 
 verification:
   criteria:

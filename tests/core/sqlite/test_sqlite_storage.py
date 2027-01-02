@@ -5,11 +5,10 @@ SPEC-010 / STORY-002: Per-Tenant Database Lifecycle
 
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from stored import find_uris, run_sql, save_record
+from looking_inside import run_sql
 
 from team_mind_mcp.storage import PluginRecord, RecordStore
 from team_mind_mcp.storage.sqlite.data_file import DataFile
@@ -67,74 +66,6 @@ def test_the_system_file_has_the_plugins_and_the_tenants(
 
     # Then it has the plugins and the tenants, and no table for records
     assert tables == {"registered_plugins", "tenants"}
-
-
-async def test_the_default_tenant_is_there_from_the_start(
-    storage: SqliteStorage,
-) -> None:
-    """AC-2: open() creates the default tenant"""
-    [tenant] = await storage.list_tenants()
-    assert tenant.tenant_id == "default"
-
-
-async def test_tenants_and_plugins_are_still_there_after_a_restart(
-    storage: SqliteStorage,
-) -> None:
-    """
-    AC-2: open() is safe to call on an existing database
-    AC-7: Plugin records are in system.sqlite
-    """
-    # Given a storage with a tenant and a plugin record, which is closed
-    await storage.create_tenant("acme")
-    await storage.save_plugin(MY_PLUGIN)
-    before = (await storage.list_tenants(), await storage.enabled_plugins())
-    await storage.close()
-
-    # When another one is opened on the same folder
-    restarted = SqliteStorage(storage.folder)
-    await restarted.open()
-    after = (await restarted.list_tenants(), await restarted.enabled_plugins())
-    await restarted.close()
-
-    # Then it has the same tenants and plugins
-    assert after == before
-    assert [len(part) for part in after] == [2, 1]
-
-
-async def test_a_tenant_is_listed_with_its_metadata_and_age(
-    storage: SqliteStorage,
-) -> None:
-    """
-    AC-3: create_tenant adds a tenant, with its metadata
-    AC-4: list_tenants
-    """
-    # Given a tenant with metadata, and one without
-    await storage.create_tenant("acme", metadata={"region": "us-east"})
-    await storage.create_tenant("bob")
-
-    # When all are listed
-    listed = await storage.list_tenants()
-
-    # Then each has its own metadata, and says that it was created just now
-    assert {tenant.tenant_id: tenant.metadata for tenant in listed} == {
-        "default": None,
-        "acme": {"region": "us-east"},
-        "bob": None,
-    }
-    for tenant in listed:
-        created = datetime.fromisoformat(tenant.created_at).replace(tzinfo=UTC)
-        assert abs(datetime.now(UTC) - created) < timedelta(minutes=5)
-
-
-async def test_creating_a_tenant_again_changes_nothing(storage: SqliteStorage) -> None:
-    """AC-3: create_tenant is idempotent"""
-    # Given a tenant
-    await storage.create_tenant("acme", metadata={"region": "us-east"})
-    before = await storage.list_tenants()
-
-    # When it is created again with other metadata, then it stays as it was
-    await storage.create_tenant("acme", metadata={"region": "eu-west"})
-    assert await storage.list_tenants() == before
 
 
 @pytest.fixture
@@ -198,18 +129,6 @@ async def test_the_tenant_unused_for_longest_makes_room(
     # And it is opened again when it is needed
     await storage.records_of("tenant-1")
     assert opened == ["tenant-1"]
-
-
-async def test_an_unknown_plugin_cannot_be_disabled(storage: SqliteStorage) -> None:
-    """AC-7: Plugin registry methods"""
-    # Given a plugin record
-    await storage.save_plugin(MY_PLUGIN)
-
-    # When another name is disabled, then the answer is no
-    assert await storage.disable_plugin("nonexistent") is False
-
-    # And the record is still there
-    assert await storage.enabled_plugins() == [MY_PLUGIN]
 
 
 async def test_closing_closes_every_tenant_and_the_system_database(
@@ -281,23 +200,3 @@ def test_a_tenants_database_only_holds_its_records(records: SqliteRecordStore) -
     columns = run_sql(records, "SELECT name FROM pragma_table_info('documents')")
     assert ("uri",) in columns
     assert ("tenant_id",) not in columns
-
-
-async def test_a_tenant_never_sees_the_records_of_another(
-    storage: SqliteStorage,
-) -> None:
-    """STORY-008: search within a tenant's database is isolated"""
-    # Given two tenants
-    for name in ("alice", "bob"):
-        await storage.create_tenant(name)
-    alice, bob = await storage.records_of("alice"), await storage.records_of("bob")
-
-    # When one of them saves a record
-    record = await save_record(alice, "note://1")
-
-    # Then only that one has it
-    [found] = await alice.versions_at("note://1", "notes")
-    assert found.id == record
-    assert await find_uris(alice) == ["note://1"]
-    assert await bob.versions_at("note://1", "notes") == []
-    assert await find_uris(bob) == []

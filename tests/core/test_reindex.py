@@ -4,8 +4,9 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from looking_inside import read_vector, run_sql
 from stand_ins import StandInToolProvider
-from stored import read_vector, run_sql, save_record, vector
+from stored import save_record, vector
 
 from team_mind_mcp.cli import run_reindex
 from team_mind_mcp.embedding import embed_text
@@ -24,7 +25,7 @@ FACT = RecordTypeSpec(
     embed_source=["text"],
     plugin="facts",
 )
-OLD_VECTOR = vector(0.5, 0.5)
+OLD_VECTOR = vector(0.0, 1.0)
 
 
 @pytest.fixture

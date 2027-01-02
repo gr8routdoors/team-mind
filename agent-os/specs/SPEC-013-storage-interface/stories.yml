@@ -14,11 +14,11 @@ stories:
       in place of today's copies. Callers don't change yet.
     status: passing
     verified_by:
-      - tests/core/test_sqlite_engine.py
+      - tests/core/sqlite/test_sqlite_engine.py
       - tests/core/test_composite_scoring.py
-      - tests/core/test_get_document_with_segments.py
-      - tests/core/test_delete_operations.py
-      - tests/core/test_sent_texts.py
+      - tests/core/storage/test_get_document_with_segments.py
+      - tests/core/storage/test_delete_operations.py
+      - tests/core/storage/test_keeping_sent_texts.py
 
   STORY-002:
     name: Read and search through the interface
@@ -28,9 +28,9 @@ stories:
       are awaited. Team Mind ranks what a search by meaning finds.
     status: passing
     verified_by:
-      - tests/core/test_searching_records.py
-      - tests/core/test_get_document_with_segments.py
-      - tests/core/test_idempotent_ingestion.py
+      - tests/core/storage/test_searching_records.py
+      - tests/core/storage/test_get_document_with_segments.py
+      - tests/core/storage/test_saving_records.py
       - tests/core/test_feedback_tool.py
       - tests/core/test_retrieval_plugin.py
       - tests/core/test_reindex.py
@@ -43,7 +43,7 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_composite_scoring.py
-      - tests/core/test_doc_updates.py
+      - tests/core/storage/test_rating_records.py
       - tests/core/test_feedback_tool.py
 
   STORY-004:
@@ -70,8 +70,10 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_sent_texts.py
-      - tests/core/test_saving_records.py
-      - tests/core/test_replacing_sources.py
+      - tests/core/storage/test_keeping_sent_texts.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
+      - tests/core/storage/test_replacing_sources.py
       - tests/core/test_ingestion_routing.py
 
   STORY-006:
@@ -80,8 +82,9 @@ stories:
       Storage replaces TenantStorageManager. Plugins get it in their constructor.
     status: passing
     verified_by:
-      - tests/core/test_sqlite_storage.py
-      - tests/core/test_tenant_ids.py
+      - tests/core/storage/test_tenants_and_plugins.py
+      - tests/core/sqlite/test_sqlite_storage.py
+      - tests/core/sqlite/test_tenant_folders.py
       - tests/core/test_scatter_gather.py
       - tests/core/test_plugin_lifecycle.py
 

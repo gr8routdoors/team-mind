@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from files import write_file
-from stored import read_records
+from looking_inside import read_records
 
 from team_mind_mcp.file_uris import (
     addresses_to_try,
