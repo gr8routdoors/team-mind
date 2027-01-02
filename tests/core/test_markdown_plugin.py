@@ -173,7 +173,7 @@ async def test_records_and_events_have_the_semantic_types_of_the_page(
 # --- Validation ---
 
 
-def test_a_chunk_has_to_be_a_text(
+async def test_a_chunk_has_to_be_a_text(
     storage: StorageAdapter, markdown: MarkdownPlugin
 ) -> None:
     """
@@ -184,7 +184,7 @@ def test_a_chunk_has_to_be_a_text(
 
     # When one without a text is written, then it is refused
     with pytest.raises(RecordValidationError, match="chunk: 123 is not of type"):
-        write_record(storage, chunk.name, {"chunk": 123}, "note://1", spec=chunk)
+        await write_record(storage, chunk.name, {"chunk": 123}, "note://1", spec=chunk)
     assert count_parts(storage) == NOTHING
 
 

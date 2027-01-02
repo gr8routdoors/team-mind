@@ -28,14 +28,22 @@ async def test_records_are_looked_up_with_their_hash_and_version(
 ) -> None:
     """
     AC-001: Columns Exist on Fresh DB
-    AC-002: save_payload Stores Hash and Version
+    AC-002: Saving Stores Hash and Version
     AC-003: Looking Up a Source Returns Matches
     """
     # Given two records under one URI, and one under another
     address = "file:///doc.md"
-    first = save_record(storage, address, content_hash="h1", plugin_version="1.0.0")
-    second = save_record(storage, address, content_hash="h2", plugin_version="2.0.0")
-    save_record(storage, "file:///other.md", content_hash="h3")
+    first = await save_record(
+        storage, address, content_hash="h1", plugin_version="1.0.0"
+    )
+    second = await save_record(
+        storage,
+        address,
+        record_type="summary",
+        content_hash="h2",
+        plugin_version="2.0.0",
+    )
+    await save_record(storage, "file:///other.md", content_hash="h3")
 
     # When the first URI is looked up
     found = await storage.versions_at(address, "notes")
@@ -46,7 +54,10 @@ async def test_records_are_looked_up_with_their_hash_and_version(
             id=first, record_type="note", content_hash="h1", plugin_version="1.0.0"
         ),
         StoredVersion(
-            id=second, record_type="note", content_hash="h2", plugin_version="2.0.0"
+            id=second,
+            record_type="summary",
+            content_hash="h2",
+            plugin_version="2.0.0",
         ),
     ]
 
@@ -78,7 +89,9 @@ async def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) 
     # When it is opened and a record with both is saved
     storage = StorageAdapter(str(database))
     storage.initialize()
-    save_record(storage, content_hash="h1", plugin_version="1.0.0")
+    await save_record(
+        storage, record_type="summary", content_hash="h1", plugin_version="1.0.0"
+    )
     old, new = await storage.versions_at("note://1", "notes")
     storage.close()
 
@@ -118,9 +131,9 @@ def register_tracker(
 
 
 @pytest.fixture
-def stored_page(storage: StorageAdapter, page: Path) -> int:
+async def stored_page(storage: StorageAdapter, page: Path) -> int:
     """The record that version 1.0.0 of the plugin ``tracker`` made of ``page``."""
-    return save_record(
+    return await save_record(
         storage,
         page.as_uri(),
         plugin="tracker",
@@ -297,7 +310,7 @@ async def test_markdown_reprocesses_on_version_change(
     """AC-003: Re-processes on Version Change"""
     # Given a page that an older version of the plugin stored, with the same text
     address = write_file(page, "Same content.")
-    save_parent(
+    await save_parent(
         storage,
         address,
         {"source_uri": address, "chunk_count": 1},

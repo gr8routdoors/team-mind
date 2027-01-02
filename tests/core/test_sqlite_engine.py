@@ -108,12 +108,12 @@ def test_other_writers_wait_from_the_start_of_a_block(
     other_program.execute("BEGIN IMMEDIATE")
 
 
-def test_others_can_read_during_a_large_block(
+async def test_others_can_read_during_a_large_block(
     storage: StorageAdapter, other_program: sqlite3.Connection
 ) -> None:
     # Given a block that writes more than SQLite keeps in memory by itself
     with storage.transaction():
-        save_record(storage, metadata={"text": "x" * 5_000_000})
+        await save_record(storage, metadata={"text": "x" * 5_000_000})
 
         # When another program reads, then it sees what was there before
         [[count]] = other_program.execute("SELECT COUNT(*) FROM documents")
@@ -121,14 +121,14 @@ def test_others_can_read_during_a_large_block(
 
 
 @pytest.mark.usefixtures("no_waiting")
-def test_a_source_with_no_sent_text_needs_no_turn_to_write(
+async def test_a_source_with_no_sent_text_needs_no_turn_to_write(
     storage: StorageAdapter, other_program: sqlite3.Connection
 ) -> None:
     # Given a stored source, and another program that is writing
-    save_record(storage, "note://1")
+    await save_record(storage, "note://1")
     other_program.execute("BEGIN IMMEDIATE")
     with pytest.raises(sqlite3.OperationalError, match="locked"):
-        save_record(storage, "note://2")
+        await save_record(storage, "note://2")
 
     # When the pipeline drops the text that might have been sent in for the source
     # Then there is nothing to drop, so nothing to wait for
@@ -151,29 +151,34 @@ async def test_a_database_opens_while_another_program_writes(
 # --- Giving other programs a turn ---
 
 
-def write_slowly(storage: StorageAdapter, uri: str) -> None:
+async def write_slowly(storage: StorageAdapter, uri: str) -> None:
     """Save a record in a block that takes long enough to owe others a pause."""
     with storage.transaction():
-        save_record(storage, uri)
-        time.sleep(0.25)
+        await save_record(storage, uri)
+        work_hard()
+
+
+def work_hard() -> None:
+    """Hold everything up, as a plugin does that is busy."""
+    time.sleep(0.25)
 
 
 async def test_another_program_can_write_during_a_large_batch(
     storage: StorageAdapter,
 ) -> None:
-    save_record(storage, "note://old")
+    await save_record(storage, "note://old")
     with ThreadPoolExecutor() as elsewhere:
         # Given another program that wants to write while a batch goes on
         with storage.transaction():
             change = "UPDATE documents SET plugin = 'other' WHERE uri = 'note://old'"
             writing = elsewhere.submit(run_sql, storage, change)
-            write_slowly(storage, "note://new")
+            await write_slowly(storage, "note://new")
             assert not writing.done()
 
         # When the batch goes on without an end
         for number in range(4):
             await storage.let_others_write()
-            write_slowly(storage, f"note://{number}")
+            await write_slowly(storage, f"note://{number}")
 
         # Then the other program got its turn before the batch was done
         assert writing.done()
@@ -184,7 +189,7 @@ async def test_a_batch_that_writes_little_is_not_slowed_down(
     storage: StorageAdapter,
 ) -> None:
     # Given a batch of small sources, just after a pause
-    write_slowly(storage, "note://1")
+    await write_slowly(storage, "note://1")
     await storage.let_others_write()
     started = time.monotonic()
 
@@ -212,33 +217,33 @@ def full_disk(storage: StorageAdapter) -> None:
 
 @pytest.mark.usefixtures("full_disk")
 @pytest.mark.parametrize("goes_on", [True, False], ids=["writes more", "just ends"])
-def test_a_block_that_sqlite_undid_cannot_go_on(
+async def test_a_block_that_sqlite_undid_cannot_go_on(
     storage: StorageAdapter, *, goes_on: bool
 ) -> None:
     # Given a block that overlooks an error after which SQLite undid all of it,
     # and then writes more, or ends as if all was well
-    def overlook_an_error() -> None:
+    async def overlook_an_error() -> None:
         with storage.transaction():
-            save_record(storage, "note://1")
+            await save_record(storage, "note://1")
             with pytest.raises(sqlite3.Error, match="disk is full"):
-                save_record(storage, "note://too-large")
+                await save_record(storage, "note://too-large")
             if goes_on:
-                save_record(storage, "note://2")
+                await save_record(storage, "note://2")
 
     # When it runs, then it fails, and nothing of it is stored
     with pytest.raises(sqlite3.OperationalError, match="undid this whole step"):
-        overlook_an_error()
+        await overlook_an_error()
     assert count_parts(storage) == NOTHING
 
 
 @pytest.mark.usefixtures("full_disk")
-def test_an_error_survives_when_sqlite_undoes_everything(
+async def test_an_error_survives_when_sqlite_undoes_everything(
     storage: StorageAdapter,
 ) -> None:
     # Given a block that fails with an error after which SQLite undid all of it
     with pytest.raises(sqlite3.Error, match="disk is full"), storage.transaction():
-        save_record(storage, "note://too-large")
+        await save_record(storage, "note://too-large")
 
     # When another record is saved, then it is stored as usual
-    save_record(storage, "note://later")
+    await save_record(storage, "note://later")
     assert [record.uri for record in read_records(storage)] == ["note://later"]

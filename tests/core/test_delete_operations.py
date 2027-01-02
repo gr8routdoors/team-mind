@@ -1,5 +1,7 @@
 """
-SPEC-011 / STORY-007: Delete Operations (Cascade + delete_by_id)
+SPEC-011 / STORY-007: Delete Operations
+
+The record is named by its key (SPEC-013). Deleting one by its id is gone.
 """
 
 from typing import NamedTuple
@@ -10,11 +12,13 @@ from stored import (
     WHOLE_RECORD,
     Parts,
     count_parts,
+    read_records,
+    save_copy,
     save_parent,
     save_record,
 )
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordKey, StorageAdapter
 
 PAGE = "file:///docs/guide.md"
 
@@ -27,45 +31,43 @@ class Document(NamedTuple):
 
 
 @pytest.fixture
-def document(storage: StorageAdapter) -> Document:
+async def document(storage: StorageAdapter) -> Document:
     """A document at ``PAGE`` with three segments, each with a URI of its own."""
-    parent = save_parent(storage, PAGE)
+    parent = await save_parent(storage, PAGE)
     segments = [
-        save_record(storage, f"{PAGE}#{number}", parent_id=parent)
+        await save_record(storage, f"{PAGE}#{number}", parent_id=parent)
         for number in range(3)
     ]
     return Document(parent, segments)
 
 
-# --- delete_by_uri ---
-
-
-def test_deleting_a_document_by_uri_deletes_its_segments(
+async def test_deleting_a_document_deletes_its_segments(
     storage: StorageAdapter, document: Document
 ) -> None:
     """
-    AC-001: delete_by_uri on a parent deletes it and all its segments.
+    AC-001: deleting a document deletes it and all its segments.
+    AC-007: it returns how many were deleted: the document and each segment.
     """
     # Given a document with three segments
-    # When it is deleted by its URI
-    count = storage.delete_by_uri(PAGE, "notes", "document")
+    # When it is deleted
+    count = await storage.delete(RecordKey(PAGE, "notes", "document"))
 
     # Then all four are counted, and no row, weight or vector is left
     assert count == 1 + len(document.segments)
     assert count_parts(storage) == NOTHING
 
 
-def test_deleting_a_segment_by_uri_deletes_only_that_segment(
+async def test_deleting_a_segment_deletes_only_that_segment(
     storage: StorageAdapter, document: Document
 ) -> None:
     """
-    AC-002: delete_by_uri on a segment's own URI deletes only that segment.
+    AC-002: deleting a segment leaves its document and the other segments alone.
     """
     # Given a document with three segments
     first, *others = document.segments
 
-    # When one segment is deleted by its URI
-    count = storage.delete_by_uri(f"{PAGE}#0", "notes", "note")
+    # When one segment is deleted
+    count = await storage.delete(RecordKey(f"{PAGE}#0", "notes", "note"))
 
     # Then only that one is gone
     assert count == 1
@@ -74,18 +76,18 @@ def test_deleting_a_segment_by_uri_deletes_only_that_segment(
     assert [count_parts(storage, other) for other in others] == [WHOLE_RECORD] * 2
 
 
-def test_deleting_a_standalone_record_by_uri_deletes_just_that(
+async def test_deleting_a_standalone_record_deletes_just_that(
     storage: StorageAdapter,
 ) -> None:
     """
-    AC-003: delete_by_uri on a record without segments deletes just that record.
+    AC-003: deleting a record without segments deletes just that record.
     """
     # Given a record with neither a parent nor segments, and another one
-    record = save_record(storage, "note://1")
-    other = save_record(storage, "note://2")
+    record = await save_record(storage, "note://1")
+    other = await save_record(storage, "note://2")
 
-    # When it is deleted by its URI
-    count = storage.delete_by_uri("note://1", "notes", "note")
+    # When it is deleted
+    count = await storage.delete(RecordKey("note://1", "notes", "note"))
 
     # Then it is gone, and the other one stays
     assert count == 1
@@ -93,73 +95,52 @@ def test_deleting_a_standalone_record_by_uri_deletes_just_that(
     assert count_parts(storage, other) == WHOLE_RECORD
 
 
-# --- delete_by_id ---
-
-
-def test_deleting_a_document_by_id_deletes_its_segments(
-    storage: StorageAdapter, document: Document
+async def test_deleting_what_was_stored_twice_deletes_both(
+    storage: StorageAdapter,
 ) -> None:
-    """
-    AC-004: delete_by_id on a parent deletes all its segments, then the parent.
-    AC-007: it returns how many were deleted: the parent and each segment.
-    """
-    # Given a document with three segments
-    # When it is deleted by its id
-    count = storage.delete_by_id(document.parent)
+    # Given an older file with two records under one key, and one under another
+    record = await save_record(storage, "note://1")
+    copy = save_copy(storage, record)
+    other = await save_record(storage, "note://2")
 
-    # Then all four are counted, and no row, weight or vector is left
-    assert count == 1 + len(document.segments)
-    assert count_parts(storage) == NOTHING
+    # When the first key is deleted
+    count = await storage.delete(RecordKey("note://1", "notes", "note"))
+
+    # Then nothing of either is left, and the other record stays
+    assert count == 2
+    assert [count_parts(storage, each) for each in (record, copy)] == [NOTHING] * 2
+    assert [stored.id for stored in read_records(storage)] == [other]
 
 
-def test_deleting_a_segment_by_id_deletes_only_that_segment(
-    storage: StorageAdapter, document: Document
+@pytest.mark.parametrize(
+    ("plugin", "record_type"), [("other", "note"), ("notes", "recipe")]
+)
+async def test_deleting_a_record_spares_other_plugins_and_record_types(
+    storage: StorageAdapter, plugin: str, record_type: str
 ) -> None:
-    """
-    AC-005: delete_by_id on a segment leaves its parent and siblings alone.
-    """
-    # Given a document with three segments
-    first, *others = document.segments
+    # Given two records under one URI, of another plugin or another type
+    await save_record(storage, plugin="notes", record_type="note")
+    spared = await save_record(storage, plugin=plugin, record_type=record_type)
 
-    # When one segment is deleted by its id
-    count = storage.delete_by_id(first)
+    # When only the first is meant
+    count = await storage.delete(RecordKey("note://1", "notes", "note"))
 
-    # Then only that one is gone
+    # Then the other stays
     assert count == 1
-    assert count_parts(storage, first) == NOTHING
-    assert count_parts(storage, document.parent) == Parts(documents=1)
-    assert [count_parts(storage, other) for other in others] == [WHOLE_RECORD] * 2
+    assert [record.id for record in read_records(storage)] == [spared]
 
 
-def test_deleting_a_standalone_record_by_id_deletes_just_that(
+async def test_deleting_what_is_not_there_deletes_nothing(
     storage: StorageAdapter,
 ) -> None:
     """
-    AC-006: delete_by_id on a record without segments deletes just that record.
-    AC-007: it returns how many were deleted: one.
-    """
-    # Given a record with neither a parent nor segments, and another one
-    record = save_record(storage, "note://1")
-    other = save_record(storage, "note://2")
-
-    # When it is deleted by its id
-    count = storage.delete_by_id(record)
-
-    # Then it is gone, and the other one stays
-    assert count == 1
-    assert count_parts(storage, record) == NOTHING
-    assert count_parts(storage, other) == WHOLE_RECORD
-
-
-def test_deleting_an_unknown_id_does_nothing(storage: StorageAdapter) -> None:
-    """
-    AC-008: delete_by_id returns 0 and does nothing when the id does not exist.
+    AC-008: a delete returns 0 and does nothing when there is no such record.
     """
     # Given a store with one record
-    record = save_record(storage)
+    record = await save_record(storage)
 
-    # When an id that isn't there is deleted
-    count = storage.delete_by_id(99999)
+    # When a record that isn't there is deleted
+    count = await storage.delete(RecordKey("note://missing", "notes", "note"))
 
     # Then nothing is
     assert count == 0

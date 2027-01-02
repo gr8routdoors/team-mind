@@ -250,16 +250,15 @@ class MyIngestionPlugin(IngestProcessor):
             # Write through the canonical path. write_record validates the payload
             # against the schema, embeds embed_source, hashes, seeds reliability
             # (bundle.reliability_hint -> default -> 0.0), and inserts, or updates
-            # the record already stored for this uri. No manual embedding or
-            # save_payload — those bypass schema validation.
-            doc_id = write_record(
+            # the record already stored for this uri. Saving to bundle.storage
+            # directly would do none of that.
+            doc_id = await write_record(
                 bundle.storage,
                 "processed_item",
                 payload,
                 uri,
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
-                context=bundle.contexts.get(uri),
                 plugin_version=self.version,  # stored only if you pass it
             )
             doc_ids.append(doc_id)
@@ -464,7 +463,7 @@ Keep these distinct when you author record types. **`record_type` is not `semant
 As of SPEC-012 (ADR-011), a record type's `schema` is no longer advisory. Two rules now hold for **every** record type you declare — submittable or not:
 
 1. **The schema is mandatory.** It must be a **non-empty JSON Schema** (`{"type": "object", "properties": {...}}`). Registration rejects a plugin whose record type has a missing or empty schema, an invalid schema, or one without `"type": "object"` at its root. That last rule catches a bare property map (`{"name": {"type": "string"}}`), which JSON Schema would accept and then use to validate nothing.
-2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The lower-level storage methods, such as `save_payload`, validate nothing.
+2. **It is enforced on every write.** Write through the canonical `write_record` path (below), which validates the payload against the schema and **rejects it — writing nothing — on failure**. This holds for external pushes *and* for a plugin writing its own refined output. The store itself, `bundle.storage.save(...)`, validates nothing.
 
 Create a `RecordTypeSpec` for each plugin. Registration writes the plugin's name into it, so it refuses an object that another registered plugin has declared. Plugins can share the schema.
 
@@ -496,14 +495,13 @@ spec = next(rt for rt in self.record_types if rt.name == "processed_item")
 spec.plugin = self.name
 
 try:
-    doc_id = write_record(
-        bundle.storage,                 # the per-tenant StorageAdapter
+    doc_id = await write_record(
+        bundle.storage,                 # where this ingest stores its records
         "processed_item",               # record_type (routing / ownership key)
         {"summary": "..."},             # payload — stored 1:1 as metadata
         uri,                            # identity, with plugin and record_type
         spec=spec,                      # keyword-only from here on
         reliability_hint=bundle.reliability_hint,  # top rung of the SPEC-007 ladder
-        context=bundle.contexts.get(uri),          # optional — see below
         parent_id=parent_id,            # optional — link a segment to its parent
         semantic_type=",".join(bundle.semantic_types) or None,  # envelope fields, raw path only
         media_type=media_type,
@@ -518,7 +516,7 @@ except RecordValidationError as exc:
 
 What `write_record` does, in order: **(1) validate** the payload against `spec.schema` (reject on failure, write nothing); **(2) embed** the text at `spec.embed_source` if declared, else store no vector; **(3) content_hash** the payload; **(4) seed reliability** via the SPEC-007 ladder (`reliability_hint` → `spec.default_reliability` → `0.0`); **(5) idempotency** — insert a new row, or update the existing one in place (preserving its `doc_id` and its earned weight); **(6) store** the payload 1:1 as `metadata`. It returns the `doc_id`.
 
-**Insert or update** is decided by identity: if a row with the same `(uri, plugin, record_type)` exists, it is updated. `context` only says which row to prefer if there are several; leaving it out does **not** force an insert. To start fresh, delete the old row first (see [Updating and replacing documents](#updating-and-replacing-documents)).
+**Insert or update** is decided by identity: if a row with the same `(uri, plugin, record_type)` exists, it is updated. To start fresh, delete the old row first (see [Updating and replacing documents](#updating-and-replacing-documents)).
 
 | Field | On insert | On update |
 |---|---|---|
@@ -562,7 +560,7 @@ from team_mind_mcp.toolkit import text_to_embed
 texts = [text_to_embed(payload, spec) or "" for payload in payloads]
 vectors = await embed_in_background(texts)  # one vector for each text, in order
 for uri, payload, vector in zip(uris, payloads, vectors):
-    write_record(bundle.storage, spec.name, payload, uri, spec=spec, vector=vector)
+    await write_record(bundle.storage, spec.name, payload, uri, spec=spec, vector=vector)
 ```
 
 `text_to_embed` returns the text that `embed_source` names, or `None` without an `embed_source`. A `vector` is ignored for such a record type.
@@ -863,15 +861,14 @@ class MyPlugin(IngestProcessor):
 
             # write_record applies the ladder: bundle.reliability_hint (Layer 1)
             # -> spec.default_reliability (Layer 2) -> 0.0 (Layer 3), seeding
-            # usage_score. No manual resolution, no initial_score plumbing.
-            doc_id = write_record(
+            # usage_score. You don't resolve or pass on a score yourself.
+            doc_id = await write_record(
                 bundle.storage,
                 "my_record_type",
                 {"content": content},
                 uri,
                 spec=spec,
                 reliability_hint=bundle.reliability_hint,
-                context=bundle.contexts.get(uri),
                 plugin_version=self.version,
             )
             doc_ids.append(doc_id)
@@ -895,15 +892,13 @@ def _read_file(uri: str) -> str:
     return path_from_uri(uri).read_text(encoding="utf-8")
 ```
 
-> Under the hood `write_record` passes the resolved value as `initial_score` to `save_payload` — the mechanism below is unchanged, you just no longer wire it by hand.
+### What the starting score does
 
-### What `initial_score` does
+`write_record` stores the resolved value as the record's starting score. It seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, and the first feedback signal is added to it: a seed of 0.8 and a signal of +3 give 3.8. From then on the seed counts for less with every signal. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
 
-`initial_score` seeds `usage_score` in the `doc_weights` table when the document is first created. The `signal_count` remains `0`, and the first feedback signal is added to it: a seed of 0.8 and a signal of +3 give 3.8. From then on the seed counts for less with every signal. Documents with a higher initial score rank higher in search results immediately after ingestion — before any feedback arrives.
-
-- `initial_score=0.0` (default) — no bias; ranking is purely by vector distance.
-- `initial_score=0.8` — document gets a moderate quality head start in rankings.
-- `initial_score=1.0` — maximum initial boost.
+- `0.0` (default) — no bias; ranking is purely by vector distance.
+- `0.8` — document gets a moderate quality head start in rankings.
+- `1.0` — maximum initial boost.
 
 ### Caller-side usage
 
@@ -1034,13 +1029,12 @@ What to do depends on how many records a source yields.
 ```python
 for uri in bundle.uris:
     content = bundle.contents[uri] if uri in bundle.contents else _read_file(uri)
-    write_record(
+    await write_record(
         bundle.storage, "my_type",
         {"content": content},
         uri,
         spec=spec,
         reliability_hint=bundle.reliability_hint,
-        context=bundle.contexts.get(uri),
         plugin_version=self.version,
     )
 ```
@@ -1076,32 +1070,29 @@ Default is `"0.0.0"`. `store_sources` takes it from your plugin. Pass it as `plu
 
 **Update a record in place** (keeps its `doc_id` and score) by writing to the same URI again:
 ```python
-doc_id = write_record(
+doc_id = await write_record(
     bundle.storage, "my_type",
     {"chunk": "updated content", "version": 2},
     uri,
     spec=spec,
-    context=bundle.contexts.get(uri),
     plugin_version=self.version,
 )
 ```
 
 **Replace a source** when the number of records per source can change. [`store_sources`](#storing-sources-with-segments) puts the new version in place of the old one, and the segments that are still there keep their feedback.
 
-**Delete a document** with `delete_by_uri`. Its segments go with it:
+**Delete a document** with `delete`, which returns how many records that were. Its segments go with it:
 ```python
-bundle.storage.delete_by_uri(
-    uri="file:///doc.md",
-    plugin=self.name,
-    record_type="document_source",
-)
+from team_mind_mcp.storage import RecordKey
+
+await bundle.storage.delete(RecordKey("file:///doc.md", self.name, "document_source"))
 ```
 
-`delete_by_uri` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together. The `feedback_log` entries stay.
+`delete` matches one exact URI, plugin and record type, so it won't touch another plugin's data for the same URI. It also won't find segments by their source's URI: `file:///doc.md` and `file:///doc.md#chunk-0` are different URIs, and only the parent link connects them. Deletion removes the document, vector, and weight rows together. The `feedback_log` entries stay.
 
 **Which to use:** If your records have stable identities (e.g., a user preference by ID), write to the same URI and let `write_record` update in place. If the document's structure changes on update (paragraphs added/removed), use `store_sources`.
 
-> **Prefer `write_record`.** The lower-level `save_payload` / `update_payload` on `StorageAdapter` bypass schema validation, embedding, hashing, and reliability seeding — they are `write_record`'s internals, reserved for framework-internal use. Plugins write single records with `write_record`, and sources with segments with `store_sources`.
+> **Prefer `write_record`.** `bundle.storage.save(...)` stores a record as it is, without schema validation, embedding, hashing, or reliability seeding. `write_record` does all of that first, and then calls it. Plugins write single records with `write_record`, and sources with segments with `store_sources`.
 
 ### Score averaging (not additive)
 
@@ -1134,7 +1125,7 @@ When storing content in embedded mode (`local_payload`), the URI is just a **str
 "api://weather/2026-03-25"
 ```
 
-The URI serves as a logical identifier for `delete_by_uri` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other.
+The URI serves as a logical identifier for `delete` and `get_full_document` lookups regardless of storage mode. `get_full_document` answers only for a URI that something was ingested under, and refuses any other.
 
 Several things can be stored under one URI, and the reply holds all of them, each in a content block of its own:
 

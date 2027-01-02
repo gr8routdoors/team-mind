@@ -15,7 +15,6 @@ from typing import NamedTuple
 
 import pytest
 from stored import (
-    ANY_VECTOR,
     Parts,
     StoredRecord,
     count_parts,
@@ -214,7 +213,7 @@ async def test_an_older_database_gets_a_log_and_a_count_of_ratings(
     storage: StorageAdapter,
 ) -> None:
     # Given a database with a record, from before ratings were counted or logged
-    record = save_record(storage, "note://1")
+    record = await save_record(storage, "note://1")
     storage.close()
     run_sql(storage, "DROP TABLE feedback_log")
     run_sql(storage, "ALTER TABLE doc_weights DROP COLUMN signal_count")
@@ -234,13 +233,13 @@ async def test_a_record_from_before_weights_counts_as_unrated(
 ) -> None:
     """SPEC-004 / STORY-002 / AC-005: Existing Databases Get Migration"""
     # Given a record without a weight, between a better and a worse one
-    save_record(storage, "disliked", starting_score=-1.0)
-    old = save_record(storage, "old")
-    save_record(storage, "liked", starting_score=1.0)
+    await save_record(storage, "disliked", starting_score=-1.0)
+    old = await save_record(storage, "old")
+    await save_record(storage, "liked", starting_score=1.0)
     run_sql(storage, "DELETE FROM doc_weights WHERE doc_id = ?", old)
 
     # When it is updated in place
-    storage.update_payload(old, {}, ANY_VECTOR)
+    await save_record(storage, "old", {"new": True})
 
     # Then it still has none
     assert count_parts(storage, old) == Parts(documents=1, vectors=1)
@@ -256,8 +255,8 @@ async def test_a_record_whose_metadata_is_null_matches_no_filter(
 ) -> None:
     """SPEC-010 / STORY-004: NULL metadata is left out when there is a filter"""
     # Given a record with metadata, and one that has NULL there
-    save_record(storage, "sad", {"mood": "sad"}, starting_score=1.0)
-    bare = save_record(storage, "bare")
+    await save_record(storage, "sad", {"mood": "sad"}, starting_score=1.0)
+    bare = await save_record(storage, "bare")
     run_sql(storage, "UPDATE documents SET metadata = NULL WHERE id = ?", bare)
 
     # When everything is searched, then both are found

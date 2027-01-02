@@ -10,16 +10,12 @@ from team_mind_mcp.storage.records import (
     StoredSource,
     StoredVersion,
 )
-from team_mind_mcp.storage.sqlite.documents import find_versions, read_metadata
+from team_mind_mcp.storage.sqlite.documents import find_versions_of, read_metadata
 
 
 def find(connection: sqlite3.Connection, key: RecordKey) -> StoredSource:
     """Tell what is stored under a key, which may be nothing."""
-    versions = [
-        version
-        for version in find_versions(connection, key.uri, key.plugin)
-        if version.record_type == key.record_type
-    ]
+    versions = find_versions_of(connection, key)
     return StoredSource(
         revision=_revision_of(versions),
         versions=versions,

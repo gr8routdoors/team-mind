@@ -57,7 +57,7 @@ Record writes go through **one** method — `team_mind_mcp.toolkit.write_record`
 
 **One exception: SPEC-011 parents.** A parent has no vector and no weight row, and `write_record` always creates a weight row. A plugin therefore checks the parent's payload with `validate_record` and stores it with `save_parent`. Here the validation is the plugin's duty, not the storage layer's. (Since SPEC-013, `store_sources` does both for the plugin. It stores the segments too, and prepares each one with the same function as `write_record`.)
 
-Because `write_record` is the write path for everything else, **validation is universal and free**: every record — pushed externally *or* written by a plugin refining raw input — is validated against its record type's published schema, and the external endpoint carries no validation logic of its own. The storage methods below it validate nothing, so a plugin that calls `save_payload` itself bypasses the check. Validation lives *inside* the write method, not as a separate pipeline step and not as a multi-dialect validator registry — a single function against a single IDL.
+Because `write_record` is the write path for everything else, **validation is universal and free**: every record — pushed externally *or* written by a plugin refining raw input — is validated against its record type's published schema, and the external endpoint carries no validation logic of its own. The store below it validates nothing, so a plugin that calls its `save` itself bypasses the check. Validation lives *inside* the write method, not as a separate pipeline step and not as a multi-dialect validator registry — a single function against a single IDL.
 
 ### 3. Mandatory schema for every record type; `submittable` is exposure only
 

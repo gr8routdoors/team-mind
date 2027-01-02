@@ -39,7 +39,7 @@ def test_there_is_an_index_on_the_semantic_type(storage: StorageAdapter) -> None
     assert indexed == [("semantic_type",)]
 
 
-def test_records_from_before_the_two_types_are_kept(tmp_path: Path) -> None:
+async def test_records_from_before_the_two_types_are_kept(tmp_path: Path) -> None:
     """AC-004: Migration Applies Cleanly to Existing Data"""
     # Given a database from before both columns, with a record
     database = tmp_path / "old.sqlite"
@@ -64,7 +64,7 @@ def test_records_from_before_the_two_types_are_kept(tmp_path: Path) -> None:
     # When it is opened, and another record is saved
     storage = StorageAdapter(str(database))
     storage.initialize()
-    save_record(storage, "note://2")
+    await save_record(storage, "note://2")
     kept, new = read_records(storage)
     storage.close()
 

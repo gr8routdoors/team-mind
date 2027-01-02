@@ -8,7 +8,6 @@ import asyncio
 import sqlite3
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from files import write_file
@@ -22,6 +21,8 @@ from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import (
     SENT_TEXT,
+    DocumentDraft,
+    RecordDraft,
     Revision,
     SavedSource,
     SourceDraft,
@@ -116,11 +117,13 @@ def fail_at(monkeypatch: pytest.MonkeyPatch, uri: str, failure: BaseException) -
     add_document = writes.add_document
 
     def add_or_fail(
-        connection: sqlite3.Connection, uri_to_add: str, *args: Any, **options: Any
+        connection: sqlite3.Connection,
+        draft: DocumentDraft | RecordDraft,
+        parent_id: int | None = None,
     ) -> int:
-        if uri_to_add == uri:
+        if draft.key.uri == uri:
             raise failure
-        return add_document(connection, uri_to_add, *args, **options)
+        return add_document(connection, draft, parent_id)
 
     monkeypatch.setattr(writes, "add_document", add_or_fail)
 
@@ -237,7 +240,7 @@ async def test_a_text_that_another_program_stores_first_is_stored_once(
     ) -> SavedSource:
         monkeypatch.setattr(storage, "replace_source", replace_source)
         its_records.append(
-            save_parent(
+            await save_parent(
                 other_tenants.get_adapter("default"),
                 NOTE,
                 plugin=markdown.name,

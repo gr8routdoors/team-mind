@@ -28,18 +28,20 @@ async def document(storage: StorageAdapter) -> SavedIds:
 
     The segments are not in the order of their URIs. Another document has one too.
     """
-    other = save_parent(storage, "file:///other.md")
-    parent = save_parent(storage, PAGE, {"title": "Page"})
-    last = save_record(
+    other = await save_parent(storage, "file:///other.md")
+    parent = await save_parent(storage, PAGE, {"title": "Page"})
+    last = await save_record(
         storage, f"{PAGE}#9", {"text": "End"}, parent_id=parent, starting_score=4.0
     )
-    save_record(storage, "file:///other.md#1", parent_id=other, starting_score=3.0)
+    await save_record(
+        storage, "file:///other.md#1", parent_id=other, starting_score=3.0
+    )
     for number, score in enumerate([5.0, -5.0, -5.0], start=2):
-        hidden = save_record(
+        hidden = await save_record(
             storage, f"{PAGE}#{number}", parent_id=parent, starting_score=score
         )
         await hide(storage, hidden)
-    first = save_record(
+    first = await save_record(
         storage, f"{PAGE}#1", {"text": "Start"}, parent_id=parent, starting_score=1.0
     )
     return SavedIds(parent, last, first)
@@ -51,10 +53,12 @@ async def without_segments(
 ) -> int:
     """A stored record that has no segment to show."""
     if request.param == "standalone record":
-        return save_record(storage, PAGE, {"title": "Page"}, record_type="document")
-    parent = save_parent(storage, PAGE, {"title": "Page"})
+        return await save_record(
+            storage, PAGE, {"title": "Page"}, record_type="document"
+        )
+    parent = await save_parent(storage, PAGE, {"title": "Page"})
     if request.param == "document with a hidden segment":
-        hidden = save_record(storage, parent_id=parent, starting_score=3.0)
+        hidden = await save_record(storage, parent_id=parent, starting_score=3.0)
         await hide(storage, hidden)
     return parent
 
@@ -128,10 +132,10 @@ async def test_everything_under_a_uri_is_returned_once_and_oldest_first(
     storage: StorageAdapter,
 ) -> None:
     # Given a hidden record and a document under one URI, with a segment there too
-    note = save_record(storage, PAGE)
+    note = await save_record(storage, PAGE)
     await hide(storage, note)
-    parent = save_parent(storage, PAGE)
-    save_record(storage, PAGE, parent_id=parent)
+    parent = await save_parent(storage, PAGE)
+    await save_record(storage, PAGE, record_type="part", parent_id=parent)
 
     # When that URI is asked for, then both are there, and the hidden one says so
     found = await storage.documents_at(PAGE)
@@ -145,7 +149,7 @@ async def test_a_text_that_was_sent_in_is_apart_from_the_metadata(
     storage: StorageAdapter,
 ) -> None:
     # Given a document with the text that was sent in for it
-    save_parent(storage, PAGE, {"title": "Page"})
+    await save_parent(storage, PAGE, {"title": "Page"})
     storage.keep_sent_text(PAGE, "notes", "Sent")
 
     # When it is read, then the text is not among its metadata
@@ -155,5 +159,5 @@ async def test_a_text_that_was_sent_in_is_apart_from_the_metadata(
 
 async def test_nothing_is_found_under_an_unknown_uri(storage: StorageAdapter) -> None:
     """STORY-005 / AC-006: What isn't stored can't be read"""
-    save_record(storage, PAGE)
+    await save_record(storage, PAGE)
     assert await storage.documents_at("file:///none.md") == []

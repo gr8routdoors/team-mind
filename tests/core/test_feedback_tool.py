@@ -11,7 +11,7 @@ from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordKey, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 PAGE = "file:///page.md"
@@ -23,9 +23,9 @@ def feedback(tenants: TenantStorageManager) -> FeedbackPlugin:
 
 
 @pytest.fixture
-def record(storage: StorageAdapter) -> int:
+async def record(storage: StorageAdapter) -> int:
     """A record of ``PAGE`` in the default tenant that nobody rated yet."""
-    return save_record(storage, PAGE)
+    return await save_record(storage, PAGE)
 
 
 async def rate(
@@ -206,7 +206,7 @@ async def test_refused_feedback_is_not_kept(
     storage: StorageAdapter, feedback: FeedbackPlugin
 ) -> None:
     # Given a document whose text is in a segment, so that it can't be rated itself
-    parent = save_parent(storage, PAGE)
+    parent = await save_parent(storage, PAGE)
 
     # When it is rated
     with pytest.raises(ValueError, match="No weight entry"):
@@ -223,7 +223,7 @@ async def test_feedback_outlives_its_record(
     await rate(feedback, record, -5, reason="wrong")
 
     # When the record is deleted
-    assert storage.delete_by_uri(PAGE, "notes", "note") == 1
+    assert await storage.delete(RecordKey(PAGE, "notes", "note")) == 1
 
     # Then what was said about it can still be read
     [kept] = await list_feedback(feedback)
@@ -243,7 +243,7 @@ async def test_feedback_is_found_under_the_uri_as_it_is_stored(
 ) -> None:
     # Given a rated record whose URI an older version stored as it was given
     uri = "file:///my page.md"
-    await rate(feedback, save_record(storage, uri), 2, reason="right")
+    await rate(feedback, await save_record(storage, uri), 2, reason="right")
 
     # When the feedback is listed with that spelling, then it is found
     listed = await list_feedback(feedback, uri)
@@ -259,7 +259,7 @@ async def test_feedback_stays_in_the_tenant_that_it_names(
     # Given a record in another tenant with the same id and URI
     tenants.create_tenant("acme")
     acme = tenants.get_adapter("acme")
-    assert save_record(acme, PAGE) == record
+    assert await save_record(acme, PAGE) == record
 
     # When each is rated, the default tenant's without naming it
     await rate(feedback, record, 5, tenant_id="acme", reason="in acme")

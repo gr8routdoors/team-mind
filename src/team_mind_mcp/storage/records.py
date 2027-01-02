@@ -47,20 +47,6 @@ class SearchFilters:
 NO_FILTERS = SearchFilters()
 
 
-@dataclass(frozen=True, kw_only=True)
-class Envelope:
-    """What is stored about a record next to its metadata.
-
-    None is for what the caller doesn't say. A record that is updated keeps that.
-    """
-
-    content_hash: str | None = None
-    plugin_version: str | None = None
-    semantic_type: str | None = None
-    media_type: str | None = None
-    parent_id: int | None = None
-
-
 @dataclass(frozen=True)
 class RecordKey:
     """What a new version of a record has in common with the old one."""
@@ -93,12 +79,14 @@ class RecordDraft(_Draft):
     """A record that is ready to be stored.
 
     Without a vector it is only found by its metadata and its score. The score halves
-    with every half-life, and doesn't fade if there is none.
+    with every half-life, and doesn't fade if there is none. ``parent_id`` is for a
+    segment that is saved by itself, and names the document that it belongs to.
     """
 
     vector: Vector | None = None
     starting_score: float = 0.0
     half_life_days: float | None = None
+    parent_id: RecordId | None = None
 
 
 @dataclass(frozen=True)

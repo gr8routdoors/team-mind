@@ -9,7 +9,7 @@ from team_mind_mcp.storage import StorageAdapter
 
 
 @pytest.fixture
-def scattered(storage: StorageAdapter) -> StorageAdapter:
+async def scattered(storage: StorageAdapter) -> StorageAdapter:
     """Six records of three plugins, each further from ``vector(0.0)``."""
     for distance, (uri, plugin, record_type) in enumerate(
         [
@@ -21,7 +21,7 @@ def scattered(storage: StorageAdapter) -> StorageAdapter:
             ("zb1", "plugin_z", "type_b"),
         ]
     ):
-        save_record(
+        await save_record(
             storage,
             uri,
             near=vector(float(distance)),

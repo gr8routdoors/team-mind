@@ -43,7 +43,7 @@ Both paths — and any plugin refining its own output — write through a **sing
 
 #### The Validated Write Path (SPEC-012)
 
-Every record — pushed externally via `submit_structured`, extracted by a processor on the raw path, or produced by a future meta-plugin — is written through **one** toolkit method, `write_record`. Making it the single choke point means schema validation is universal and free, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no vector and no weight row: `store_sources`, the method that stores a source with its segments, checks its payload and stores it. The segments go through `write_record`. The storage methods below `write_record` validate nothing, so a plugin that calls `save_payload` itself bypasses the check.
+Every record — pushed externally via `submit_structured`, extracted by a processor on the raw path, or produced by a future meta-plugin — is written through **one** toolkit method, `write_record`. Making it the single choke point means schema validation is universal and free, and the external endpoint needs no validation logic of its own. The one exception is a SPEC-011 parent, which has no vector and no weight row: `store_sources`, the method that stores a source with its segments, checks its payload and stores it. The segments go through `write_record`. The store below `write_record` validates nothing, so a plugin that calls its `save` itself bypasses the check.
 
 `write_record` owns, in order: **validate** the payload against the record type's JSON Schema (reject and write nothing on failure) → **embed** the text at the declared `embed_source` (or store no vector) → **content_hash** → **reliability ladder** (SPEC-007) → **idempotency** (insert vs. update-in-place, SPEC-005) → **store the payload 1:1 as `metadata`**.
 
@@ -229,7 +229,7 @@ CREATE INDEX idx_documents_parent_id ON documents(parent_id);
 
 ### Cascade Deletes
 
-`delete_by_uri` on a parent automatically deletes all child segments, their vectors, and their weight rows. Deleting a single segment removes only that segment — the parent and siblings are unaffected.
+Deleting a parent (`delete`, given its URI, plugin and record type) also deletes all child segments, their vectors, and their weight rows. Deleting a single segment removes only that segment — the parent and siblings are unaffected.
 
 ## Key Architectural Decisions
 

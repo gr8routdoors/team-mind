@@ -11,6 +11,8 @@ from team_mind_mcp.storage.records import (
     FeedbackEntry,
     NearRecord,
     RatedRecord,
+    RecordDraft,
+    RecordId,
     RecordKey,
     RecordScore,
     RecordType,
@@ -37,6 +39,22 @@ class RecordStore(ABC):
     # --- Saving and deleting ---
 
     @abstractmethod
+    async def save(self, record: RecordDraft) -> RecordId:
+        """Store a record, in place of the one with its key if there is one.
+
+        A record that was there keeps its id, its score, its ratings and whether it is
+        hidden. What the new one leaves at None below ``half_life_days`` stays too. In a
+        store that holds several records with the key, the oldest is the one replaced.
+
+        Returns:
+            The id of the record.
+
+        Raises:
+            ValueError: There is no document with its ``parent_id``, or that is the
+                record itself.
+        """
+
+    @abstractmethod
     async def find_source(self, key: RecordKey) -> StoredSource:
         """Tell what is stored under a key, which may be nothing."""
 
@@ -59,6 +77,14 @@ class RecordStore(ABC):
         Raises:
             SourceChangedError: Something else has been stored or deleted under the key
                 since then.
+        """
+
+    @abstractmethod
+    async def delete(self, key: RecordKey) -> int:
+        """Delete everything that is stored under a key, with the segments of it.
+
+        Returns:
+            How many records that were, segments included.
         """
 
     # --- Reading ---
