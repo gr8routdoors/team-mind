@@ -14,7 +14,7 @@ from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reindex import reindex
 from team_mind_mcp.storage import RecordType, StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 from team_mind_mcp.toolkit import write_record
 
 FACT = RecordTypeSpec(
@@ -54,15 +54,15 @@ async def mark_outdated(storage: StorageAdapter) -> None:
 
 @pytest.mark.usefixtures("facts")
 async def test_every_record_of_every_tenant_gets_a_new_vector(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     registry: PluginRegistry,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given two tenants with more old records than are read at a time
     monkeypatch.setattr("team_mind_mcp.reindex._TEXTS_AT_A_TIME", 2)
     monkeypatch.setattr("team_mind_mcp.storage.sqlite.adapter._RECORDS_AT_A_TIME", 3)
-    tenants.create_tenant("second")
-    storages = [tenants.get_adapter(tenant) for tenant in ("default", "second")]
+    await tenants.create_tenant("second")
+    storages = [await tenants.records_of(tenant) for tenant in ("default", "second")]
     saved = [
         (storage, number, await save_old_fact(storage, number))
         for storage in storages
@@ -84,7 +84,7 @@ async def test_every_record_of_every_tenant_gets_a_new_vector(
 
 @pytest.mark.usefixtures("facts")
 async def test_a_record_that_changes_meanwhile_keeps_its_newer_vector(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     registry: PluginRegistry,
     monkeypatch: pytest.MonkeyPatch,
@@ -106,7 +106,7 @@ async def test_a_record_that_changes_meanwhile_keeps_its_newer_vector(
 
 @pytest.mark.usefixtures("facts")
 async def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     registry: PluginRegistry,
     monkeypatch: pytest.MonkeyPatch,
@@ -129,7 +129,7 @@ async def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
 
 
 async def test_records_without_a_known_text_are_counted_by_type(
-    tenants: TenantStorageManager, storage: StorageAdapter, registry: PluginRegistry
+    tenants: SqliteStorage, storage: StorageAdapter, registry: PluginRegistry
 ) -> None:
     # Given two old records of a plugin that is gone
     facts = [await save_old_fact(storage, number) for number in (1, 2)]

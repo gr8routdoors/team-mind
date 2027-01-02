@@ -7,8 +7,7 @@ from mcp.types import TextContent, Tool
 from team_mind_mcp.file_uris import addresses_to_try
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.plugins import ToolProvider
-from team_mind_mcp.storage import Feedback, FeedbackEntry, RecordStore
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Feedback, FeedbackEntry, RecordStore, Storage
 
 # How many entries list_feedback returns when the caller doesn't say.
 _DEFAULT_LIMIT = 50
@@ -17,8 +16,8 @@ _DEFAULT_LIMIT = 50
 class FeedbackPlugin(ToolProvider):
     """Lets AI agents and humans rate records, and read back why they were rated."""
 
-    def __init__(self, tenant_manager: TenantStorageManager):
-        self.tenant_manager = tenant_manager
+    def __init__(self, storage: Storage):
+        self.storage = storage
 
     @property
     def name(self) -> str:
@@ -130,8 +129,8 @@ class FeedbackPlugin(ToolProvider):
 
         record_id = int(doc_id)
         feedback = Feedback(signal=int(signal), hidden=tombstone, reason=reason)
-        with self.tenant_manager.keep_open(tenant_id) as records:
-            rated = await records.add_feedback(record_id, feedback)
+        records = await self.storage.records_of(tenant_id)
+        rated = await records.add_feedback(record_id, feedback)
 
         result: JsonObject = {
             "doc_id": record_id,
@@ -150,8 +149,8 @@ class FeedbackPlugin(ToolProvider):
         uri: str = arguments["uri"]
         limit: int = arguments.get("limit", _DEFAULT_LIMIT)
 
-        with self.tenant_manager.keep_open(tenant_id) as records:
-            entries = await _find_feedback(records, uri, limit)
+        records = await self.storage.records_of(tenant_id)
+        entries = await _find_feedback(records, uri, limit)
         listed = [_show(entry) for entry in entries]
         return [TextContent(type="text", text=json.dumps(listed, indent=2))]
 

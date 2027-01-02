@@ -15,7 +15,7 @@ from team_mind_mcp.media_types import normalize_media_type
 from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reliability import reliability_schema
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage
 from team_mind_mcp.toolkit import validate_record
 
 _DOCUMENT_SCHEMA: JsonSchema = {
@@ -114,9 +114,9 @@ class IngestionPlugin(ToolProvider):
         "submit_structured": {"records"},
     }
 
-    def __init__(self, registry: PluginRegistry, tenant_manager: TenantStorageManager):
+    def __init__(self, registry: PluginRegistry, storage: Storage):
         self.registry = registry
-        self.pipeline = IngestionPipeline(registry, tenant_manager)
+        self.pipeline = IngestionPipeline(registry, storage)
 
     @property
     def name(self) -> str:

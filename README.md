@@ -27,7 +27,7 @@ graph TD
 
         %% Multi-Tenancy Layer
         subgraph Multi-Tenancy
-            TSM[TenantStorageManager]
+            Storage[Storage]
             SYS[(system.sqlite<br/>plugins · tenants)]
             subgraph Shards
                 DB1[(default/data.sqlite)]
@@ -45,12 +45,12 @@ graph TD
     Registry --> TenantPlugin
 
     IngestPlugin -->|Triggers| Pipeline
-    Pipeline -->|routes by tenant_id| TSM
-    TSM -->|injects bundle.records| MarkdownPlugin
-    TSM --- SYS
-    TSM --- DB1
-    TSM --- DB2
-    RetrievePlugin -->|Fetches full docs| TSM
+    Pipeline -->|routes by tenant_id| Storage
+    Storage -->|injects bundle.records| MarkdownPlugin
+    Storage --- SYS
+    Storage --- DB1
+    Storage --- DB2
+    RetrievePlugin -->|Fetches full docs| Storage
 ```
 
 ### Core Components
@@ -136,7 +136,7 @@ Want to extend Team Mind with a new plugin? See the **[Plugin Developer Guide](a
   - SPEC-008: Semantic type routing — three-type model (semantic/media/record type), registration-time routing, available vs enabled activation model
   - SPEC-009: Record type rename (`doctype` → `record_type`) throughout codebase
 - **Phase 3: Reliability & Extensibility** - **IN PROGRESS**
-  - SPEC-010: Multi-tenancy & metadata search — per-tenant SQLite sharding, `TenantStorageManager`, scatter-gather cross-tenant queries, metadata filters via `json_extract`, optional vector query — **COMPLETE**
+  - SPEC-010: Multi-tenancy & metadata search — per-tenant SQLite sharding, scatter-gather cross-tenant queries, metadata filters via `json_extract`, optional vector query — **COMPLETE**
   - SPEC-011: Document segments — explicit parent-child hierarchy via `parent_id`, cascade deletes, aggregate scoring from children — **COMPLETE**
   - SPEC-012: Structured ingestion contracts — `submit_structured`, mandatory JSON Schemas enforced by `write_record`, inline content for `ingest_documents` — **COMPLETE**
 

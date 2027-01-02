@@ -15,11 +15,12 @@ from team_mind_mcp.storage import (
     RatedRecord,
     RecordStore,
     SearchFilters,
+    Storage,
+    TenantNotFoundError,
     Vector,
 )
 from team_mind_mcp.storage.interface import MOST_NEIGHBORS
 from team_mind_mcp.storage.scoring import rank_by_meaning
-from team_mind_mcp.tenant_manager import TenantStorageManager
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ class FromTenant(NamedTuple, Generic[T]):
 
 
 async def search_tenants(
-    tenants: TenantStorageManager,
+    storage: Storage,
     query: str | None,
     *,
     limit: int,
@@ -71,7 +72,7 @@ async def search_tenants(
     """The best records of several tenants, without the whole texts they hold.
 
     Args:
-        tenants: The storage of every tenant.
+        storage: Where the tenants' records are.
         query: What the records should be about, or None to rank them by score.
         limit: How many records to return.
         tenant_ids: The tenants to search, or None for all of them.
@@ -84,21 +85,21 @@ async def search_tenants(
     if limit < 0:
         raise ValueError("limit can't be negative")
     if query is None:
-        results = await _search_by_score(tenants, tenant_ids, limit, filters)
+        results = await _search_by_score(storage, tenant_ids, limit, filters)
     else:
-        results = await _search_by_meaning(tenants, tenant_ids, query, limit, filters)
+        results = await _search_by_meaning(storage, tenant_ids, query, limit, filters)
     return without_full_text(results)
 
 
 async def _search_by_score(
-    tenants: TenantStorageManager,
+    storage: Storage,
     tenant_ids: list[str] | None,
     limit: int,
     filters: SearchFilters,
 ) -> list[JsonObject]:
     """The records with the best scores, as a search tool shows them."""
     found = await ask_tenants(
-        tenants,
+        storage,
         lambda records: records.find_best_rated(limit=limit, filters=filters),
         tenant_ids,
     )
@@ -107,7 +108,7 @@ async def _search_by_score(
 
 
 async def _search_by_meaning(
-    tenants: TenantStorageManager,
+    storage: Storage,
     tenant_ids: list[str] | None,
     query: str,
     limit: int,
@@ -123,7 +124,7 @@ async def _search_by_meaning(
             return []
         return await find_by_meaning(records, vector, limit=limit, filters=filters)
 
-    found = await ask_tenants(tenants, search, tenant_ids)
+    found = await ask_tenants(storage, search, tenant_ids)
     if outdated:
         raise ValueError(
             "The search index is from an older version of Team Mind. Run "
@@ -135,38 +136,36 @@ async def _search_by_meaning(
 
 
 async def ask_tenants(
-    tenants: TenantStorageManager,
+    storage: Storage,
     question: Callable[[RecordStore], Awaitable[Sequence[T]]],
     tenant_ids: list[str] | None = None,
 ) -> list[FromTenant[T]]:
     """Ask the same of several tenants' records, and put the answers together.
 
     Args:
-        tenants: The storage of every tenant.
+        storage: Where the tenants' records are.
         question: What to ask of each tenant's records.
         tenant_ids: The tenants to ask, or None for all of them. One that doesn't exist
             holds nothing.
 
     Returns:
         Each thing that was found with its tenant's id, one tenant after the other.
-        A tenant's records stay open until it has answered.
 
     Raises:
         Exception: Whatever went wrong with a tenant, if nothing was found. A tenant
             that fails is left out, with a warning, if another one has results.
     """
     if tenant_ids is None:
-        tenant_ids = [tenant["tenant_id"] for tenant in tenants.list_tenants()]
+        tenant_ids = [tenant.tenant_id for tenant in await storage.list_tenants()]
 
     answers: list[FromTenant[T]] = []
     failures: list[Exception] = []
     for tenant_id in dict.fromkeys(tenant_ids):
-        if not tenants.has_tenant(tenant_id):
+        try:
+            found = await question(await storage.records_of(tenant_id))
+        except TenantNotFoundError:
             logger.warning("There is no tenant %r to query", tenant_id)
             continue
-        try:
-            with tenants.keep_open(tenant_id) as records:
-                found = await question(records)
         except Exception as error:
             logger.warning("Tenant %r could not be queried: %s", tenant_id, error)
             failures.append(error)

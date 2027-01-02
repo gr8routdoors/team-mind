@@ -140,8 +140,8 @@ Plugins create parent-child relationships during ingestion:
 
 ```python
 # Create parent first, then segments
-# (StorageAdapter has no tenant_id parameter — it operates on a per-tenant
-# database routed by TenantStorageManager, per ADR-010)
+# (`storage` holds the records of one tenant, per ADR-010, so no call takes a
+# tenant_id)
 parent_id = storage.save_parent(
     uri="user://user-123/sports-preferences",
     plugin="travel_plugin",

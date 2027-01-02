@@ -12,13 +12,13 @@ from tool_calls import ask
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import RecordKey, StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 PAGE = "file:///page.md"
 
 
 @pytest.fixture
-def feedback(tenants: TenantStorageManager) -> FeedbackPlugin:
+def feedback(tenants: SqliteStorage) -> FeedbackPlugin:
     return FeedbackPlugin(tenants)
 
 
@@ -251,14 +251,14 @@ async def test_feedback_is_found_under_the_uri_as_it_is_stored(
 
 
 async def test_feedback_stays_in_the_tenant_that_it_names(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     feedback: FeedbackPlugin,
     record: int,
 ) -> None:
     # Given a record in another tenant with the same id and URI
-    tenants.create_tenant("acme")
-    acme = tenants.get_adapter("acme")
+    await tenants.create_tenant("acme")
+    acme = await tenants.records_of("acme")
     assert await save_record(acme, PAGE) == record
 
     # When each is rated, the default tenant's without naming it
@@ -276,13 +276,13 @@ async def test_feedback_stays_in_the_tenant_that_it_names(
 
 
 async def test_a_record_of_another_tenant_cannot_be_rated(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     feedback: FeedbackPlugin,
     record: int,
 ) -> None:
     # Given a tenant that has no record
-    tenants.create_tenant("acme")
+    await tenants.create_tenant("acme")
 
     # When the default tenant's record is rated there, then that is refused
     with pytest.raises(ValueError, match="No weight entry"):

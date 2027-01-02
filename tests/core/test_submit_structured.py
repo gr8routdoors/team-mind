@@ -21,8 +21,7 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.plugins import EventFilter, IngestionEvent, RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import RecordDraft, SavedRecord, StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import RecordDraft, SavedRecord, Storage, StorageAdapter
 
 
 @pytest.fixture
@@ -44,11 +43,9 @@ def registry(registry: PluginRegistry) -> PluginRegistry:
 
 
 @pytest.fixture
-def ingestion(
-    registry: PluginRegistry, tenants: TenantStorageManager
-) -> IngestionPlugin:
+def ingestion(registry: PluginRegistry, tenants: Storage) -> IngestionPlugin:
     """The plugin with the tool ``submit_structured``."""
-    return IngestionPlugin(registry, tenant_manager=tenants)
+    return IngestionPlugin(registry, storage=tenants)
 
 
 def profile_of(service: str, summary: str = "Takes payments.") -> dict[str, Any]:
@@ -166,7 +163,7 @@ async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
 
 
 async def test_a_submitted_record_can_be_read_back(
-    ingestion: IngestionPlugin, registry: PluginRegistry, tenants: TenantStorageManager
+    ingestion: IngestionPlugin, registry: PluginRegistry, tenants: Storage
 ) -> None:
     # Given a submitted record, whose URI names nothing that can be fetched
     record = profile_of("a")
@@ -375,14 +372,14 @@ async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
     # Given an observer, and a store that fails at the second of three records
     observer = StandInObserver()
     registry.register(observer)
-    save = storage.save
+    save = StorageAdapter.save
 
-    async def fail_on_b(record: RecordDraft) -> SavedRecord:
+    async def fail_on_b(records: StorageAdapter, record: RecordDraft) -> SavedRecord:
         if record.key.uri == "service://b":
             raise sqlite3.OperationalError("database is locked")
-        return await save(record)
+        return await save(records, record)
 
-    monkeypatch.setattr(storage, "save", fail_on_b)
+    monkeypatch.setattr(StorageAdapter, "save", fail_on_b)
 
     # When they are submitted
     records = [profile_of(service) for service in ("a", "b", "c")]

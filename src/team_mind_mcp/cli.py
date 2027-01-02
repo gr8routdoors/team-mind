@@ -28,8 +28,8 @@ from team_mind_mcp.reindex import reindex
 from team_mind_mcp.reliability import require_reliability
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
 from team_mind_mcp.server import MCPGateway
-from team_mind_mcp.tenant_ids import InvalidTenantIdError
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import InvalidTenantIdError, Storage
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 from team_mind_mcp.tenant_plugin import TenantPlugin
 
 
@@ -107,27 +107,25 @@ def _where_earlier_data_is(db_path: Path) -> str:
     )
 
 
-def _open_database(db_path: Path) -> TenantStorageManager:
+async def _open_database(db_path: Path) -> Storage:
     """Open a database, or create it if it isn't there yet."""
     folder = _data_folder(db_path)
     if not (folder / "system.sqlite").exists():
         hint = _where_earlier_data_is(db_path)
         print(f"Creating a new database in {folder}.{hint}", file=sys.stderr)
-    tenant_manager = TenantStorageManager(str(folder))
-    tenant_manager.initialize()
-    return tenant_manager
+    storage = SqliteStorage(str(folder))
+    await storage.open()
+    return storage
 
 
-def _register_markdown_plugin(
-    tenant_manager: TenantStorageManager, registry: PluginRegistry
-) -> None:
+async def _register_markdown_plugin(storage: Storage, registry: PluginRegistry) -> None:
     """Register the built-in Markdown plugin with the settings in the config file.
 
     Once it was removed with ``unregister_plugin``, the stored record of it counts
     instead: it stays away, or comes with the settings that it was added again with.
     """
-    plugin = MarkdownPlugin(tenant_manager)
-    if tenant_manager.has_plugin_record(plugin.name):
+    plugin = MarkdownPlugin(storage)
+    if await storage.has_plugin(plugin.name):
         return
     settings = load_cli_config().get(plugin.name)
     semantic_types = settings["semantic_types"] if settings else None
@@ -137,21 +135,21 @@ def _register_markdown_plugin(
 async def run_server(db_path: Path) -> int:
     """Serve MCP over standard input and output, until the client hangs up."""
     print(f"Team Mind MCP Server initializing... (DB: {db_path})", file=sys.stderr)
-    tenant_manager = _open_database(db_path)
+    storage = await _open_database(db_path)
     gateway = MCPGateway()
     registry = gateway.registry
 
-    _register_markdown_plugin(tenant_manager, registry)
+    await _register_markdown_plugin(storage, registry)
     for plugin in (
-        DocumentRetrievalPlugin(tenant_manager, registry),
-        IngestionPlugin(registry, tenant_manager=tenant_manager),
+        DocumentRetrievalPlugin(storage, registry),
+        IngestionPlugin(registry, storage=storage),
         RecordTypeDiscoveryPlugin(registry),
-        FeedbackPlugin(tenant_manager),
-        LifecyclePlugin(registry, tenant_manager),
-        TenantPlugin(tenant_manager),
+        FeedbackPlugin(storage),
+        LifecyclePlugin(registry, storage),
+        TenantPlugin(storage),
     ):
         registry.register(plugin)
-    load_persisted_plugins(tenant_manager, registry)
+    await load_persisted_plugins(storage, registry)
 
     async with stdio_server() as (read_stream, write_stream):
         await gateway.server.run(
@@ -160,21 +158,21 @@ async def run_server(db_path: Path) -> int:
     return 0
 
 
-def _register_ingesting_plugins(tenant_manager: TenantStorageManager) -> PluginRegistry:
+async def _register_ingesting_plugins(storage: Storage) -> PluginRegistry:
     """Set up the plugins that store documents, for a command that needs them."""
     registry = MCPGateway().registry
-    _register_markdown_plugin(tenant_manager, registry)
-    load_persisted_plugins(tenant_manager, registry)
+    await _register_markdown_plugin(storage, registry)
+    await load_persisted_plugins(storage, registry)
     return registry
 
 
 async def run_reindex(db_path: Path) -> int:
     """Rebuild what search uses, from the records that are stored."""
-    tenant_manager = _open_database(db_path)
-    registry = _register_ingesting_plugins(tenant_manager)
+    storage = await _open_database(db_path)
+    registry = await _register_ingesting_plugins(storage)
     print("Rebuilding the search index...", file=sys.stderr)
     try:
-        rebuilt, skipped = await reindex(tenant_manager, registry)
+        rebuilt, skipped = await reindex(storage, registry)
     except ModelNotAvailableError as error:
         print(error, file=sys.stderr)
         return 1
@@ -201,9 +199,9 @@ async def run_ingest(db_path: Path, args: argparse.Namespace) -> int:
     """Take in files, folders and web pages, and say what became of them."""
     tenant_id = args.tenant_id or "default"
     print(f"Ingesting targets into {db_path} (tenant: {tenant_id})...", file=sys.stderr)
-    tenant_manager = _open_database(db_path)
-    registry = _register_ingesting_plugins(tenant_manager)
-    pipeline = IngestionPipeline(registry, tenant_manager=tenant_manager)
+    storage = await _open_database(db_path)
+    registry = await _register_ingesting_plugins(storage)
+    pipeline = IngestionPipeline(registry, storage=storage)
 
     uris, all_found = _resolve_targets(args)
     print(f"Resolved {len(uris)} URIs.", file=sys.stderr)

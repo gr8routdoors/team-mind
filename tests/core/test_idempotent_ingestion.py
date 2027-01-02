@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from files import write_file
 from stand_ins import StandInProcessor, open_record_type
-from stored import read_records, save_parent, save_record
+from stored import open_file, read_records, save_parent, save_record
 
 from team_mind_mcp.embedding import content_hash
 from team_mind_mcp.ingestion import IngestionPipeline
@@ -87,13 +87,11 @@ async def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) 
         )
 
     # When it is opened and a record with both is saved
-    storage = StorageAdapter(str(database))
-    storage.initialize()
-    await save_record(
-        storage, record_type="summary", content_hash="h1", plugin_version="1.0.0"
-    )
-    old, new = await storage.versions_at("note://1", "notes")
-    storage.close()
+    with open_file(str(database)) as storage:
+        await save_record(
+            storage, record_type="summary", content_hash="h1", plugin_version="1.0.0"
+        )
+        old, new = await storage.versions_at("note://1", "notes")
 
     # Then that one has them, and the old one has none yet
     assert (new.content_hash, new.plugin_version) == ("h1", "1.0.0")

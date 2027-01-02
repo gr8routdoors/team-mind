@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 
 from team_mind_mcp.storage.errors import SourceChangedError
@@ -49,21 +49,20 @@ _RECORDS_AT_A_TIME = 64
 class StorageAdapter(RecordStore):
     """The records of one tenant, in an SQLite file."""
 
-    def __init__(self, db_path: str):
-        self.db_path = db_path
-        self._file = DataFile(db_path)
+    def __init__(self, path: str, open_file: Callable[[], DataFile]) -> None:
+        """Read and write the records in a file.
 
-    def initialize(self) -> None:
-        """Open the file, and bring its tables up to date.
-
-        Raises:
-            RuntimeError: The extension for vectors can't be loaded.
+        Args:
+            path: Where the file is.
+            open_file: Gives the file, and opens it if need be. Each use asks again,
+                since the file may be closed whenever other work runs.
         """
-        self._file.open()
+        self.path = path
+        self._open_file = open_file
 
-    def close(self) -> None:
-        """Close the file, if it is open."""
-        self._file.close()
+    @property
+    def _file(self) -> DataFile:
+        return self._open_file()
 
     @property
     def _connection(self) -> sqlite3.Connection:

@@ -202,7 +202,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 ### Negative
 
 - **Routing complexity.** SPEC-008 replaces broadcast-to-all with semantic-type-based routing. The pipeline must look up semantic type registrations, match media types, and build the routed processor list. More logic, more tests needed.
-- **No inter-plugin communication.** Plugins can't directly call each other. They share a `StorageAdapter` but can't invoke each other's tools. *(Partially addressed by SPEC-002's record type system enabling cross-plugin data queries.)*
+- **No inter-plugin communication.** Plugins can't directly call each other. They share a tenant's records but can't invoke each other's tools. *(Partially addressed by SPEC-002's record type system enabling cross-plugin data queries.)*
 - **Single-process bottleneck.** The `asyncio.gather` fan-out is concurrent but not parallel (GIL-bound). CPU-intensive plugins will need offloading.
 - **Tool name collisions.** The registry enforces global uniqueness of tool names. Naming conventions may be needed at scale.
 - **Caller must know semantic types.** The ingestion caller specifies what the data means — additional burden but also clarity about intent.
@@ -210,8 +210,8 @@ One `IngestListener` interface that receives bundles and is used for both active
 ### Neutral
 
 - The inline Librarian concept has been retired (ADR-006). Reliability is addressed via Reliability Seeding (SPEC-007) and the Curator, a future background process that finds duplicates and contradictions.
-- Storage is currently SQLite but the `StorageAdapter` abstraction allows migration without plugin changes.
-- **SPEC-010 (Multi-Tenancy):** The `registered_plugins` table moved from per-tenant `StorageAdapter` to `system.sqlite` (managed by `TenantStorageManager`). Plugins are registered globally once. `IngestProcessor` plugins no longer hold a `storage` reference — the pipeline injects `bundle.records` (at first named `bundle.storage`) at call time, pointing to the correct per-tenant `StorageAdapter`. Processors don't deal with tenants; a plugin whose tools read storage holds a `TenantStorageManager`. See [ADR-008](ADR-008-multi-tenancy-metadata-search.md) and [ADR-010](ADR-010-tenant-sharding.md).
+- Storage is currently SQLite, but plugins only see the `Storage` and `RecordStore` interfaces, so another store needs no plugin changes. See [ADR-012](ADR-012-storage-interface.md).
+- **SPEC-010 (Multi-Tenancy):** The `registered_plugins` table moved from each tenant's database to `system.sqlite`. Plugins are registered globally once. `IngestProcessor` plugins no longer hold a `storage` reference — the pipeline injects `bundle.records` (at first named `bundle.storage`) at call time, pointing to the records of the right tenant. Processors don't deal with tenants; a plugin whose tools read storage holds the `Storage`. See [ADR-008](ADR-008-multi-tenancy-metadata-search.md) and [ADR-010](ADR-010-tenant-sharding.md).
 - **SPEC-011 (Document Segments):** The plugin chunking pattern introduced here (splitting a source into multiple rows via `process_bundle`) is now formally structured with a `parent_id` column on `documents`. Plugins that chunk content use `save_parent` + `parent_id` on `save_payload` to create an explicit parent-child hierarchy. (Since SPEC-012, segments are written with `write_record` instead of `save_payload`: see [ADR-011](ADR-011-structured-ingestion-contracts.md). Since SPEC-013, `store_sources` stores a parent with its segments.) Backward compatible — existing plugins are unchanged. See [ADR-009: Document Segments](ADR-009-document-segments.md).
 
 ## Current Plugin Inventory
@@ -224,7 +224,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `RecordTypeDiscoveryPlugin` | ToolProvider | `list_record_types` | Exposes record type catalog for AI client discovery |
 | `FeedbackPlugin` | ToolProvider | `provide_feedback`, `list_feedback` | Relevance feedback signals for weighting, and the reasons given with them; both require `tenant_id` (shard-scoped `doc_id`) |
 | `LifecyclePlugin` | ToolProvider | `register_plugin`, `unregister_plugin`, `list_plugins` | Runtime plugin management; operates on `system.sqlite` |
-| `TenantPlugin` | ToolProvider | `register_tenant`, `list_tenants` | Tenant lifecycle management via `TenantStorageManager` |
+| `TenantPlugin` | ToolProvider | `register_tenant`, `list_tenants` | Adds and lists tenants |
 
 ## Key Files
 
@@ -237,14 +237,14 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `src/team_mind_mcp/ingestion.py` | `IngestionPipeline` |
 | `src/team_mind_mcp/ingestion_report.py` | `IngestionOutcome` (what became of each item), `describe_ingestion` (the same in words) |
 | `src/team_mind_mcp/sources.py` | `find_sources` (folders into files, and which addresses can be used), `read_source` |
-| `src/team_mind_mcp/storage/` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
-| `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite` with the `registered_plugins` table, LRU adapter cache |
+| `src/team_mind_mcp/storage/` | The interfaces `Storage` (tenants and plugins) and `RecordStore` (one tenant's records), and what is passed to and from them |
+| `src/team_mind_mcp/storage/sqlite/` | `SqliteStorage`, the store that keeps each tenant's records in a SQLite file of its own, and tenants and plugins in `system.sqlite` |
 | `src/team_mind_mcp/search.py` | `search_tenants`, `ask_tenants` (scatter-gather), `find_by_meaning` (ranking) |
-| `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `load_plugin`, `load_persisted_plugins`; operates on the `registered_plugins` table in `system.sqlite` via `TenantStorageManager` |
+| `src/team_mind_mcp/lifecycle.py` | `LifecyclePlugin`, `load_plugin`, `load_persisted_plugins`; keeps the plugins that were added in the `Storage` |
 | `src/team_mind_mcp/markdown.py` | `MarkdownPlugin` (ToolProvider + IngestProcessor); uses `bundle.records` in `process_bundle` |
 | `src/team_mind_mcp/retrieval.py` | `DocumentRetrievalPlugin` (ToolProvider only) |
 | `src/team_mind_mcp/ingestion_plugin.py` | `IngestionPlugin` (ToolProvider only); passes `tenant_id` to pipeline |
 | `src/team_mind_mcp/discovery.py` | `RecordTypeDiscoveryPlugin` (ToolProvider only) |
-| `src/team_mind_mcp/feedback.py` | `FeedbackPlugin` (ToolProvider only); accepts `tenant_id`, resolves adapter via `TenantStorageManager` |
+| `src/team_mind_mcp/feedback.py` | `FeedbackPlugin` (ToolProvider only); asks the `Storage` for the records of `tenant_id` |
 | `src/team_mind_mcp/tenant_plugin.py` | `TenantPlugin` (ToolProvider only); `register_tenant`, `list_tenants` |
-| `src/team_mind_mcp/cli.py` | CLI entry point, wires everything together; uses `TenantStorageManager` exclusively |
+| `src/team_mind_mcp/cli.py` | CLI entry point, wires everything together; the only place that names `SqliteStorage` |

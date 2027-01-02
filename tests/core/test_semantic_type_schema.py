@@ -9,10 +9,10 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from stored import read_records, run_sql, save_record
+from stored import open_file, read_records, run_sql, save_record
 
-from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import PluginRecord, StorageAdapter
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 @pytest.mark.parametrize("column", ["semantic_type", "media_type"])
@@ -62,11 +62,9 @@ async def test_records_from_before_the_two_types_are_kept(tmp_path: Path) -> Non
         )
 
     # When it is opened, and another record is saved
-    storage = StorageAdapter(str(database))
-    storage.initialize()
-    await save_record(storage, "note://2")
-    kept, new = read_records(storage)
-    storage.close()
+    with open_file(str(database)) as storage:
+        await save_record(storage, "note://2")
+        kept, new = read_records(storage)
 
     # Then the old one is as it was, and has neither type, like the new one
     assert (kept.uri, kept.plugin, kept.record_type) == ("note://1", "notes", "note")
@@ -76,7 +74,7 @@ async def test_records_from_before_the_two_types_are_kept(tmp_path: Path) -> Non
         assert (record.semantic_type, record.media_type) == ("", "")
 
 
-def test_plugins_from_before_their_types_are_kept(tmp_path: Path) -> None:
+async def test_plugins_from_before_their_types_are_kept(tmp_path: Path) -> None:
     """STORY-003: semantic_types and supported_media_types on registered_plugins"""
     # Given a system database from before both columns, with a plugin
     with closing(sqlite3.connect(tmp_path / "system.sqlite")) as old, old:
@@ -98,24 +96,26 @@ def test_plugins_from_before_their_types_are_kept(tmp_path: Path) -> None:
 
     # When it is opened, twice, and a plugin with types is added
     for _ in range(2):
-        tenants = TenantStorageManager(str(tmp_path))
-        tenants.initialize()
-        tenants.save_plugin_record(
-            "new",
-            "ingest_processor",
-            "plugins.New",
-            semantic_types=["designs"],
-            supported_media_types=["text/plain"],
+        tenants = SqliteStorage(str(tmp_path))
+        await tenants.open()
+        await tenants.save_plugin(
+            PluginRecord(
+                name="new",
+                plugin_type="ingest_processor",
+                module_path="plugins.New",
+                semantic_types=["designs"],
+                supported_media_types=["text/plain"],
+            )
         )
         types = {
-            plugin["plugin_name"]: (
-                plugin["module_path"],
-                plugin["semantic_types"],
-                plugin["supported_media_types"],
+            plugin.name: (
+                plugin.module_path,
+                plugin.semantic_types,
+                plugin.supported_media_types,
             )
-            for plugin in tenants.get_enabled_plugin_records()
+            for plugin in await tenants.enabled_plugins()
         }
-        tenants.close()
+        await tenants.close()
 
         # Then the old one is still there without types, and the new one has its own
         assert types == {

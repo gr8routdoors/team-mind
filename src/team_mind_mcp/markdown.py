@@ -21,8 +21,7 @@ from team_mind_mcp.search import (
 )
 from team_mind_mcp.source_records import ParsedSegment, ParsedSource, store_sources
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import SearchFilters
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import SearchFilters, Storage
 
 # How many records semantic_search returns when the caller doesn't say.
 _DEFAULT_LIMIT = 5
@@ -52,8 +51,8 @@ def _parse(uri: str, text: str) -> ParsedSource:
 class MarkdownPlugin(ToolProvider, IngestProcessor):
     """Parses markdown resources, generates embeddings, and exposes semantic search."""
 
-    def __init__(self, tenant_manager: TenantStorageManager):
-        self.tenant_manager = tenant_manager
+    def __init__(self, storage: Storage):
+        self.storage = storage
 
     @property
     def name(self) -> str:
@@ -163,7 +162,7 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             )
 
         found = await search_tenants(
-            self.tenant_manager,
+            self.storage,
             query,
             limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
             tenant_ids=arguments.get("tenant_ids"),

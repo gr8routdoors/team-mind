@@ -16,7 +16,7 @@ from team_mind_mcp.ingestion_report import IngestionOutcome
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.sources import sources_at
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import Storage
 
 
 class CarelessProcessor(StandInProcessor):
@@ -36,9 +36,9 @@ def processor(registry: PluginRegistry) -> StandInProcessor:
 
 
 @pytest.fixture
-def tool(registry: PluginRegistry, tenants: TenantStorageManager) -> IngestionPlugin:
+def tool(registry: PluginRegistry, tenants: Storage) -> IngestionPlugin:
     """The plugin with the ingestion tool."""
-    return IngestionPlugin(registry, tenant_manager=tenants)
+    return IngestionPlugin(registry, storage=tenants)
 
 
 # --- STORY-003: URI-based Bundle Ingestion Loop ---

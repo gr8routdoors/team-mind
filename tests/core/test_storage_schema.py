@@ -8,8 +8,6 @@ SPEC-009 / STORY-002: Record Type Rename
 SPEC-011 / STORY-001: Parent ID Schema and Index
 """
 
-from collections.abc import Iterator
-from contextlib import closing
 from pathlib import Path
 from typing import NamedTuple
 
@@ -19,6 +17,7 @@ from stored import (
     StoredRecord,
     count_parts,
     find_uris,
+    open_file,
     rate,
     read_records,
     read_weight,
@@ -27,6 +26,8 @@ from stored import (
 )
 
 from team_mind_mcp.storage import SearchFilters, StorageAdapter
+from team_mind_mcp.storage.sqlite.data_file import DataFile
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 class Column(NamedTuple):
@@ -117,10 +118,10 @@ def test_a_new_database_has_its_indexes(storage: StorageAdapter) -> None:
 
 
 @pytest.fixture
-def old_storage(tmp_path: Path) -> Iterator[StorageAdapter]:
+def old_storage(tmp_path: Path) -> StorageAdapter:
     """A storage that isn't open yet. SQL that runs on it makes an older file."""
-    with closing(StorageAdapter(str(tmp_path / "old.sqlite"))) as storage:
-        yield storage
+    path = str(tmp_path / "old.sqlite")
+    return StorageAdapter(path, lambda: DataFile(path))
 
 
 @pytest.mark.parametrize(
@@ -182,8 +183,8 @@ def test_an_older_database_is_brought_up_to_date(
 
     # When it is opened, twice
     for _ in range(2):
-        old_storage.initialize()
-        old_storage.close()
+        with open_file(old_storage.path):
+            pass
 
     # Then it has the same tables and indexes as a new one
     for table in ("documents", "doc_weights", "feedback_log"):
@@ -210,16 +211,16 @@ def test_an_older_database_is_brought_up_to_date(
 
 
 async def test_an_older_database_gets_a_log_and_a_count_of_ratings(
-    storage: StorageAdapter,
+    tenants: SqliteStorage, storage: StorageAdapter
 ) -> None:
     # Given a database with a record, from before ratings were counted or logged
     record = await save_record(storage, "note://1")
-    storage.close()
+    await tenants.close()
     run_sql(storage, "DROP TABLE feedback_log")
     run_sql(storage, "ALTER TABLE doc_weights DROP COLUMN signal_count")
 
     # When it is opened and the record is rated
-    storage.initialize()
+    await tenants.open()
     await rate(storage, record, 3, reason="right")
 
     # Then the rating is counted, and its reason is kept

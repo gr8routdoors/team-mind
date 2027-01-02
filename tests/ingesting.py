@@ -34,6 +34,6 @@ async def ingest(
 @contextmanager
 def another_program_writing(storage: StorageAdapter) -> Generator[None]:
     """Keep everyone else from writing to the database for a while."""
-    with closing(sqlite3.connect(storage.db_path)) as program:
+    with closing(sqlite3.connect(storage.path)) as program:
         program.execute("BEGIN IMMEDIATE")
         yield

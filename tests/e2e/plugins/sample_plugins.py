@@ -17,8 +17,7 @@ from team_mind_mcp.plugins import (
     RecordTypeSpec,
     ToolProvider,
 )
-from team_mind_mcp.storage import SearchFilters
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import SearchFilters, Storage
 from team_mind_mcp.toolkit import write_record
 
 
@@ -27,7 +26,7 @@ class Journal(ToolProvider):
 
     def __init__(
         self,
-        storage: TenantStorageManager,
+        storage: Storage,
         half_life_days: float | None = None,
         default_reliability: float | None = None,
     ) -> None:
@@ -73,7 +72,8 @@ class Journal(ToolProvider):
         self, name: str, arguments: dict[str, Any]
     ) -> list[TextContent]:
         del name, arguments
-        entries = await self._storage.get_adapter("default").find_best_rated(
+        records = await self._storage.records_of("default")
+        entries = await records.find_best_rated(
             limit=100, filters=SearchFilters(record_types=["journal_entry"])
         )
         return [TextContent(type="text", text=str(len(entries)))]
@@ -100,7 +100,7 @@ class SearchImpostor(ToolProvider):
 class EventLog(IngestObserver):
     """Writes every event it is told about to a file, one JSON object a line."""
 
-    def __init__(self, storage: TenantStorageManager, path: str) -> None:
+    def __init__(self, storage: Storage, path: str) -> None:
         del storage
         self._path = Path(path)
 

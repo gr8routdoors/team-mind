@@ -15,7 +15,7 @@ from team_mind_mcp.cli import load_cli_config
 from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 BOTH_TYPES = ["architecture_docs", "meeting_notes"]
 
@@ -29,7 +29,7 @@ BOTH_TYPES = ["architecture_docs", "meeting_notes"]
 )
 async def test_the_tool_passes_on_the_semantic_types(
     registry: PluginRegistry,
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     page: Path,
     options: dict[str, list[str]],
     received: list[str],
@@ -44,7 +44,7 @@ async def test_the_tool_passes_on_the_semantic_types(
     registry.register(architecture, semantic_types=["architecture_docs"])
 
     # When a page is ingested with the tool
-    tool = IngestionPlugin(registry, tenant_manager=tenants)
+    tool = IngestionPlugin(registry, storage=tenants)
     answer = await ask_for_text(
         tool, "ingest_documents", uris=[page.as_uri()], **options
     )
@@ -58,7 +58,7 @@ async def test_the_tool_passes_on_the_semantic_types(
 
 
 def test_the_tool_offers_semantic_types_as_an_option(
-    registry: PluginRegistry, tenants: TenantStorageManager
+    registry: PluginRegistry, tenants: SqliteStorage
 ) -> None:
     """
     AC-001: MCP Tool Accepts semantic_types Parameter
@@ -91,7 +91,7 @@ def test_the_tool_offers_semantic_types_as_an_option(
     ],
 )
 def test_the_command_passes_on_the_semantic_types(
-    tenants: TenantStorageManager,
+    tenants: SqliteStorage,
     storage: StorageAdapter,
     page: Path,
     options: list[str],
@@ -103,7 +103,7 @@ def test_the_command_passes_on_the_semantic_types(
     """
     # Given a page
     # When it is ingested with the command
-    status = run_command("--db-path", tenants.base_path, "ingest", str(page), *options)
+    status = run_command("--db-path", tenants.folder, "ingest", str(page), *options)
 
     # Then the page is stored with the types that were stated
     assert status == 0

@@ -109,13 +109,13 @@ def create_tables(connection: sqlite3.Connection) -> None:
     with connection:
         connection.execute(_DOCUMENTS)
         _rename_doctype(connection)
-        _add_columns(connection, "documents", _LATER_DOCUMENT_COLUMNS)
+        add_columns(connection, "documents", _LATER_DOCUMENT_COLUMNS)
         _add_indexes(connection, "documents", _DOCUMENT_INDEXES)
 
         vectors.create_table(connection)
 
         connection.execute(_WEIGHTS)
-        _add_columns(connection, "doc_weights", _LATER_WEIGHT_COLUMNS)
+        add_columns(connection, "doc_weights", _LATER_WEIGHT_COLUMNS)
         _add_indexes(connection, "doc_weights", _WEIGHT_INDEXES)
 
         connection.execute(_FEEDBACK_LOG)
@@ -139,7 +139,7 @@ def _rename_doctype(connection: sqlite3.Connection) -> None:
             connection.execute(f"DROP INDEX IF EXISTS {index}")
 
 
-def _add_columns(
+def add_columns(
     connection: sqlite3.Connection, table: str, later_columns: dict[str, str]
 ) -> None:
     """Add the columns that a table from an older version doesn't have."""

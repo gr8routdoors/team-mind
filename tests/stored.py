@@ -7,8 +7,8 @@ The looking goes through a connection of its own, so it only sees what was commi
 import json
 import sqlite3
 import struct
-from collections.abc import Mapping
-from contextlib import closing
+from collections.abc import Generator, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -28,6 +28,7 @@ from team_mind_mcp.storage import (
     SourceDraft,
     StorageAdapter,
 )
+from team_mind_mcp.storage.sqlite.data_file import DataFile
 
 VECTOR_SIZE = 768
 
@@ -301,6 +302,14 @@ def count_parts(storage: StorageAdapter, doc_id: int | None = None) -> Parts:
     return Parts(*counts)
 
 
+@contextmanager
+def open_file(path: str) -> Generator[StorageAdapter]:
+    """Open a data file that belongs to no tenant, such as one of an older version."""
+    with closing(DataFile(path)) as file:
+        file.open()
+        yield StorageAdapter(path, lambda: file)
+
+
 def run_sql(
     storage: StorageAdapter, statement: str, *parameters: object
 ) -> list[tuple[Any, ...]]:
@@ -308,7 +317,7 @@ def run_sql(
 
     For what only one test needs; anything else has a helper above.
     """
-    with closing(sqlite3.connect(storage.db_path)) as database, database:
+    with closing(sqlite3.connect(storage.path)) as database, database:
         allow = True  # It can't be given by name, which Ruff asks for.
         database.enable_load_extension(allow)
         sqlite_vec.load(database)

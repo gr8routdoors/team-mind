@@ -6,15 +6,14 @@ from collections.abc import AsyncIterator
 from team_mind_mcp.embedding import embed_in_background
 from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import RecordStore, RecordType, StoredRecord
-from team_mind_mcp.tenant_manager import TenantStorageManager
+from team_mind_mcp.storage import RecordStore, RecordType, Storage, StoredRecord
 from team_mind_mcp.toolkit import text_to_embed
 
 _TEXTS_AT_A_TIME = 64
 
 
 async def reindex(
-    tenant_manager: TenantStorageManager, registry: PluginRegistry
+    storage: Storage, registry: PluginRegistry
 ) -> tuple[int, Counter[RecordType]]:
     """Give every record of every tenant a new vector.
 
@@ -22,7 +21,7 @@ async def reindex(
     and ids stay. Work that is cut short can be started again.
 
     Args:
-        tenant_manager: The storage of every tenant.
+        storage: Where the tenants' records are.
         registry: Knows the record types, which name the text to search by.
 
     Returns:
@@ -31,12 +30,12 @@ async def reindex(
     """
     rebuilt = 0
     skipped: Counter[RecordType] = Counter()
-    for tenant in tenant_manager.list_tenants():
-        with tenant_manager.keep_open(tenant["tenant_id"]) as records:
-            in_tenant = await _reindex_tenant(records, registry)
-            rebuilt += in_tenant.total()
-            skipped += await records.count_vectors() - in_tenant
-            await records.mark_vectors_current()
+    for tenant in await storage.list_tenants():
+        records = await storage.records_of(tenant.tenant_id)
+        in_tenant = await _reindex_tenant(records, registry)
+        rebuilt += in_tenant.total()
+        skipped += await records.count_vectors() - in_tenant
+        await records.mark_vectors_current()
     return rebuilt, skipped
 
 

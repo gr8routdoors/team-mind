@@ -102,35 +102,36 @@ graph TD
 - Each tenant's `data.sqlite` holds `documents`, `vec_documents`, `doc_weights`, and `feedback_log`. No `tenant_id` column — the file *is* the tenant scope.
 - The default tenant `"default"` is auto-created on startup. Single-tenant deployments use it and never think about sharding.
 
-### TenantStorageManager
+### Storage
 
-`TenantStorageManager` owns all per-tenant database lifecycle. Plugins and pipelines interact with it to obtain per-tenant `StorageAdapter` instances — they never open database connections directly.
+`Storage` is the interface to everything that is stored ([ADR-012](ADRs/ADR-012-storage-interface.md)). It keeps each tenant's records, and lists the tenants and the plugins that were added. Plugins and pipelines ask it for a tenant's records, a `RecordStore`, and never open a database themselves. `SqliteStorage` implements it, and only the command line names that class.
 
 ```mermaid
 graph LR
-    subgraph "TenantStorageManager"
-        INIT[initialize<br/>system.sqlite]
+    subgraph "Storage"
         CREATE[create_tenant]
-        GET[get_adapter<br/>LRU cache, max 64]
         LIST[list_tenants]
+        GET[records_of]
+        PLUGINS[save_plugin<br/>enabled_plugins<br/>has_plugin<br/>disable_plugin]
     end
 
     Pipeline -->|tenant_id| GET
     MCPTools -->|tenant_id| GET
     MCPTools -->|tenant_ids| ASK[ask_tenants<br/>scatter-gather]
     ASK -->|each tenant_id| GET
+    GET --> RS[RecordStore<br/>per-tenant data.sqlite]
     GET --> SYS[(system.sqlite)]
-    GET --> SA[StorageAdapter<br/>per-tenant data.sqlite]
-    INIT --> SYS
     CREATE --> SYS
     LIST --> SYS
+    PLUGINS --> SYS
 ```
 
-**Responsibilities:**
-- Opens `system.sqlite` and ensures `registered_plugins` and `tenants` tables exist on `initialize()`.
-- `get_adapter(tenant_id)` opens the tenant's `data.sqlite` lazily on first access and caches it (LRU eviction, max 64 open connections). `keep_open(tenant_id)` lends it for work that waits in between, such as an ingestion, and it isn't closed until that work is done. Raises `ValueError` for unregistered tenants, and for an id that doesn't name a folder of its own.
+**How `SqliteStorage` does it:**
+- `open()` opens `system.sqlite`, and makes its tables and the default tenant if they aren't there yet.
+- `records_of(tenant_id)` opens the tenant's `data.sqlite`. At most 64 files stay open. The one that was used longest ago is closed to make room, and is opened again when its records are needed, so a caller can keep what `records_of` returned. It raises `TenantNotFoundError` for a tenant that isn't registered, and `InvalidTenantIdError` for an id that doesn't name a folder of its own.
 - `create_tenant(tenant_id)` registers the tenant in `system.sqlite`; its directory is made on first access. Idempotent. Refuses an id that can't name a folder ([ADR-010](ADRs/ADR-010-tenant-sharding.md)).
-- `IngestionPipeline` auto-creates unregistered tenants on ingest (try → `ValueError` → create → retry).
+
+`IngestionPipeline` creates a tenant that isn't registered when something is ingested for it.
 
 ### Searching
 
@@ -154,8 +155,8 @@ These also go through `RecordStore`:
 sequenceDiagram
     participant Tool as Search tool
     participant Search as search_tenants
-    participant SA1 as StorageAdapter<br/>(user-123)
-    participant SA2 as StorageAdapter<br/>(user-456)
+    participant SA1 as RecordStore<br/>(user-123)
+    participant SA2 as RecordStore<br/>(user-456)
 
     Tool->>Search: query, tenant_ids=["user-123","user-456"], limit=5
     Search->>SA1: find_nearest(vector, limit=20)
@@ -236,6 +237,6 @@ Deleting a parent (`delete`, given its URI, plugin and record type) also deletes
 1. **Client-Side Orchestration:** The MCP Server does not need a heavy internal orchestrating LLM for retrieval. It exposes all plugin tools to the AI client, allowing the client (Claude/Cursor) to orchestrate its own deterministic tool calls.
 2. **Reliability Seeding (replaces Librarian):** Rather than a synchronous inline Librarian gatekeeper, reliability is seeded at ingestion time via a three-layer model (caller hint → plugin default → 0.0). High-quality sources rank higher immediately; the platform's scoring system handles refinement over time via feedback signals.
 3. **Embedded Relational/Document Storage (MVP):** Phase 1 skips flat files and avoids massive MongoDB deployments by utilizing an embedded database (e.g., SQLite with JSON/Vector extensions, or DuckDB). SQLite reads JSON text with `json_extract`, allowing us to store and query arbitrary plugin metadata/documents just like MongoDB, alongside vector embeddings, entirely in process.
-4. **Tenant Sharding at File Level (SPEC-010):** Each tenant gets its own SQLite file. KNN vector search operates on exactly the right dataset by construction — no post-filter selectivity problem. `TenantStorageManager` owns all cross-tenant lifecycle. Processors operate on a single `StorageAdapter` and don't deal with tenancy; plugins whose tools read storage get the `TenantStorageManager`. See [ADR-010](ADRs/ADR-010-tenant-sharding.md).
+4. **Tenant Sharding at File Level (SPEC-010):** Each tenant gets its own SQLite file. KNN vector search operates on exactly the right dataset by construction — no post-filter selectivity problem. `Storage` gives out the records of one tenant at a time. Processors get a single `RecordStore` and don't deal with tenancy; plugins whose tools read storage get the `Storage`. See [ADR-010](ADRs/ADR-010-tenant-sharding.md).
 5. **Document Segments (SPEC-011):** The micro-document pattern (one row per ratable knowledge atom) is formalized with an explicit `parent_id` column. Parents provide grouping context and aggregate scoring; segments are the searchable, independently-weighted units. Backward compatible — existing plugins are unaffected. See [ADR-009](ADRs/ADR-009-document-segments.md).
 6. **Structured Ingestion Contracts (SPEC-012):** A validated external push endpoint (`submit_structured`) plus the platform's first schema enforcement. JSON Schema is the IDL (chosen over Protobuf/Pydantic for MongoDB `$jsonSchema` portability), record writes go through one canonical, self-validating `write_record`, and every record type must declare a mandatory schema describing its `metadata` payload 1:1. Raw content may also be supplied by value; a framework-owned decoder was rejected (no universal IR). See [ADR-011](ADRs/ADR-011-structured-ingestion-contracts.md).
