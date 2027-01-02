@@ -102,6 +102,24 @@ async def test_a_processor_that_skips_an_item_hides_no_failure(
     assert outcome.unchanged_uris == []
 
 
+async def test_a_text_that_was_sent_in_is_named_after_any_number_of_files(
+    pipeline: IngestionPipeline, tmp_path: Path
+) -> None:
+    # Given more files than are named, and a text that was sent in
+    files = [write_file(tmp_path / f"{number:02}.md", "Text.") for number in range(12)]
+
+    # When they are ingested, and no processor takes them
+    outcome = await pipeline.ingest(
+        [tmp_path.as_uri(), "n:1"],
+        contents={"n:1": "text"},
+        declared_media_types={"n:1": "text/plain"},
+    )
+
+    # Then the text is named, and not just counted with the last files
+    assert outcome.unaccepted.keys() == {*files, "n:1"}
+    assert "n:1" in describe_ingestion(outcome)
+
+
 @pytest.mark.parametrize(
     "others",
     [

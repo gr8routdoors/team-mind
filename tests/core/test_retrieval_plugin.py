@@ -277,7 +277,6 @@ async def send(pipeline: IngestionPipeline, text: str) -> dict[str, str]:
         contents={"note://1": text},
         declared_media_types={"note://1": "text/plain"},
     )
-    assert outcome
     return outcome.plugin_errors
 
 

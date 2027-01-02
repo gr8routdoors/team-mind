@@ -214,7 +214,8 @@ class IngestionPipeline:
                 no file extension to infer from).
 
         Returns:
-            What became of the items.
+            What became of the items, also of those that couldn't be read. It is
+            empty if there was nothing to ingest.
         """
         contents = {canonical_uri(uri): text for uri, text in (contents or {}).items()}
 
@@ -289,18 +290,18 @@ class IngestionPipeline:
         A processor that raises is logged and named in ``plugin_errors``. What
         the others stored still counts, and still reaches the observers.
         """
+        shares = await self._divide(bundle)
+        accepted = {uri for _, share in shares for uri in share.uris}
         outcome = IngestionOutcome(
             semantic_types=bundle.semantic_types,
             sent_uris=bundle.contents.keys(),
             failures=bundle.failures,
+            unaccepted={
+                uri: bundle.declared_media_types.get(uri) or get_media_type(uri)
+                for uri in bundle.uris
+                if uri not in accepted
+            },
         )
-        shares = await self._divide(bundle)
-        accepted = {uri for _, share in shares for uri in share.uris}
-        outcome.unaccepted = {
-            uri: bundle.declared_media_types.get(uri) or get_media_type(uri)
-            for uri in bundle.uris
-            if uri not in accepted
-        }
         results = await asyncio.gather(
             *(self._run_processor(processor, share) for processor, share in shares),
             return_exceptions=True,
@@ -316,20 +317,7 @@ class IngestionPipeline:
                 uncertain.update(share.uris)
             else:
                 outcome.events += result or []  # A plugin may return None for nothing.
-
-        # One processor storing an item is enough. Otherwise one that could not
-        # read it, or that raised, matters more than one that had no use for it.
-        stored = {uri for event in outcome.events for uri in event.uris}
-        for uri in bundle.uris:
-            if uri in stored:
-                outcome.stored_uris.append(uri)
-                outcome.failures.pop(uri, None)
-            elif uri in outcome.failures or uri in outcome.unaccepted:
-                continue
-            elif uri in uncertain:
-                outcome.uncertain_uris.append(uri)
-            else:
-                outcome.unchanged_uris.append(uri)
+        outcome.sort_out(bundle.uris, uncertain)
         return outcome
 
     async def _broadcast_events(self, events: list[IngestionEvent]) -> None:

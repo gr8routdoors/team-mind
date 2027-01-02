@@ -1,6 +1,6 @@
 """What an ingestion did with each of its items, and how to say it in words."""
 
-from collections.abc import Set
+from collections.abc import Iterable, Set
 from dataclasses import dataclass, field
 
 from team_mind_mcp.plugins import IngestionEvent
@@ -35,6 +35,28 @@ class IngestionOutcome:
     uncertain_uris: list[str] = field(default_factory=list[str])
     plugin_errors: dict[str, str] = field(default_factory=dict[str, str])
     events: list[IngestionEvent] = field(default_factory=list[IngestionEvent])
+
+    def sort_out(self, uris: Iterable[str], given_to_failed: Set[str]) -> None:
+        """Tell which items were stored, which weren't, and which perhaps were.
+
+        One processor storing an item is enough. Otherwise one that could not read it,
+        or that raised, matters more than one that had no use for it.
+
+        Args:
+            uris: All items that the processors were given, or that nobody accepts.
+            given_to_failed: Those that a processor had when it raised.
+        """
+        stored = {uri for event in self.events for uri in event.uris}
+        for uri in uris:
+            if uri in stored:
+                self.stored_uris.append(uri)
+                self.failures.pop(uri, None)
+            elif uri in self.failures or uri in self.unaccepted:
+                continue
+            elif uri in given_to_failed:
+                self.uncertain_uris.append(uri)
+            else:
+                self.unchanged_uris.append(uri)
 
 
 def describe_ingestion(

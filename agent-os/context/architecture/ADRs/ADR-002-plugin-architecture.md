@@ -235,6 +235,7 @@ One `IngestListener` interface that receives bundles and is used for both active
 | `src/team_mind_mcp/tool_arguments.py` | Which arguments a tool takes, and whether a call fits: `closed`, `check_arguments` |
 | `src/team_mind_mcp/server.py` | `MCPGateway` |
 | `src/team_mind_mcp/ingestion.py` | `IngestionPipeline` |
+| `src/team_mind_mcp/ingestion_report.py` | `IngestionOutcome` (what became of each item), `describe_ingestion` (the same in words) |
 | `src/team_mind_mcp/sources.py` | `find_sources` (folders into files, and which addresses can be used), `read_source` |
 | `src/team_mind_mcp/storage/` | `StorageAdapter` (per-tenant SQLite + sqlite-vec); no `tenant_id` parameters — operates on one database |
 | `src/team_mind_mcp/tenant_manager.py` | `TenantStorageManager` — per-tenant database lifecycle, `system.sqlite` with the `registered_plugins` table, LRU adapter cache |

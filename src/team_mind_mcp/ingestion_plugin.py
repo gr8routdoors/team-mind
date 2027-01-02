@@ -237,8 +237,9 @@ class IngestionPlugin(ToolProvider):
                 declared_media_types=items.declared_media_types,
             )
         except Exception as error:
-            not_sent_on = describe_ingestion(IngestionOutcome(), items.rejected)
-            text = f"{not_sent_on} Error: {error}"
+            # The items that were refused have to be named even so.
+            report = describe_ingestion(IngestionOutcome(), items.rejected)
+            text = f"{report} Error: {error}"
         else:
             text = describe_ingestion(outcome, items.rejected)
         return [TextContent(type="text", text=text)]
