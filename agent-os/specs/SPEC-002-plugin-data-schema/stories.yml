@@ -16,8 +16,9 @@ stories:
     description: Add `plugin` and `record_type` as first-class indexed columns on the `documents` table. Update `save_payload` to require these fields. Handle schema creation for both new and existing databases.
     status: passing
     verified_by:
-      - tests/core/test_storage_schema.py
-      - tests/core/test_saving_records.py
+      - tests/core/sqlite/test_storage_schema.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_stored_rows.py
 
   STORY-003:
     name: Scoped Storage Queries
@@ -25,7 +26,7 @@ stories:
     status: passing
     verified_by:
       - tests/e2e/test_plugins.py
-      - tests/core/test_scoped_queries.py
+      - tests/core/storage/test_scoped_queries.py
 
   STORY-004:
     name: Record Type Registry & Catalog

@@ -9,8 +9,9 @@ from typing import Any, NoReturn
 
 import pytest
 from files import write_file
+from looking_inside import read_records
 from stand_ins import StandInProcessor, open_record_type
-from stored import ANY_VECTOR, hide, keep_text, read_records, save_parent, save_record
+from stored import ANY_VECTOR, hide, keep_text, save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.ingestion import IngestionPipeline

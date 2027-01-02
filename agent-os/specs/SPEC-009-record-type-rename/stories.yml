@@ -26,9 +26,9 @@ stories:
       doctypes → record_types). Update all SQL query strings.
     status: passing
     verified_by:
-      - tests/core/test_storage_schema.py
+      - tests/core/sqlite/test_storage_schema.py
       - tests/core/test_idempotent_ingestion.py
-      - tests/core/test_scoped_queries.py
+      - tests/core/storage/test_scoped_queries.py
 
   STORY-003:
     name: MCP Tools and Lifecycle

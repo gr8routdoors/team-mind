@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 from files import write_file
+from looking_inside import read_records
 from stand_ins import StandInObserver
-from stored import read_records
 
 from team_mind_mcp import plugins
 from team_mind_mcp.ingestion import IngestionPipeline

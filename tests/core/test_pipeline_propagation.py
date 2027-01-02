@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from looking_inside import read_records, read_weight
 from stand_ins import StandInProcessor
-from stored import read_records, read_weight
 from tool_calls import ask_for_text
 
 from team_mind_mcp import cli

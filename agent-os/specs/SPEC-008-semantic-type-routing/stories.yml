@@ -9,7 +9,7 @@ stories:
       on semantic_type. Handle migration for existing databases.
     status: passing
     verified_by:
-      - tests/core/test_semantic_type_schema.py
+      - tests/core/sqlite/test_semantic_type_schema.py
 
   STORY-002:
     name: Supported Media Types on IngestProcessor

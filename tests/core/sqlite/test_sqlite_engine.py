@@ -10,21 +10,24 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 import pytest
-from stored import (
-    find_uris,
-    keep_text,
-    open_file,
-    rate,
-    read_records,
-    run_sql,
-    save_record,
-)
+from looking_inside import open_file, read_record, read_records, read_vector, run_sql
+from stored import find_uris, keep_text, rate, save_parent, save_record, vector
 
-from team_mind_mcp.storage import RecordKey, RecordStore, StorageError
+from team_mind_mcp.storage import (
+    DocumentDraft,
+    RecordDraft,
+    RecordKey,
+    RecordStore,
+    SegmentDraft,
+    SourceDraft,
+    StorageError,
+)
 from team_mind_mcp.storage.errors import RecordTooLargeError, describe_error
+from team_mind_mcp.storage.sqlite import writes
 from team_mind_mcp.storage.sqlite.data_file import DataFile
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
@@ -82,7 +85,9 @@ def other_program(records: SqliteRecordStore) -> Iterator[sqlite3.Connection]:
 
 
 def test_without_the_vector_extension_nothing_is_opened(
-    monkeypatch: pytest.MonkeyPatch, connections: list[sqlite3.Connection]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    connections: list[sqlite3.Connection],
 ) -> None:
     """AC-002: Vector Extension Required"""
 
@@ -91,7 +96,7 @@ def test_without_the_vector_extension_nothing_is_opened(
         raise ImportError("no such module")
 
     monkeypatch.setattr("sqlite_vec.load", fail)
-    file = DataFile(":memory:")
+    file = DataFile(str(tmp_path / "team-mind.db"))
 
     # When a file is opened, then the error names what is missing
     with pytest.raises(RuntimeError, match="failed to load sqlite-vec: no such module"):
@@ -109,10 +114,11 @@ def test_without_the_vector_extension_nothing_is_opened(
 
 
 def test_an_open_file_waits_ten_seconds_for_its_turn_to_write(
+    tmp_path: Path,
     connections: list[sqlite3.Connection],
 ) -> None:
     # Given an open file
-    with closing(DataFile(":memory:")) as file:
+    with closing(DataFile(str(tmp_path / "team-mind.db"))) as file:
         file.open()
         [connection] = connections
 
@@ -239,6 +245,73 @@ async def test_saving_goes_on_after_sqlite_undid_a_step_by_itself(
     # And another record is stored as usual
     await save_record(records, "note://later")
     assert [record.uri for record in read_records(records)] == ["note://later"]
+
+
+@pytest.mark.parametrize(
+    ("stopped", "raised"),
+    [
+        (sqlite3.OperationalError("disk is full"), StorageError),
+        (KeyboardInterrupt(), KeyboardInterrupt),
+    ],
+    ids=["full disk", "interruption"],
+)
+async def test_a_source_that_is_stored_halfway_keeps_its_old_version(
+    records: SqliteRecordStore,
+    monkeypatch: pytest.MonkeyPatch,
+    stopped: BaseException,
+    raised: type[BaseException],
+) -> None:
+    # Given a stored source with a segment
+    page = RecordKey("file:///page.md", "notes", "document")
+    parent = await save_parent(records, page.uri, {"version": 1})
+    await save_record(records, "file:///page.md#1", parent_id=parent)
+    before = read_records(records)
+
+    # When storing a new version stops, with the old one gone and its document written
+    def stop(*_: object) -> None:
+        raise stopped
+
+    found = await records.find_source(page)
+    segment = RecordDraft(
+        key=RecordKey("file:///page.md#1", "notes", "note"),
+        metadata={},
+        content_hash="",
+    )
+    document = DocumentDraft(key=page, metadata={"version": 2}, content_hash="")
+    source = SourceDraft(document, [SegmentDraft(segment)])
+    with monkeypatch.context() as stopping:
+        stopping.setattr(writes, "add_weight", stop)
+        with pytest.raises(raised):
+            await records.replace_source(source, replacing=found.revision)
+
+    # Then the old one is whole
+    assert read_records(records) == before
+    assert await find_uris(records) == ["file:///page.md#1"]
+
+    # And when it is stored again, then it takes the place of the old one
+    saved = await records.replace_source(source, replacing=found.revision)
+    [stored] = await records.documents_at(page.uri)
+    assert (stored.id, stored.metadata) == (saved.document_id, {"version": 2})
+
+
+async def test_an_update_that_stops_halfway_changes_nothing(
+    records: SqliteRecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Given a record, and a disk that is full at the last step of an update
+    record = await save_record(records, metadata={"version": 1}, near=vector(1.0))
+
+    def fail(*_: object) -> None:
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr(writes, "change_half_life", fail)
+
+    # When the record is saved again
+    with pytest.raises(StorageError, match="disk is full"):
+        await save_record(records, metadata={"version": 2}, near=vector(0.0, 1.0))
+
+    # Then it is as it was, and so is its vector
+    assert read_record(records, record).metadata == {"version": 1}
+    assert read_vector(records, record) == vector(1.0)
 
 
 # --- What SQLite says went wrong ---

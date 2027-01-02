@@ -1,4 +1,4 @@
-"""A tenant's id is also the name of its data folder."""
+"""In the SQLite store, a tenant's id is also the name of its data folder."""
 
 import asyncio
 import multiprocessing
@@ -6,7 +6,6 @@ import sqlite3
 from contextlib import closing, suppress
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -55,73 +54,6 @@ async def test_ordinary_names_get_their_own_folder(
 
     # Then its data is kept in a folder of that name
     assert data_file(storage, tenant_id).is_file()
-
-
-@pytest.mark.parametrize(
-    "tenant_id",
-    [
-        "",
-        ".",
-        "..",
-        "../x",
-        "a/b",
-        "/x",
-        "a\\b",
-        "c:x",
-        "ACME~1",
-        "a.",
-        "a ",
-        " a",
-        "a\n",
-        "a\0",
-        "a\u200eb",
-        "\udcff",
-        "CON",
-        "CONIN$",
-        "prn",
-        "aux.txt",
-        "nul .txt",
-        "com1",
-        "LPT³",
-        "x" * 201,
-        "é" * 101,
-        None,
-    ],
-)
-async def test_a_name_that_cannot_be_a_folder_everywhere_is_refused(
-    storage: SqliteStorage, tenant_id: Any
-) -> None:
-    # When a tenant is created whose id some system can't use as a folder name
-    with pytest.raises(InvalidTenantIdError):
-        await storage.create_tenant(tenant_id)
-
-    # Then it isn't added
-    assert [tenant.tenant_id for tenant in await storage.list_tenants()] == ["default"]
-
-
-@pytest.mark.parametrize(
-    ("existing", "look_alike"),
-    [
-        ("Acme", "acme"),
-        ("café", "CAFE\u0301"),
-        ("Straße", "STRASSE"),
-        ("ταΰγετος", "ταΰγετος".upper()),
-        ("می\u200cروم", "میروم"),
-    ],
-)
-async def test_names_that_some_disks_mix_up_are_refused(
-    storage: SqliteStorage, existing: str, look_alike: str
-) -> None:
-    # Given a tenant
-    await storage.create_tenant(existing)
-
-    # When one is added that some disks would give the same folder
-    with pytest.raises(InvalidTenantIdError, match="too close to the existing"):
-        await storage.create_tenant(look_alike)
-
-    # Then the existing one still works
-    await storage.create_tenant(existing)
-    await storage.records_of(existing)
 
 
 async def test_a_relative_data_folder_works(

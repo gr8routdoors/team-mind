@@ -38,7 +38,9 @@ class RecordStore(ABC):
     """The records of one tenant.
 
     Each call is awaited, and may let other work run. Any of them raises a
-    :class:`StorageError` if the database fails, and then has changed nothing.
+    :class:`StorageError` if the database fails, and then has changed nothing. A write
+    whose metadata holds something that JSON has no form for, such as a set, raises a
+    :class:`TypeError` and changes nothing either.
     """
 
     # --- Saving and deleting ---
@@ -230,9 +232,9 @@ class RecordStore(ABC):
 class Storage(ABC):
     """Everything that Team Mind stores: each tenant's records, and what it was told.
 
-    Each call is awaited, and may let other work run. Apart from :meth:`open`, all of
-    them need an open store. Any of them raises a :class:`StorageError` if the database
-    fails.
+    Each call is awaited, and may let other work run. Any of them raises a
+    :class:`StorageError` if the database fails. Before :meth:`open` and after
+    :meth:`close`, the others raise a :class:`RuntimeError`.
     """
 
     @abstractmethod
@@ -264,6 +266,8 @@ class Storage(ABC):
     @abstractmethod
     async def records_of(self, tenant_id: str) -> RecordStore:
         """The records of a tenant, which can be used until the store is closed.
+
+        After that, they raise a :class:`RuntimeError` too.
 
         Raises:
             TenantNotFoundError: There is no such tenant.

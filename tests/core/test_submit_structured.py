@@ -10,8 +10,8 @@ import time
 from typing import Any, TypeAlias
 
 import pytest
+from looking_inside import read_record, read_records
 from stand_ins import StandInObserver, StandInToolProvider, open_record_type
-from stored import read_record, read_records
 from tool_calls import ask, ask_for_text
 
 from team_mind_mcp.embedding import embed_text

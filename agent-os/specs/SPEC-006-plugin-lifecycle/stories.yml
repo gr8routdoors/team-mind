@@ -32,6 +32,7 @@ stories:
     status: passing
     verified_by:
       - tests/core/test_plugin_lifecycle.py
+      - tests/core/storage/test_tenants_and_plugins.py
       - tests/e2e/test_plugins.py
 
   STORY-004:

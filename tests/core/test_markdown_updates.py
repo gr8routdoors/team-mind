@@ -5,14 +5,14 @@ That holds when storing fails, and when another program stores the same source.
 """
 
 import asyncio
-import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
 from files import write_file
-from ingesting import another_program_writing, ingest
-from stored import rate, read_records, read_weight, save_parent
+from ingesting import ingest
+from looking_inside import another_program_writing, read_records, read_weight
+from stored import rate, save_parent
 
 from team_mind_mcp.embedding import content_hash, embed_in_background
 from team_mind_mcp.ingestion import IngestionPipeline
@@ -22,13 +22,11 @@ from team_mind_mcp.plugins import IngestionBundle
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.storage import (
     SENT_TEXT,
-    DocumentDraft,
-    RecordDraft,
     Revision,
     SavedSource,
     SourceDraft,
+    StorageError,
 )
-from team_mind_mcp.storage.sqlite import writes
 from team_mind_mcp.storage.sqlite.data_file import DataFile
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
@@ -114,20 +112,23 @@ async def test_a_newer_text_waits_for_the_older_one(
 # --- Storing fails ---
 
 
-def fail_at(monkeypatch: pytest.MonkeyPatch, uri: str, failure: BaseException) -> None:
-    """Let the storage fail when a record with this URI is saved."""
-    add_document = writes.add_document
+DISK_IS_FULL = StorageError("disk is full")
 
-    def add_or_fail(
-        connection: sqlite3.Connection,
-        draft: DocumentDraft | RecordDraft,
-        parent_id: int | None = None,
-    ) -> int:
-        if draft.key.uri == uri:
-            raise failure
-        return add_document(connection, draft, parent_id)
 
-    monkeypatch.setattr(writes, "add_document", add_or_fail)
+def fail_to_store(
+    monkeypatch: pytest.MonkeyPatch, uri: str, error: BaseException = DISK_IS_FULL
+) -> None:
+    """Let the store raise an error when it gets the source with this URI."""
+    replace_source = SqliteRecordStore.replace_source
+
+    async def replace_or_fail(
+        records: SqliteRecordStore, source: SourceDraft, *, replacing: Revision
+    ) -> SavedSource:
+        if source.document.key.uri == uri:
+            raise error
+        return await replace_source(records, source, replacing=replacing)
+
+    monkeypatch.setattr(SqliteRecordStore, "replace_source", replace_or_fail)
 
 
 async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
@@ -142,10 +143,9 @@ async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     write_file(page, "One.\n\nTwo.")
     new_uri = write_file(page.with_name("new.md"), "New.")
 
-    # When both are ingested, and the disk is full at the second chunk of the first
+    # When both are ingested, and the disk is full for the first
     with monkeypatch.context() as full_disk:
-        error = sqlite3.OperationalError("disk is full")
-        fail_at(full_disk, f"{uri}#chunk-1", error)
+        fail_to_store(full_disk, uri)
         outcome = await ingest(pipeline, uri, new_uri)
 
     # Then the failure is named, the old version is whole, and the new page is stored
@@ -158,6 +158,25 @@ async def test_a_page_that_cannot_be_stored_keeps_its_old_version(
     assert read_chunks(records) == ["New.", "One.", "Two."]
 
 
+async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
+    records: SqliteRecordStore,
+    pipeline: IngestionPipeline,
+    markdown: MarkdownPlugin,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Given a text that was sent in, and a disk that is full by now
+    await ingest(pipeline, sent={NOTE: "Old."})
+    fail_to_store(monkeypatch, NOTE)
+
+    # When a new version is sent in
+    outcome = await ingest(pipeline, sent={NOTE: "New."})
+
+    # Then the sender hears of it, and the old text and its chunk still agree
+    assert outcome.failures == {NOTE: "it could not be stored: disk is full"}
+    assert read_chunks(records) == ["Old."]
+    assert await records.sent_texts_at(NOTE) == {markdown.name: "Old."}
+
+
 async def test_an_interruption_leaves_the_old_version(
     records: SqliteRecordStore,
     pipeline: IngestionPipeline,
@@ -168,42 +187,22 @@ async def test_an_interruption_leaves_the_old_version(
     # Given an ingested page that then changes
     uri = write_file(page, "Old.")
     await ingest(pipeline, uri)
-    write_file(page, "One.\n\nTwo.")
+    write_file(page, "New.")
 
-    # When someone stops the program at the second chunk. The plugin is called
-    # directly, since an interruption of a pipeline would also stop the test.
+    # When someone stops the program while the new version is stored. The plugin is
+    # called directly, since an interruption of a pipeline would also stop the test.
     bundle = IngestionBundle(uris=[uri], records=records)
-    with monkeypatch.context() as stop:
-        fail_at(stop, f"{uri}#chunk-1", KeyboardInterrupt())
+    with monkeypatch.context() as stopping:
+        fail_to_store(stopping, uri, KeyboardInterrupt())
         with pytest.raises(KeyboardInterrupt):
             await markdown.process_bundle(bundle)
 
-    # Then the old version is whole
+    # Then the old version is still there
     assert read_chunks(records) == ["Old."]
 
     # And when the page is ingested later, then the new one is
     await ingest(pipeline, uri)
-    assert read_chunks(records) == ["One.", "Two."]
-
-
-async def test_a_sent_text_that_cannot_be_stored_leaves_the_old_one(
-    records: SqliteRecordStore,
-    pipeline: IngestionPipeline,
-    markdown: MarkdownPlugin,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Given a text that was sent in, and a disk that is full by now
-    await ingest(pipeline, sent={NOTE: "Old."})
-    error = sqlite3.OperationalError("disk is full")
-    fail_at(monkeypatch, f"{NOTE}#chunk-0", error)
-
-    # When a new version is sent in
-    outcome = await ingest(pipeline, sent={NOTE: "New."})
-
-    # Then the sender hears of it, and the old text and its chunk still agree
-    assert outcome.failures == {NOTE: "it could not be stored: disk is full"}
-    assert read_chunks(records) == ["Old."]
-    assert await records.sent_texts_at(NOTE) == {markdown.name: "Old."}
+    assert read_chunks(records) == ["New."]
 
 
 # --- Another program stores the same source ---

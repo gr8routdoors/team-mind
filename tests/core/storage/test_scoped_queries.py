@@ -3,15 +3,14 @@ SPEC-002 / STORY-003: Scoped Storage Queries
 """
 
 import pytest
-from stored import find_uris, save_record, vector
+from stored import at_distance, find_uris, save_record
 
 from team_mind_mcp.storage import RecordStore
-from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 @pytest.fixture
-async def scattered(records: SqliteRecordStore) -> SqliteRecordStore:
-    """Six records of three plugins, each further from ``vector(0.0)``."""
+async def scattered(records: RecordStore) -> RecordStore:
+    """Six records of three plugins, each further from ``ANY_VECTOR``."""
     for distance, (uri, plugin, record_type) in enumerate(
         [
             ("xa1", "plugin_x", "type_a"),
@@ -25,7 +24,7 @@ async def scattered(records: SqliteRecordStore) -> SqliteRecordStore:
         await save_record(
             records,
             uri,
-            near=vector(float(distance)),
+            near=at_distance(distance / 10),
             plugin=plugin,
             record_type=record_type,
         )
@@ -77,10 +76,8 @@ async def test_a_search_keeps_to_the_plugins_and_types_it_names(
     """
     # Given records of several plugins and types
     # When some of them are asked for, then exactly those are found, nearest first
-    nearest = vector(0.0)
     assert (
-        await find_uris(scattered, nearest, plugins=plugins, record_types=record_types)
-        == found
+        await find_uris(scattered, plugins=plugins, record_types=record_types) == found
     )
 
 
@@ -92,5 +89,18 @@ async def test_the_limit_counts_only_what_the_filter_lets_through(
     """
     # Given two records of a type, behind and between nearer ones of other types
     # When two of that type are asked for, then both are found
-    found = await find_uris(scattered, vector(0.0), limit=2, record_types=["type_b"])
+    found = await find_uris(scattered, limit=2, record_types=["type_b"])
     assert found == ["xb1", "zb1"]
+
+
+async def test_records_that_are_filtered_out_take_no_places(
+    records: RecordStore,
+) -> None:
+    # Given one record of a type, behind many nearer ones of another
+    for n in range(30):
+        await save_record(records, f"near {n}")
+    await save_record(records, "far", near=at_distance(0.5), record_type="recipe")
+
+    # When one record of that type is asked for, then it is found
+    found = await find_uris(records, limit=1, record_types=["recipe"])
+    assert found == ["far"]

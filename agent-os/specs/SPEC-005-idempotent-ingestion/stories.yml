@@ -11,7 +11,8 @@ stories:
       Handle migration for existing databases.
     status: passing
     verified_by:
-      - tests/core/test_idempotent_ingestion.py
+      - tests/core/storage/test_saving_records.py
+      - tests/core/sqlite/test_older_files.py
 
   STORY-002:
     name: Plugin Version Property

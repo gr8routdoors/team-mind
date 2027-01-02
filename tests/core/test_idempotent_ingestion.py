@@ -4,100 +4,21 @@ Stories 001-005
 """
 
 import asyncio
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 import pytest
 from files import write_file
+from looking_inside import read_records
 from stand_ins import StandInProcessor, open_record_type
-from stored import open_file, read_records, save_parent, save_record
+from stored import save_parent, save_record
 
 from team_mind_mcp.embedding import content_hash
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionContext, IngestProcessor
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import RecordStore, StoredVersion
+from team_mind_mcp.storage import RecordStore
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
-
-# --- STORY-001: Content Hash & Plugin Version Columns ---
-
-
-async def test_records_are_looked_up_with_their_hash_and_version(
-    records: RecordStore,
-) -> None:
-    """
-    AC-001: Columns Exist on Fresh DB
-    AC-002: Saving Stores Hash and Version
-    AC-003: Looking Up a Source Returns Matches
-    """
-    # Given two records under one URI, and one under another
-    address = "file:///doc.md"
-    first = await save_record(
-        records, address, content_hash="h1", plugin_version="1.0.0"
-    )
-    second = await save_record(
-        records,
-        address,
-        record_type="summary",
-        content_hash="h2",
-        plugin_version="2.0.0",
-    )
-    await save_record(records, "file:///other.md", content_hash="h3")
-
-    # When the first URI is looked up
-    found = await records.versions_at(address, "notes")
-
-    # Then both of its records are returned, each with its own hash and version
-    assert found == [
-        StoredVersion(
-            id=first, record_type="note", content_hash="h1", plugin_version="1.0.0"
-        ),
-        StoredVersion(
-            id=second,
-            record_type="summary",
-            content_hash="h2",
-            plugin_version="2.0.0",
-        ),
-    ]
-
-
-async def test_looking_up_an_unknown_uri_finds_nothing(records: RecordStore) -> None:
-    """AC-004: Looking Up a Source Returns Empty for No Match"""
-    assert await records.versions_at("file:///nope.md", "notes") == []
-
-
-async def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) -> None:
-    """AC-005: Migration Adds Columns to Existing DB"""
-    # Given a database from before both columns, with a record
-    database = tmp_path / "old.sqlite"
-    with closing(sqlite3.connect(database)) as old, old:
-        old.execute("""
-            CREATE TABLE documents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                uri TEXT NOT NULL,
-                plugin TEXT NOT NULL DEFAULT '',
-                doctype TEXT NOT NULL DEFAULT '',
-                metadata JSON
-            )
-        """)
-        old.execute(
-            "INSERT INTO documents (uri, plugin, doctype) "
-            "VALUES ('note://1', 'notes', 'note')"
-        )
-
-    # When it is opened and a record with both is saved
-    with open_file(str(database)) as records:
-        await save_record(
-            records, record_type="summary", content_hash="h1", plugin_version="1.0.0"
-        )
-        old, new = await records.versions_at("note://1", "notes")
-
-    # Then that one has them, and the old one has none yet
-    assert (new.content_hash, new.plugin_version) == ("h1", "1.0.0")
-    assert (old.content_hash, old.plugin_version) == (None, "0.0.0")
-
 
 # --- STORY-002: Plugin Version Property ---
 

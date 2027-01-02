@@ -54,48 +54,6 @@ def tool_names(registry: PluginRegistry) -> list[str]:
     return [tool.name for tool in registry.get_all_tools()]
 
 
-# --- STORY-003: Plugin State Persistence Table ---
-
-
-async def test_a_plugin_record_is_kept_whole(storage: Storage) -> None:
-    """
-    AC-002: Save Plugin Record
-    AC-006: Event Filter Serialized as JSON
-    """
-    # Given a saved plugin record with a config and an event filter
-    saved = PluginRecord(
-        name="test_plugin",
-        plugin_type="tool_provider",
-        module_path="my_plugins.TestPlugin",
-        config={"key": "value"},
-        event_filter={"plugins": ["a"], "record_types": ["b"]},
-    )
-    await storage.save_plugin(saved)
-
-    # When it is retrieved, then all of it comes back
-    assert await storage.enabled_plugins() == [saved]
-
-
-async def test_a_disabled_plugin_record_stays_but_is_not_listed(
-    storage: Storage,
-) -> None:
-    """
-    AC-003: Retrieve Enabled Plugins
-    AC-004: Disable Plugin
-    """
-    # Given three plugin records
-    for name in ("p1", "p2", "p3"):
-        await save_plugin(storage, name, "tool_provider", f"mod.{name}")
-
-    # When one is disabled
-    assert await storage.disable_plugin("p3") is True
-
-    # Then only the others are listed, and its row still exists
-    enabled = await storage.enabled_plugins()
-    assert [record.name for record in enabled] == ["p1", "p2"]
-    assert await storage.has_plugin("p3") is True
-
-
 # --- STORY-004: Dynamic Registration MCP Tools ---
 
 

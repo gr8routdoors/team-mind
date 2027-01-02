@@ -6,7 +6,8 @@ SPEC-009 / STORY-004: MarkdownPlugin
 from pathlib import Path
 
 import pytest
-from stored import read_records, save_record
+from looking_inside import read_records
+from stored import save_record
 from tool_calls import ask
 
 from team_mind_mcp.ingestion import IngestionPipeline

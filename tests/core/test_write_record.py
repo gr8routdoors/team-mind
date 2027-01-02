@@ -6,26 +6,22 @@ import dataclasses
 from typing import Any
 
 import pytest
-from stored import (
+from looking_inside import (
     NOTHING,
     WHOLE_RECORD,
     Parts,
     count_parts,
-    find_uris,
-    hide,
     make_older,
-    rate,
     read_record,
     read_records,
     read_vector,
     read_weight,
-    save_parent,
 )
+from stored import find_uris, hide, rate, save_parent
 
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.storage import SearchFilters
-from team_mind_mcp.storage.sqlite import writes
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.toolkit import RecordValidationError, write_record
 
@@ -387,26 +383,19 @@ async def test_an_update_takes_the_new_half_life_and_keeps_the_rest(
     assert read_weight(records, record) == kept
 
 
-async def test_an_update_that_fails_halfway_changes_nothing(
-    records: SqliteRecordStore, monkeypatch: pytest.MonkeyPatch
+async def test_a_record_does_not_fade_unless_its_type_says_so(
+    records: SqliteRecordStore,
 ) -> None:
-    # Given a record, and a store that fails at the last step of an update
-    record = await write_record(
-        records, "fact", {"summary": "v1"}, "note://1", spec=FACT
-    )
+    """
+    SPEC-004 / STORY-004 / AC-001: Field Exists and Defaults to None
+    SPEC-004 / STORY-004 / AC-003: Backward Compatible
+    """
+    # Given a record type that says nothing about how fast its records age
+    note = RecordTypeSpec("note", "A note.", {"type": "object"}, plugin="notes")
 
-    def fail(*_: object) -> None:
-        raise RuntimeError("disk full")
-
-    monkeypatch.setattr(writes, "change_half_life", fail)
-
-    # When the record is written again
-    with pytest.raises(RuntimeError, match="disk full"):
-        await write_record(records, "fact", {"summary": "v2"}, "note://1", spec=FACT)
-
-    # Then it is as it was, and so is its vector
-    assert read_record(records, record).metadata == {"summary": "v1"}
-    assert read_vector(records, record) == pytest.approx(embed_text("v1"))
+    # When a record of that type is written, then it has no half-life
+    record = await write_record(records, "note", {}, "note://1", spec=note)
+    assert read_weight(records, record).decay_half_life_days is None
 
 
 # --- Vectors that come and go ---
