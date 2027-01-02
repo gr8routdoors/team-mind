@@ -51,6 +51,8 @@ class DataFile:
     def transaction(self) -> Generator[None]:
         """Make the writes inside the block one step: all of them, or none.
 
+        A step can't be part of another one.
+
         Don't ``await`` inside the block. Other work would run in the meantime,
         and its writes would become part of this step.
         """

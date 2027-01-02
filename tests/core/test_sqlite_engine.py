@@ -13,9 +13,9 @@ from contextlib import closing
 from typing import Any
 
 import pytest
-from stored import keep_text, read_records, run_sql, save_record
+from stored import find_uris, keep_text, read_records, run_sql, save_record
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordKey, StorageAdapter
 from team_mind_mcp.storage.sqlite.data_file import DataFile
 
 
@@ -191,6 +191,25 @@ def test_a_step_that_fails_leaves_nothing(
 
     # Then only what the other one wrote is new
     assert uris_seen_by(other_program) == ["note://old", "note://later"]
+
+
+async def test_a_deletion_that_fails_halfway_deletes_nothing(
+    storage: StorageAdapter,
+) -> None:
+    # Given a record that can't be deleted, which is found out after its vector
+    await save_record(storage)
+    run_sql(
+        storage,
+        "CREATE TRIGGER full_disk BEFORE DELETE ON documents "
+        "BEGIN SELECT RAISE(FAIL, 'disk is full'); END",
+    )
+
+    # When it is to be deleted, then that fails
+    with pytest.raises(sqlite3.Error, match="disk is full"):
+        await storage.delete(RecordKey("note://1", "notes", "note"))
+
+    # And it is still there, with its vector
+    assert await find_uris(storage) == ["note://1"]
 
 
 async def test_the_storage_goes_on_after_sqlite_undid_a_step_by_itself(
