@@ -128,6 +128,24 @@ async def test_a_new_version_takes_the_place_of_the_old_one(
     assert set(await find_uris(storage)) == {"file:///a#two", "file:///a#three"}
 
 
+async def test_an_old_version_stays_if_the_new_one_cannot_be_stored(
+    storage: StorageAdapter,
+) -> None:
+    # Given a stored source, and a new version whose last segment is no JSON
+    await store(storage, draft("one", "two"))
+    before = read_records(storage)
+    new = draft("one", "three")
+    new.segments[-1].record.metadata["text"] = object()
+
+    # When it is to replace the old one, then that fails
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        await store(storage, new)
+
+    # And the old one is as it was
+    assert read_records(storage) == before
+    assert set(await find_uris(storage)) == {"file:///a#one", "file:///a#two"}
+
+
 async def test_every_version_in_an_older_file_is_replaced(
     storage: StorageAdapter,
 ) -> None:

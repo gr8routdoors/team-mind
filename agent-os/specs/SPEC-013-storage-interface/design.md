@@ -345,4 +345,4 @@ Before `store_sources`, the same plugin had to compare hashes, open a transactio
 
 The stories go in order, and after each pull request the server works as before. None of them changes behavior. Tests move to the interface together with the calls that they cover.
 
-The tests for storage today (`test_saving_records`, `test_searching_records`, `test_get_document_with_segments`, `test_storage_transactions`) become the shared ones, run on whichever store a fixture provides. The checks that look at tables and files stay with SQLite.
+The tests for storage today (`test_saving_records`, `test_replacing_sources`, `test_searching_records`, `test_get_document_with_segments`) become the shared ones, run on whichever store a fixture provides. The checks that look at tables and files stay with SQLite.

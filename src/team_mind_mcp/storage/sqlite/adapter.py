@@ -1,11 +1,8 @@
 """One tenant's records, as the rest of Team Mind reads and writes them."""
 
-import asyncio
 import sqlite3
-import time
 from collections import Counter
-from collections.abc import AsyncIterator, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator
 from dataclasses import replace
 
 from team_mind_mcp.storage.errors import SourceChangedError
@@ -39,15 +36,11 @@ from team_mind_mcp.storage.sqlite import (
     ratings,
     search,
     sent_texts,
-    setup,
     sources,
     vectors,
     writes,
 )
-
-# A program that waits to write looks every 0.1 seconds whether it can.
-_SECONDS_BEFORE_A_PAUSE = 0.2
-_SECONDS_OF_A_PAUSE = 0.12
+from team_mind_mcp.storage.sqlite.data_file import DataFile
 
 # How many records are read at once by something that goes through all of them.
 _RECORDS_AT_A_TIME = 64
@@ -58,11 +51,7 @@ class StorageAdapter(RecordStore):
 
     def __init__(self, db_path: str):
         self.db_path = db_path
-        self._conn: sqlite3.Connection | None = None
-        self._in_step = False
-        self._seconds_written = 0.0
-
-    # --- Opening and closing ---
+        self._file = DataFile(db_path)
 
     def initialize(self) -> None:
         """Open the file, and bring its tables up to date.
@@ -70,81 +59,15 @@ class StorageAdapter(RecordStore):
         Raises:
             RuntimeError: The extension for vectors can't be loaded.
         """
-        self._conn = setup.connect(self.db_path)
-        setup.create_tables(self._conn)
+        self._file.open()
 
     def close(self) -> None:
         """Close the file, if it is open."""
-        if self._conn:
-            self._conn.close()
-            self._conn = None
+        self._file.close()
 
     @property
     def _connection(self) -> sqlite3.Connection:
-        """The open database.
-
-        Raises:
-            RuntimeError: It isn't open.
-        """
-        if self._conn is None:
-            raise RuntimeError("Database not initialized")
-        return self._conn
-
-    # --- Writing in steps ---
-
-    @contextmanager
-    def transaction(self) -> Generator[None]:
-        """Make the writes inside the block one step: all of them, or none.
-
-        Every write method uses this, and a block inside another one belongs to
-        it. If the inner block raises, only its own writes are undone.
-
-        Don't ``await`` inside the block. Other work would run in the meantime,
-        and its writes would become part of this step.
-        """
-        conn = self._connection
-
-        if not self._in_step:
-            with conn:
-                # Taking the write lock at once makes another program's write wait
-                # its turn, where a later upgrade of the lock could fail.
-                conn.execute("BEGIN IMMEDIATE")
-                self._in_step = True
-                started = time.monotonic()
-                try:
-                    yield
-                    self._require_open_step()
-                finally:
-                    self._in_step = False
-                    self._seconds_written += time.monotonic() - started
-            return
-
-        self._require_open_step()
-        conn.execute("SAVEPOINT inner_step")
-        try:
-            yield
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK TO inner_step")
-                conn.execute("RELEASE inner_step")
-            raise
-        conn.execute("RELEASE inner_step")
-
-    async def let_others_write(self) -> None:
-        """Give other work a turn; call it after each source of a large batch.
-
-        Transactions that follow each other without a break would leave another
-        program no moment to write, so this pauses once enough time went into them.
-        """
-        pause = self._seconds_written >= _SECONDS_BEFORE_A_PAUSE
-        if pause:
-            self._seconds_written = 0.0
-        await asyncio.sleep(_SECONDS_OF_A_PAUSE if pause else 0)
-
-    def _require_open_step(self) -> None:
-        """Refuse to go on once SQLite has undone the step, as a full disk makes it."""
-        if not self._connection.in_transaction:
-            raise sqlite3.OperationalError("an earlier error undid this whole step")
+        return self._file.connection
 
     # --- Saving and deleting ---
 
@@ -155,7 +78,7 @@ class StorageAdapter(RecordStore):
         self, source: SourceDraft, *, replacing: Revision
     ) -> SavedSource:
         key = source.document.key
-        with self.transaction():
+        with self._file.transaction():
             old = sources.find(self._connection, key)
             if old.revision != replacing:
                 raise SourceChangedError(f"Another version of '{key.uri}' is stored")
@@ -180,7 +103,7 @@ class StorageAdapter(RecordStore):
                 segment_ids=segment_ids,
                 sent_text=self._read_text_of(key),
             )
-        await self.let_others_write()
+        await self._file.let_others_write()
         return saved
 
     def _add_source(self, source: SourceDraft) -> tuple[RecordId, list[RecordId]]:
@@ -194,7 +117,7 @@ class StorageAdapter(RecordStore):
 
     async def save(self, record: RecordDraft) -> SavedRecord:
         key = record.key
-        with self.transaction():
+        with self._file.transaction():
             stored = documents.find_versions_of(self._connection, key)
             was_its_place = sent_texts.are_places_of(
                 self._connection, [version.id for version in stored[:1]], record.sent
@@ -257,7 +180,7 @@ class StorageAdapter(RecordStore):
             )
 
     async def delete(self, key: RecordKey, sent: SentText | None = None) -> int:
-        with self.transaction():
+        with self._file.transaction():
             stored = documents.find_versions_of(self._connection, key)
             doc_ids = [version.id for version in stored]
             were_its_place = sent_texts.are_places_of(self._connection, doc_ids, sent)
@@ -290,7 +213,7 @@ class StorageAdapter(RecordStore):
         if sent_texts.find_changes(
             self._connection, uri, plugin, sent, over_a_newer_one=False
         ):
-            with self.transaction():
+            with self._file.transaction():
                 self._keep_text(uri, plugin, sent, over_a_newer_one=False)
 
     def _keep_text(
@@ -318,7 +241,7 @@ class StorageAdapter(RecordStore):
     # --- Feedback ---
 
     async def add_feedback(self, record_id: int, feedback: Feedback) -> RecordScore:
-        with self.transaction():
+        with self._file.transaction():
             return ratings.add(self._connection, record_id, feedback)
 
     async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
@@ -342,7 +265,7 @@ class StorageAdapter(RecordStore):
             last_id = records[-1].id
 
     async def replace_vector(self, record: StoredRecord, vector: Vector) -> None:
-        with self.transaction():
+        with self._file.transaction():
             if documents.find_metadata(self._connection, record.id) == record.metadata:
                 vectors.put(self._connection, record.id, vector)
 

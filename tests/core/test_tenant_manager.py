@@ -21,12 +21,16 @@ def tenant_names(tenants: TenantStorageManager) -> list[str]:
     return [tenant["tenant_id"] for tenant in tenants.list_tenants()]
 
 
-def is_open(storage: StorageAdapter) -> bool:
+def has_opened_any(tenants: TenantStorageManager) -> bool:
+    return Path(tenants.base_path, "tenants").exists()
+
+
+async def is_open(storage: StorageAdapter) -> bool:
     try:
-        with storage.transaction():
-            return True
+        await storage.count_vectors()
     except RuntimeError:
         return False
+    return True
 
 
 # --- STORY-001: system.sqlite and TenantStorageManager ---
@@ -136,7 +140,7 @@ def test_an_opened_tenant_is_kept_for_the_next_use(
     assert tenants.get_adapter("default") is tenants.get_adapter("default")
 
 
-def test_the_tenant_unused_for_longest_makes_room(
+async def test_the_tenant_unused_for_longest_makes_room(
     tenants: TenantStorageManager,
 ) -> None:
     """AC-6: LRU eviction"""
@@ -145,18 +149,18 @@ def test_the_tenant_unused_for_longest_makes_room(
     for name in names:
         tenants.create_tenant(name)
     opened = {name: tenants.get_adapter(name) for name in names}
-    assert all(map(is_open, opened.values()))
+    assert all([await is_open(storage) for storage in opened.values()])
 
     # When the first is used again, and then one more is opened
     tenants.get_adapter("tenant-0")
     tenants.get_adapter("default")
 
     # Then the second is closed, because all others were used after it
-    closed = [name for name, storage in opened.items() if not is_open(storage)]
+    closed = [name for name, storage in opened.items() if not await is_open(storage)]
     assert closed == ["tenant-1"]
 
     # And it is opened again when it is needed
-    assert is_open(tenants.get_adapter("tenant-1"))
+    assert await is_open(tenants.get_adapter("tenant-1"))
 
 
 def test_an_unknown_plugin_can_be_neither_disabled_nor_deleted(
@@ -175,18 +179,18 @@ def test_an_unknown_plugin_can_be_neither_disabled_nor_deleted(
     assert record["plugin_name"] == "my_plugin"
 
 
-def test_closing_closes_every_tenant_and_the_system_database(
+async def test_closing_closes_every_tenant_and_the_system_database(
     tenants: TenantStorageManager, storage: StorageAdapter
 ) -> None:
     """AC-8: close()"""
     # Given two open tenants
     tenants.create_tenant("acme")
     opened = [storage, tenants.get_adapter("acme")]
-    assert all(map(is_open, opened))
+    assert all([await is_open(each) for each in opened])
 
     # When the manager is closed, then so are both of them
     tenants.close()
-    assert not any(map(is_open, opened))
+    assert not any([await is_open(each) for each in opened])
 
     # And the manager can't be used any more
     with pytest.raises(RuntimeError, match="not initialized"):
@@ -204,17 +208,17 @@ def test_a_tenants_database_is_made_when_it_is_first_opened(
     STORY-001 / AC-5: get_adapter creates the folder and data.sqlite
     """
     # Given the default tenant and a new one, neither of them opened
-    folder = Path(tenants.base_path, "tenants")
     tenants.create_tenant("acme")
-    assert not folder.exists()
+    assert not has_opened_any(tenants)
 
     # When the new one is opened, then only its database is made
     tenants.get_adapter("acme")
+    folder = Path(tenants.base_path, "tenants")
     assert [child.name for child in folder.iterdir()] == ["acme"]
     assert (folder / "acme" / "data.sqlite").is_file()
 
 
-def test_a_tenant_has_to_be_created_before_it_is_opened(
+async def test_a_tenant_has_to_be_created_before_it_is_opened(
     tenants: TenantStorageManager,
 ) -> None:
     """STORY-001 / AC-5: get_adapter raises ValueError for an unregistered tenant"""
@@ -222,11 +226,11 @@ def test_a_tenant_has_to_be_created_before_it_is_opened(
     # When it is opened, then that is refused and nothing is made for it
     with pytest.raises(ValueError, match="'acme' is not registered"):
         tenants.get_adapter("acme")
-    assert not Path(tenants.base_path, "tenants").exists()
+    assert not has_opened_any(tenants)
 
     # And when it is created first, then it opens
     tenants.create_tenant("acme")
-    assert is_open(tenants.get_adapter("acme"))
+    assert await is_open(tenants.get_adapter("acme"))
 
 
 def test_a_tenants_database_only_holds_its_records(storage: StorageAdapter) -> None:
