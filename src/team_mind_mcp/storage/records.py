@@ -119,7 +119,8 @@ class Feedback:
     """One call that rates a record, hides it or shows it again.
 
     ``signal`` is the rating, from -5 to 5. ``hidden`` is whether searches should leave
-    the record out from now on, or None to keep that as it is.
+    the record out from now on, or None to keep that as it is. A signal of 0 given
+    together with ``hidden`` is no rating.
     """
 
     signal: int
@@ -128,7 +129,7 @@ class Feedback:
 
     @property
     def is_rating(self) -> bool:
-        """Whether it counts toward the score. Just hiding or showing doesn't."""
+        """Whether it counts toward the score."""
         return self.signal != 0 or self.hidden is None
 
 

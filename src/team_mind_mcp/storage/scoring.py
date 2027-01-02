@@ -18,7 +18,7 @@ def score_after(
     The score is the average of its ratings. A record can start with a score, and the
     first rating is added to that. So after n ratings, their average has 1/n of the
     starting score on top. The first sum is held within the range as well, which can
-    cut the starting score off.
+    cut the starting score off. Feedback that is no rating leaves the score as it is.
 
     Args:
         feedback: The feedback that is given now.

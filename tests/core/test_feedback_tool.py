@@ -171,6 +171,15 @@ async def test_a_rating_counts_as_an_access(
     assert weight.last_accessed == answer["last_accessed"]
     assert answer["last_accessed"] >= weight.created_at
 
+    # And the answer has nothing more in it than the score that comes of it
+    assert answer == {
+        "doc_id": record,
+        "usage_score": 1.0,
+        "signal_count": 1,
+        "tombstoned": False,
+        "last_accessed": weight.last_accessed,
+    }
+
 
 async def test_each_feedback_is_kept_newest_first(
     feedback: FeedbackPlugin, record: int

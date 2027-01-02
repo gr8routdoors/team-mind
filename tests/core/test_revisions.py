@@ -128,16 +128,21 @@ async def test_feedback_can_be_read_and_given_to_the_new_segment(
     # Given a document of which the second segment is rated and hidden
     _, rated = save_document(storage)
     await rate(storage, rated, 4)
-    await hide(storage, rated)
+    score = await hide(storage, rated)
 
     # When its feedback is read
     one, two = storage.read_segment_feedback("file:///a", "notes", "document")
 
     # Then only that segment has any
     assert one == {"metadata": {"text": "one"}, "feedback": None}
-    assert two["metadata"] == {"text": "two"}
-    given = feedback_on(two)
-    assert (given["usage_score"], given["tombstoned"]) == (4.5, True)
+    given: RecordFeedback = {
+        "doc_id": rated,
+        "usage_score": score.score,
+        "signal_count": score.ratings,
+        "tombstoned": score.hidden,
+        "last_accessed": score.last_feedback_at,
+    }
+    assert two == {"metadata": {"text": "two"}, "feedback": given}
 
     # When the document is stored again and the new segment gets it
     storage.delete_by_uri("file:///a", "notes", "document")
