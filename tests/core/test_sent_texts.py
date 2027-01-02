@@ -160,6 +160,25 @@ async def test_a_newer_text_stays_when_no_whole_record_is_saved(
     assert await storage.sent_texts_at(NOTE) == {"notes": left}
 
 
+@pytest.mark.parametrize(
+    ("text", "left"), [("New", "New"), (None, "Stored")], ids=["sent in", "read"]
+)
+async def test_the_end_of_a_payload_makes_room_for_a_text(
+    storage: StorageAdapter, text: str | None, left: str
+) -> None:
+    # Given a record with a text, and another that has a payload of its own
+    await save_sent(storage, NOTE, "Stored")
+    own = {"local_payload": "Summary"}
+    await save_record(storage, NOTE, own, record_type="memo")
+
+    # When the one with the payload is deleted
+    sent = SentText(text, replaces={"notes": "Stored"})
+    await storage.delete(RecordKey(NOTE, "notes", "memo"), sent)
+
+    # Then a new text has its place, and nothing ends the stored one without it
+    assert await storage.sent_texts_at(NOTE) == {"notes": left}
+
+
 async def test_a_segment_brings_no_text(
     storage: StorageAdapter, draft: RecordDraft
 ) -> None:
@@ -822,3 +841,83 @@ async def test_a_file_leaves_a_text_that_another_plugin_stored_meanwhile(
 
     # Then only the second still has its copy
     assert await storage.sent_texts_at(file_uri) == {"second": "Sent"}
+
+
+class SlowToTidyUp(StandInProcessor):
+    """Saves a raw record and a note, and deletes the raw one when it is told to."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.has_saved = asyncio.Event()
+        self.may_delete = asyncio.Event()
+
+    async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
+        for uri, text in bundle.contents.items():
+            if text == "Skipped":
+                continue
+            raw = {"local_payload": text}
+            await save_record(
+                bundle.records, uri, raw, record_type="raw", plugin=self.name
+            )
+            await save_record(
+                bundle.records, uri, {"made_from": text}, plugin=self.name
+            )
+            self.has_saved.set()
+            await self.may_delete.wait()
+            await bundle.records.delete(RecordKey(uri, self.name, "raw"))
+        return await super().process_bundle(bundle)
+
+
+async def test_a_text_gets_its_place_when_another_ingest_has_dropped_it(
+    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+) -> None:
+    # Given a text that is stored, and is sent in again
+    plugin = SlowToTidyUp("notes")
+    registry.register(plugin, semantic_types=["*"])
+    plugin.may_delete.set()
+    await ingest(pipeline, sent={NOTE: "Sent"})
+    plugin.may_delete.clear()
+    plugin.has_saved.clear()
+    again = asyncio.create_task(ingest(pipeline, sent={NOTE: "Sent"}))
+    await plugin.has_saved.wait()
+
+    # When another text, which the plugin skips, ends the first before the raw record
+    # is deleted
+    await ingest(pipeline, sent={NOTE: "Skipped"})
+    plugin.may_delete.set()
+    await again
+
+    # Then the note has the text that it is made from
+    assert read_notes(storage, NOTE) == [("Sent", "Sent")]
+
+
+async def test_a_deletion_leaves_the_text_of_another_plugin(
+    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+) -> None:
+    # Given two plugins that have stored a text
+    note_is_saved = asyncio.Event()
+
+    async def save_and_tell(records: RecordStore, uri: str, text: str) -> None:
+        await save(records, uri, text)
+        note_is_saved.set()
+
+    slow = SlowToTidyUp("others")
+    registry.register(slow, semantic_types=["*"])
+    register(registry, save_and_tell)
+    slow.may_delete.set()
+    await ingest(pipeline, sent={NOTE: "First"})
+
+    # When a second text comes, and then the first once more, before one of the plugins
+    # deletes its raw record
+    slow.may_delete.clear()
+    slow.has_saved.clear()
+    second = asyncio.create_task(ingest(pipeline, sent={NOTE: "Second"}))
+    await slow.has_saved.wait()
+    note_is_saved.clear()
+    once_more = asyncio.create_task(ingest(pipeline, sent={NOTE: "First"}))
+    await note_is_saved.wait()
+    slow.may_delete.set()
+    await asyncio.gather(second, once_more)
+
+    # Then the other plugin's note still has the text that it is made from
+    assert read_notes(storage, NOTE) == [("First", "First")]

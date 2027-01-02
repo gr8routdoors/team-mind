@@ -196,10 +196,12 @@ class StorageAdapter(RecordStore):
         key = record.key
         with self.transaction():
             stored = documents.find_versions_of(self._connection, key)
-            was_whole = bool(stored) and self._is_whole(stored[0].id)
+            was_its_place = sent_texts.are_places_of(
+                self._connection, [version.id for version in stored[:1]], record.sent
+            )
             record_id = self._save(record)
-            is_whole = self._is_whole(record_id)
-            if record.sent and (was_whole or is_whole):
+            is_whole = documents.is_whole(self._connection, record_id)
+            if record.sent and (is_whole or was_its_place):
                 self._keep_text(
                     key.uri, key.plugin, record.sent, over_a_newer_one=is_whole
                 )
@@ -208,9 +210,6 @@ class StorageAdapter(RecordStore):
                 is_segment=not is_whole,
                 sent_text=self._read_text_of(key),
             )
-
-    def _is_whole(self, record_id: RecordId) -> bool:
-        return documents.is_whole(self._connection, record_id)
 
     def _save(self, record: RecordDraft) -> RecordId:
         """Add a record or replace the one with its key, in the caller's transaction."""
@@ -260,14 +259,12 @@ class StorageAdapter(RecordStore):
     async def delete(self, key: RecordKey, sent: SentText | None = None) -> int:
         with self.transaction():
             stored = documents.find_versions_of(self._connection, key)
-            if not stored:
-                return 0
+            doc_ids = [version.id for version in stored]
+            were_its_place = sent_texts.are_places_of(self._connection, doc_ids, sent)
             text = self._read_text_of(key)
-            count = writes.delete_documents(
-                self._connection, [version.id for version in stored]
-            )
+            count = writes.delete_documents(self._connection, doc_ids)
             sent_texts.put_back(self._connection, key.uri, key.plugin, text)
-            if sent:
+            if sent and were_its_place:
                 self._keep_text(key.uri, key.plugin, sent, over_a_newer_one=False)
             return count
 

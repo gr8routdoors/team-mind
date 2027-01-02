@@ -208,7 +208,7 @@ class SentText:
     replaces: Mapping[str, str]      # The earlier copies that this ends, by plugin.
 ```
 
-- **A save, replacement or deletion can carry one,** and the store applies it in the same step. When a whole document is saved or replaced, the plugin's own copy becomes `text`, whatever it was, because it has to match the record. When a record is deleted or becomes a segment, no new one matches the text, so a newer copy of its own stays. Another plugin's copy goes if it is still the one in `replaces` and differs from `text`. A newer copy stays.
+- **A save, replacement or deletion can carry one,** and the store applies it in the same step. When a whole document is saved or replaced, the plugin's own copy becomes `text`, whatever it was, because it has to match the record. When a record is deleted or becomes a segment, no new one matches the text, so a newer copy of its own stays. The store then applies it only if the earlier text was kept with that record, or if the record had a `local_payload`, which left a new text no place. Another plugin's copy goes if it is still the one in `replaces` and differs from `text`. A newer copy stays.
 - **A `SourceDraft` without one was read from its source,** so the plugin's copy goes. A plain save or deletion without one leaves all copies as they are.
 - **`keep_sent_text` does it without a write,** at the end of an ingest. There the plugin's own copy, too, is only changed if it is still the one in `replaces`. That makes it one step, where `Ingest.finish` needs a transaction today. If there is nothing to change, it doesn't wait for other programs.
 - **A `local_payload` comes first.** A text isn't added where one of the plugin's documents under the URI has one. When a document that is there gets one, the plugin's copy of the text goes.
@@ -218,7 +218,7 @@ class SentText:
 
 - A write for a text that was sent in carries it.
 - A plain save or deletion for a source that is being read carries nothing. The plugin may yet fail to read it, and then the older text is the only copy. It is dropped when the plugin reports the URI as stored, or by `store_sources`, which has read it. `SavedRecord` says which copy there was, so that a text sent in later isn't dropped with it.
-- There is one exception. If the plugin has saved a new record from the source and then deletes the old one, the deletion ends the older text, also when the plugin fails later on. A record that was saved in the same ingest isn't an old one, so deleting it carries nothing.
+- A deletion carries one too, once the plugin has saved a record in the same ingest. A text that was sent in may get its place then, if the deleted record had a `local_payload`. And an older text ends with the old record if the new one is made from the source, also when the plugin fails later on. Only the plugin's own copy is in `replaces`, because the save has settled the others. A record that becomes a segment counts as deleted.
 
 The pipeline gives each plugin a `bundle.records` that adds the `SentText`, so a plugin does nothing for it, as today. That object belongs to one ingest, so the context variable goes.
 

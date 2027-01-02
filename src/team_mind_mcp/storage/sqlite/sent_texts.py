@@ -5,6 +5,7 @@ stored under the URI. So the copy stays when another plugin's documents are dele
 plugin with a ``local_payload`` of its own gets none.
 """
 
+import json
 import sqlite3
 from typing import NamedTuple
 
@@ -32,6 +33,29 @@ def read_held_by(connection: sqlite3.Connection, doc_id: RecordId) -> str | None
         (_AT_SENT_TEXT, doc_id),
     ).fetchone()
     return text
+
+
+def are_places_of(
+    connection: sqlite3.Connection, doc_ids: list[RecordId], sent: SentText | None
+) -> bool:
+    """Tell whether it matters to a text that some documents go or become segments.
+
+    An earlier text ends with the document that it is kept on. A new one may also get
+    its place when a document goes that has a ``local_payload``.
+    """
+    if sent is None:
+        return False
+    stored = connection.execute(
+        "SELECT json_extract(metadata, ?) IS NOT NULL, "
+        "json_type(metadata, '$.local_payload') IS 'text' "
+        "FROM documents WHERE id IN (SELECT value FROM json_each(?)) "
+        "AND parent_id IS NULL",
+        (_AT_SENT_TEXT, json.dumps(doc_ids)),
+    )
+    return any(
+        has_a_copy or (has_local_payload and sent.text is not None)
+        for has_a_copy, has_local_payload in stored
+    )
 
 
 def put_back(

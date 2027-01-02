@@ -84,8 +84,10 @@ class RecordStore(ABC):
 
         Args:
             key: What to delete.
-            sent: What to keep with the plugin's other records under the URI. A newer
-                text that the store keeps for the plugin stays.
+            sent: What to keep with the plugin's other records under the URI. It only
+                counts if the earlier text goes with what is deleted, or if that has a
+                ``local_payload`` and so left the new text no place. A newer text
+                that the store keeps for the plugin stays.
 
         Returns:
             How many records that were, segments included.
