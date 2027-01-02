@@ -37,7 +37,8 @@ MOST_NEIGHBORS = 4096
 class RecordStore(ABC):
     """The records of one tenant.
 
-    Each call is awaited, and may let other work run.
+    Each call is awaited, and may let other work run. Any of them raises a
+    :class:`StorageError` if the database fails, and then has changed nothing.
     """
 
     # --- Saving and deleting ---
@@ -52,8 +53,8 @@ class RecordStore(ABC):
         In a store that holds several records with the key, the oldest is replaced.
 
         Raises:
-            ValueError: There is no document with its ``parent_id``, or that is the
-                record itself.
+            RecordNotFoundError: There is no document with its ``parent_id``.
+            ValueError: The record would be its own parent.
         """
 
     @abstractmethod
@@ -176,7 +177,7 @@ class RecordStore(ABC):
         The new score is that of :func:`team_mind_mcp.storage.scoring.score_after`.
 
         Raises:
-            ValueError: There is no such record, or it only holds its segments.
+            RecordNotFoundError: There is no such record, or it only holds its segments.
         """
 
     @abstractmethod
@@ -217,12 +218,21 @@ class RecordStore(ABC):
     async def mark_vectors_current(self) -> None:
         """Note that every vector is of the current version."""
 
+    @abstractmethod
+    async def wait_until_findable(self) -> None:
+        """Return once a search finds everything that has been saved by now.
+
+        Some databases take a moment for that. Only what ends right after it saved
+        something has to wait, such as a command.
+        """
+
 
 class Storage(ABC):
     """Everything that Team Mind stores: each tenant's records, and what it was told.
 
     Each call is awaited, and may let other work run. Apart from :meth:`open`, all of
-    them need an open store.
+    them need an open store. Any of them raises a :class:`StorageError` if the database
+    fails.
     """
 
     @abstractmethod

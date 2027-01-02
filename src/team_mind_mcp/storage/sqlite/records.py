@@ -71,7 +71,8 @@ class SqliteRecordStore(RecordStore):
     # --- Saving and deleting ---
 
     async def find_source(self, key: RecordKey) -> StoredSource:
-        return sources.find(self._connection, key)
+        with self._file.connected() as connection:
+            return sources.find(connection, key)
 
     async def replace_source(
         self, source: SourceDraft, *, replacing: Revision
@@ -193,25 +194,30 @@ class SqliteRecordStore(RecordStore):
     # --- Reading ---
 
     async def versions_at(self, uri: str, plugin: str) -> list[StoredVersion]:
-        return documents.find_versions(self._connection, uri, plugin)
+        with self._file.connected() as connection:
+            return documents.find_versions(connection, uri, plugin)
 
     async def documents_at(self, uri: str) -> list[Document]:
-        return documents.read_whole(self._connection, uri)
+        with self._file.connected() as connection:
+            return documents.read_whole(connection, uri)
 
     # --- Texts that were sent in ---
 
     async def sent_texts_at(self, uri: str) -> dict[str, str]:
-        return sent_texts.read_copies(self._connection, uri)
+        with self._file.connected() as connection:
+            return sent_texts.read_copies(connection, uri)
 
     def _read_text_of(self, key: RecordKey) -> str | None:
-        """The text that is kept for a plugin under a URI."""
+        """The text that is kept for a plugin, for the caller's transaction."""
         return sent_texts.read_copies(self._connection, key.uri).get(key.plugin)
 
     async def keep_sent_text(self, uri: str, plugin: str, sent: SentText) -> None:
         # Mostly there is nothing to change, and then other programs needn't wait.
-        if sent_texts.find_changes(
-            self._connection, uri, plugin, sent, over_a_newer_one=False
-        ):
+        with self._file.connected() as connection:
+            changes = sent_texts.find_changes(
+                connection, uri, plugin, sent, over_a_newer_one=False
+            )
+        if changes:
             with self._file.transaction():
                 self._keep_text(uri, plugin, sent, over_a_newer_one=False)
 
@@ -230,12 +236,14 @@ class SqliteRecordStore(RecordStore):
     async def find_nearest(
         self, vector: Vector, *, limit: int, filters: SearchFilters = NO_FILTERS
     ) -> list[NearRecord]:
-        return search.find_nearest(self._connection, vector, limit, filters)
+        with self._file.connected() as connection:
+            return search.find_nearest(connection, vector, limit, filters)
 
     async def find_best_rated(
         self, *, limit: int, filters: SearchFilters = NO_FILTERS
     ) -> list[RatedRecord]:
-        return search.find_best_rated(self._connection, limit, filters)
+        with self._file.connected() as connection:
+            return search.find_best_rated(connection, limit, filters)
 
     # --- Feedback ---
 
@@ -244,24 +252,33 @@ class SqliteRecordStore(RecordStore):
             return ratings.add(self._connection, record_id, feedback)
 
     async def feedback_at(self, uris: list[str], *, limit: int) -> list[FeedbackEntry]:
-        return ratings.read_log(self._connection, uris, limit)
+        with self._file.connected() as connection:
+            return ratings.read_log(connection, uris, limit)
 
     # --- Upkeep of the vectors ---
 
     async def has_outdated_vectors(self) -> bool:
-        return vectors.are_outdated(self._connection)
+        with self._file.connected() as connection:
+            return vectors.are_outdated(connection)
 
     async def count_vectors(self) -> Counter[RecordType]:
-        return vectors.count(self._connection)
+        with self._file.connected() as connection:
+            return vectors.count(connection)
 
     async def each_record(self, record_type: RecordType) -> AsyncIterator[StoredRecord]:
-        last_id = 0
-        while records := documents.read_records_after(
-            self._connection, record_type, last_id, _RECORDS_AT_A_TIME
-        ):
+        records = self._read_records_after(0, record_type)
+        while records:
             for record in records:
                 yield record
-            last_id = records[-1].id
+            records = self._read_records_after(records[-1].id, record_type)
+
+    def _read_records_after(
+        self, record_id: RecordId, record_type: RecordType
+    ) -> list[StoredRecord]:
+        with self._file.connected() as connection:
+            return documents.read_records_after(
+                connection, record_type, record_id, _RECORDS_AT_A_TIME
+            )
 
     async def replace_vector(self, record: StoredRecord, vector: Vector) -> None:
         with self._file.transaction():
@@ -269,4 +286,8 @@ class SqliteRecordStore(RecordStore):
                 vectors.put(self._connection, record.id, vector)
 
     async def mark_vectors_current(self) -> None:
-        vectors.mark_current(self._connection)
+        with self._file.connected() as connection:
+            vectors.mark_current(connection)
+
+    async def wait_until_findable(self) -> None:
+        """Nothing to wait for: SQLite finds a record as soon as it is saved."""

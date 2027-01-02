@@ -3,6 +3,8 @@
 import os
 import sqlite3
 from collections import OrderedDict
+from collections.abc import Generator
+from contextlib import contextmanager
 from functools import partial
 
 from team_mind_mcp.json_types import JsonObject
@@ -11,6 +13,7 @@ from team_mind_mcp.storage.interface import Storage
 from team_mind_mcp.storage.records import PluginRecord, Tenant
 from team_mind_mcp.storage.sqlite import system
 from team_mind_mcp.storage.sqlite.data_file import DataFile
+from team_mind_mcp.storage.sqlite.failures import as_storage_errors
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.tenant_ids import InvalidTenantIdError, check_new_tenant_id
 
@@ -28,7 +31,8 @@ class SqliteStorage(Storage):
 
     async def open(self) -> None:
         os.makedirs(self.folder, exist_ok=True)
-        self._system = system.connect(os.path.join(self.folder, "system.sqlite"))
+        with as_storage_errors():
+            self._system = system.connect(os.path.join(self.folder, "system.sqlite"))
         await self.create_tenant("default")
 
     async def close(self) -> None:
@@ -39,31 +43,37 @@ class SqliteStorage(Storage):
             self._system.close()
             self._system = None
 
-    @property
-    def _system_connection(self) -> sqlite3.Connection:
-        """The connection to the file that lists tenants and plugins.
+    @contextmanager
+    def _system_file(self) -> Generator[sqlite3.Connection]:
+        """Use the connection to the file that lists tenants and plugins.
 
         Raises:
             RuntimeError: The storage isn't open.
+            StorageError: SQLite failed.
         """
         if self._system is None:
             raise RuntimeError("The storage is not open")
-        return self._system
+        with as_storage_errors():
+            yield self._system
 
     # --- Tenants ---
 
     async def create_tenant(
         self, tenant_id: str, metadata: JsonObject | None = None
     ) -> None:
-        if not system.has_tenant(self._system_connection, tenant_id):
-            check_new_tenant_id(tenant_id)
-            system.add_tenant(self._system_connection, tenant_id, metadata)
+        with self._system_file() as connection:
+            if not system.has_tenant(connection, tenant_id):
+                check_new_tenant_id(tenant_id)
+                system.add_tenant(connection, tenant_id, metadata)
 
     async def list_tenants(self) -> list[Tenant]:
-        return system.list_tenants(self._system_connection)
+        with self._system_file() as connection:
+            return system.list_tenants(connection)
 
     async def records_of(self, tenant_id: str) -> SqliteRecordStore:
-        if not system.has_tenant(self._system_connection, tenant_id):
+        with self._system_file() as connection:
+            is_known = system.has_tenant(connection, tenant_id)
+        if not is_known:
             raise TenantNotFoundError(f"Tenant '{tenant_id}' is not registered")
         # Opened at once, so that a file that can't be opened is noticed here.
         file = self._file_of(tenant_id)
@@ -100,16 +110,20 @@ class SqliteStorage(Storage):
     # --- Plugins that were added ---
 
     async def save_plugin(self, plugin: PluginRecord, *, enabled: bool = True) -> None:
-        system.save_plugin(self._system_connection, plugin, enabled=enabled)
+        with self._system_file() as connection:
+            system.save_plugin(connection, plugin, enabled=enabled)
 
     async def enabled_plugins(self) -> list[PluginRecord]:
-        return system.enabled_plugins(self._system_connection)
+        with self._system_file() as connection:
+            return system.enabled_plugins(connection)
 
     async def has_plugin(self, name: str) -> bool:
-        return system.has_plugin(self._system_connection, name)
+        with self._system_file() as connection:
+            return system.has_plugin(connection, name)
 
     async def disable_plugin(self, name: str) -> bool:
-        return system.disable_plugin(self._system_connection, name)
+        with self._system_file() as connection:
+            return system.disable_plugin(connection, name)
 
 
 def _folder_of(tenant_id: str, tenants_folder: str) -> str:

@@ -174,7 +174,8 @@ async def write_record(
 
     Raises:
         RecordValidationError: The payload doesn't fit the schema of its type.
-        ValueError: The reliability isn't between 0 and 1, or the parent isn't there.
+        ValueError: The reliability isn't between 0 and 1.
+        RecordNotFoundError: There is no document with the ``parent_id``.
     """
     draft = prepare_record(
         RecordKey(uri, spec.plugin, record_type),

@@ -36,6 +36,7 @@ async def reindex(
         rebuilt += in_tenant.total()
         skipped += await records.count_vectors() - in_tenant
         await records.mark_vectors_current()
+        await records.wait_until_findable()
     return rebuilt, skipped
 
 

@@ -1,6 +1,5 @@
 """Rebuilding the search index from the stored records."""
 
-import sqlite3
 from collections import Counter
 from pathlib import Path
 
@@ -13,7 +12,7 @@ from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.plugins import RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.reindex import reindex
-from team_mind_mcp.storage import RecordStore, RecordType
+from team_mind_mcp.storage import RecordStore, RecordType, StorageError
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 from team_mind_mcp.toolkit import write_record
@@ -148,7 +147,7 @@ async def test_a_database_in_use_is_reported_without_a_traceback(
 ) -> None:
     # Given a database that another program keeps busy
     async def fail(*_: object) -> None:
-        raise sqlite3.OperationalError("database is locked")
+        raise StorageError("database is locked")
 
     monkeypatch.setattr("team_mind_mcp.cli.reindex", fail)
 

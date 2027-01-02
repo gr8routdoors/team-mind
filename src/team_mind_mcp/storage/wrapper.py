@@ -90,3 +90,6 @@ class RecordStoreWrapper(RecordStore):
 
     async def mark_vectors_current(self) -> None:
         await self._store.mark_vectors_current()
+
+    async def wait_until_findable(self) -> None:
+        await self._store.wait_until_findable()

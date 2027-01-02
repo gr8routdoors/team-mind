@@ -3,7 +3,6 @@ SPEC-010 / STORY-006: Cross-Tenant Scatter-Gather
 SPEC-010 / STORY-007: MCP Tools Across Tenants
 """
 
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +23,7 @@ from team_mind_mcp.storage import (
     RatedRecord,
     RecordStore,
     SearchFilters,
+    StorageError,
 )
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
@@ -153,7 +153,7 @@ async def test_a_damaged_tenant_does_not_stop_the_others(
 
     # And if they have nothing, or aren't asked, then finding nothing is an error
     for tenant_ids in (["empty", damaged], [damaged]):
-        with pytest.raises(sqlite3.DatabaseError):
+        with pytest.raises(StorageError, match="not a database"):
             await find_best(ranked_notes, tenant_ids=tenant_ids)
 
 

@@ -23,6 +23,7 @@ from team_mind_mcp.reliability import reliability_schema
 from team_mind_mcp.sent_texts import RecordsOfIngest
 from team_mind_mcp.sources import find_sources
 from team_mind_mcp.storage import SENT_TEXT, RecordStore, Storage, TenantNotFoundError
+from team_mind_mcp.storage.errors import describe_error
 from team_mind_mcp.toolkit import (
     text_to_embed,
     validate_record,
@@ -305,9 +306,7 @@ class IngestionPipeline:
             outcome.failures.update(share.failures)
             if isinstance(result, BaseException):
                 _log_unless_stopped(f"Processor '{processor.name}' failed", result)
-                outcome.plugin_errors[processor.name] = (
-                    f"{type(result).__name__}: {result}"
-                )
+                outcome.plugin_errors[processor.name] = describe_error(result)
                 uncertain.update(share.uris)
             else:
                 outcome.events += result or []  # A plugin may return None for nothing.
@@ -412,7 +411,7 @@ class IngestionPipeline:
             doc_id = await self._write_submitted(record, uri, spec, store)
         except Exception as error:
             logger.exception("Structured record '%s' could not be written", uri)
-            return [f"Not written: {type(error).__name__}: {error}"]
+            return [f"Not written: {describe_error(error)}"]
 
         # A pushed record has no semantic type. Observers hear of it by its record
         # type (SPEC-012).

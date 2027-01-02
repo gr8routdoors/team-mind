@@ -6,7 +6,6 @@ others (ADR-011, section 5).
 """
 
 import asyncio
-import sqlite3
 import time
 from typing import Any, TypeAlias
 
@@ -21,7 +20,7 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.plugins import EventFilter, IngestionEvent, RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import RecordDraft, SavedRecord, Storage
+from team_mind_mcp.storage import RecordDraft, SavedRecord, Storage, StorageError
 from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
@@ -380,7 +379,7 @@ async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
 
     async def fail_on_b(records: SqliteRecordStore, record: RecordDraft) -> SavedRecord:
         if record.key.uri == "service://b":
-            raise sqlite3.OperationalError("database is locked")
+            raise StorageError("database is locked") from TimeoutError()
         return await save(records, record)
 
     monkeypatch.setattr(SqliteRecordStore, "save", fail_on_b)
@@ -389,9 +388,9 @@ async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
     profiles = [profile_of(service) for service in ("a", "b", "c")]
     results = await pipeline.ingest_structured(profiles)
 
-    # Then only the second is an error, and it says why
+    # Then only the second is an error, and it says why, in the database's own words
     assert statuses(results) == ["written", "error", "written"]
-    assert "database is locked" in errors_of(results[1])[0]
+    assert errors_of(results[1]) == ["Not written: TimeoutError: database is locked"]
     assert stored_uris(records) == ["service://a", "service://c"]
 
     # And the observer hears of the two that were written

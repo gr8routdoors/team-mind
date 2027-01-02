@@ -3,6 +3,7 @@
 import sqlite3
 from typing import NamedTuple
 
+from team_mind_mcp.storage.errors import RecordNotFoundError
 from team_mind_mcp.storage.records import (
     Feedback,
     FeedbackEntry,
@@ -27,14 +28,14 @@ def add(
     """Rate a record, hide it or show it again, and log that.
 
     Raises:
-        ValueError: There is no such record, or it only holds its segments.
+        RecordNotFoundError: There is no such record, or it only holds its segments.
     """
     before = connection.execute(
         "SELECT usage_score, signal_count FROM doc_weights WHERE doc_id = ?",
         (record_id,),
     ).fetchone()
     if before is None:
-        raise ValueError(f"No weight entry for doc_id={record_id}")
+        raise RecordNotFoundError(f"No weight entry for doc_id={record_id}")
 
     earlier_score, earlier_ratings = before
     score, ratings = score_after(feedback, earlier_score, earlier_ratings)
@@ -132,7 +133,7 @@ def hand_over(
     """Give a record the feedback on an earlier one, with its entries in the log.
 
     Raises:
-        ValueError: There is no such record, or it only holds its segments.
+        RecordNotFoundError: There is no such record, or it only holds its segments.
     """
     changed = connection.execute(
         """
@@ -149,7 +150,7 @@ def hand_over(
         ),
     )
     if not changed.rowcount:
-        raise ValueError(f"No weight entry for doc_id={doc_id}")
+        raise RecordNotFoundError(f"No weight entry for doc_id={doc_id}")
     connection.execute(
         """
         UPDATE feedback_log
