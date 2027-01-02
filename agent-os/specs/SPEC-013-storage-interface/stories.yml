@@ -78,8 +78,12 @@ stories:
     name: Tenants and added plugins through the interface
     description: >
       Storage replaces TenantStorageManager. Plugins get it in their constructor.
-    status: failing
+    status: passing
     verified_by:
+      - tests/core/test_sqlite_storage.py
+      - tests/core/test_tenant_ids.py
+      - tests/core/test_scatter_gather.py
+      - tests/core/test_plugin_lifecycle.py
 
   STORY-007:
     name: One set of storage tests for every store

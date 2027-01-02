@@ -21,7 +21,8 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.plugins import EventFilter, IngestionEvent, RecordTypeSpec
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import RecordDraft, SavedRecord, Storage, StorageAdapter
+from team_mind_mcp.storage import RecordDraft, SavedRecord, Storage
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 @pytest.fixture
@@ -43,9 +44,9 @@ def registry(registry: PluginRegistry) -> PluginRegistry:
 
 
 @pytest.fixture
-def ingestion(registry: PluginRegistry, tenants: Storage) -> IngestionPlugin:
+def ingestion(registry: PluginRegistry, storage: Storage) -> IngestionPlugin:
     """The plugin with the tool ``submit_structured``."""
-    return IngestionPlugin(registry, storage=tenants)
+    return IngestionPlugin(registry, storage=storage)
 
 
 def profile_of(service: str, summary: str = "Takes payments.") -> dict[str, Any]:
@@ -57,8 +58,8 @@ def profile_of(service: str, summary: str = "Takes payments.") -> dict[str, Any]
     }
 
 
-def stored_uris(storage: StorageAdapter) -> list[str]:
-    return [record.uri for record in read_records(storage)]
+def stored_uris(records: SqliteRecordStore) -> list[str]:
+    return [record.uri for record in read_records(records)]
 
 
 # The answer for each record of a batch.
@@ -92,22 +93,22 @@ def errors_of(result: WrittenRecord | RefusedRecord) -> list[str]:
     ],
 )
 async def test_valid_records_are_written(
-    ingestion: IngestionPlugin, storage: StorageAdapter, services: list[str]
+    ingestion: IngestionPlugin, records: SqliteRecordStore, services: list[str]
 ) -> None:
     """
     AC-001: Batch of valid records is written
     AC-005: Single-record list behaves as one write
     """
-    # Given valid records
-    records = [profile_of(service) for service in services]
+    # Given valid profiles
+    profiles = [profile_of(service) for service in services]
 
     # When they are submitted
-    results = await ask(ingestion, "submit_structured", records=records)
+    results = await ask(ingestion, "submit_structured", records=profiles)
 
     # Then each is written as it is
-    stored = read_records(storage)
+    stored = read_records(records)
     assert [(record.uri, record.metadata) for record in stored] == [
-        (record["uri"], record["payload"]) for record in records
+        (record["uri"], record["payload"]) for record in profiles
     ]
 
     # And the answer has the id of each, in order
@@ -123,7 +124,7 @@ async def test_valid_records_are_written(
 
 
 async def test_submitting_a_uri_again_updates_its_record(
-    pipeline: IngestionPipeline, storage: StorageAdapter
+    pipeline: IngestionPipeline, records: SqliteRecordStore
 ) -> None:
     """AC-006: Re-submitting same uri updates, not duplicates"""
     # Given a record that was submitted
@@ -135,13 +136,13 @@ async def test_submitting_a_uri_again_updates_its_record(
 
     # Then that record is updated, and there is no other
     assert written_id(second) == written_id(first)
-    assert stored_uris(storage) == ["service://a"]
-    assert read_record(storage, written_id(first)).metadata == changed["payload"]
+    assert stored_uris(records) == ["service://a"]
+    assert read_record(records, written_id(first)).metadata == changed["payload"]
 
 
 async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
     pipeline: IngestionPipeline,
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Given an older version whose text takes longer to embed than the newer one's
@@ -158,19 +159,19 @@ async def test_a_newer_record_is_not_replaced_by_one_that_took_longer(
     )
 
     # Then the newer one is what stays
-    [stored] = read_records(storage)
+    [stored] = read_records(records)
     assert stored.metadata["summary"] == "Newer."
 
 
 async def test_a_submitted_record_can_be_read_back(
-    ingestion: IngestionPlugin, registry: PluginRegistry, tenants: Storage
+    ingestion: IngestionPlugin, registry: PluginRegistry, storage: Storage
 ) -> None:
     # Given a submitted record, whose URI names nothing that can be fetched
     record = profile_of("a")
     await ask(ingestion, "submit_structured", records=[record])
 
     # When its full document is requested, then its payload comes back
-    retrieval = DocumentRetrievalPlugin(tenants, registry)
+    retrieval = DocumentRetrievalPlugin(storage, registry)
     document = await ask(retrieval, "get_full_document", uri=record["uri"])
     assert document["parent"]["metadata"] == record["payload"]
     assert document["segments"] == []
@@ -180,7 +181,7 @@ async def test_a_submitted_record_can_be_read_back(
 
 
 async def test_an_empty_batch_is_refused(
-    ingestion: IngestionPlugin, storage: StorageAdapter
+    ingestion: IngestionPlugin, records: SqliteRecordStore
 ) -> None:
     """AC-007: Empty batch is rejected"""
     # When a batch without records is submitted
@@ -188,23 +189,23 @@ async def test_an_empty_batch_is_refused(
 
     # Then the answer says what is missing, and nothing is written
     assert "requires at least one record" in answer
-    assert read_records(storage) == []
+    assert read_records(records) == []
 
 
 async def test_an_invalid_record_does_not_hold_up_the_others(
-    pipeline: IngestionPipeline, storage: StorageAdapter
+    pipeline: IngestionPipeline, records: SqliteRecordStore
 ) -> None:
     """AC-002: One invalid record does not sink the batch"""
     # Given three records, the second without a summary
-    records = [profile_of(service) for service in ("a", "b", "c")]
-    del records[1]["payload"]["summary"]
+    profiles = [profile_of(service) for service in ("a", "b", "c")]
+    del profiles[1]["payload"]["summary"]
 
     # When they are submitted
-    results = await pipeline.ingest_structured(records)
+    results = await pipeline.ingest_structured(profiles)
 
     # Then the first and third are written, and the second is not
     assert statuses(results) == ["written", "error", "written"]
-    assert stored_uris(storage) == ["service://a", "service://c"]
+    assert stored_uris(records) == ["service://a", "service://c"]
 
     # And the answer says what is wrong with it
     assert errors_of(results[1]) == ["'summary' is a required property"]
@@ -214,7 +215,7 @@ async def test_an_invalid_record_does_not_hold_up_the_others(
 async def test_a_type_that_is_not_submittable_is_refused(
     pipeline: IngestionPipeline,
     registry: PluginRegistry,
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     record_type: str,
 ) -> None:
     """AC-004: Non-submittable record_type is rejected"""
@@ -228,7 +229,7 @@ async def test_a_type_that_is_not_submittable_is_refused(
 
     # Then it is refused and nothing is written
     assert errors_of(result) == [f"Record type '{record_type}' is not submittable."]
-    assert read_records(storage) == []
+    assert read_records(records) == []
 
 
 def without(field: str) -> dict[str, Any]:
@@ -294,7 +295,10 @@ def without(field: str) -> dict[str, Any]:
     ],
 )
 async def test_a_malformed_record_is_reported_beside_its_valid_sibling(
-    pipeline: IngestionPipeline, storage: StorageAdapter, malformed: Any, complaint: str
+    pipeline: IngestionPipeline,
+    records: SqliteRecordStore,
+    malformed: Any,
+    complaint: str,
 ) -> None:
     # Given a malformed record next to a valid one
     # When both are submitted
@@ -306,11 +310,11 @@ async def test_a_malformed_record_is_reported_beside_its_valid_sibling(
     assert complaint in error
 
     # And only the valid one is written
-    assert stored_uris(storage) == ["service://ok"]
+    assert stored_uris(records) == ["service://ok"]
 
 
 async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
-    pipeline: IngestionPipeline, registry: PluginRegistry, storage: StorageAdapter
+    pipeline: IngestionPipeline, registry: PluginRegistry, records: SqliteRecordStore
 ) -> None:
     # Given a record type whose schema names a part that doesn't exist
     broken = RecordTypeSpec(
@@ -331,7 +335,7 @@ async def test_a_schema_that_cannot_be_followed_does_not_sink_the_batch(
     # Then only that one is an error
     assert statuses(results) == ["written", "error"]
     assert "missing" in errors_of(results[1])[0]
-    assert stored_uris(storage) == ["service://a"]
+    assert stored_uris(records) == ["service://a"]
 
 
 # --- Telling the observers ---
@@ -366,29 +370,29 @@ async def test_observers_hear_of_the_record_types_they_filter_for(
 async def test_a_failure_to_store_one_record_does_not_sink_the_batch(
     pipeline: IngestionPipeline,
     registry: PluginRegistry,
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Given an observer, and a store that fails at the second of three records
+    # Given an observer, and a store that fails at the second of three profiles
     observer = StandInObserver()
     registry.register(observer)
-    save = StorageAdapter.save
+    save = SqliteRecordStore.save
 
-    async def fail_on_b(records: StorageAdapter, record: RecordDraft) -> SavedRecord:
+    async def fail_on_b(records: SqliteRecordStore, record: RecordDraft) -> SavedRecord:
         if record.key.uri == "service://b":
             raise sqlite3.OperationalError("database is locked")
         return await save(records, record)
 
-    monkeypatch.setattr(StorageAdapter, "save", fail_on_b)
+    monkeypatch.setattr(SqliteRecordStore, "save", fail_on_b)
 
     # When they are submitted
-    records = [profile_of(service) for service in ("a", "b", "c")]
-    results = await pipeline.ingest_structured(records)
+    profiles = [profile_of(service) for service in ("a", "b", "c")]
+    results = await pipeline.ingest_structured(profiles)
 
     # Then only the second is an error, and it says why
     assert statuses(results) == ["written", "error", "written"]
     assert "database is locked" in errors_of(results[1])[0]
-    assert stored_uris(storage) == ["service://a", "service://c"]
+    assert stored_uris(records) == ["service://a", "service://c"]
 
     # And the observer hears of the two that were written
     [events] = observer.calls
@@ -410,7 +414,7 @@ class FailingObserver(StandInObserver):
 async def test_an_observer_that_fails_does_not_hide_what_was_written(
     ingestion: IngestionPlugin,
     registry: PluginRegistry,
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # Given one observer that fails and one that works
@@ -422,7 +426,7 @@ async def test_an_observer_that_fails_does_not_hide_what_was_written(
     [result] = await ask(ingestion, "submit_structured", records=[profile_of("a")])
 
     # Then the caller still learns that it is written, and its id
-    [stored] = read_records(storage)
+    [stored] = read_records(records)
     assert (result["status"], result["doc_id"]) == ("written", stored.id)
 
     # And the other observer hears of it, and the log names the one that failed
@@ -439,7 +443,7 @@ class ForgetfulObserver(StandInObserver):
 
 
 async def test_an_observer_that_changes_its_events_leaves_the_answer_alone(
-    ingestion: IngestionPlugin, registry: PluginRegistry, storage: StorageAdapter
+    ingestion: IngestionPlugin, registry: PluginRegistry, records: SqliteRecordStore
 ) -> None:
     # Given an observer that takes the ids out of the events
     registry.register(ForgetfulObserver())
@@ -448,7 +452,7 @@ async def test_an_observer_that_changes_its_events_leaves_the_answer_alone(
     [result] = await ask(ingestion, "submit_structured", records=[profile_of("a")])
 
     # Then the answer still has the record's id
-    [stored] = read_records(storage)
+    [stored] = read_records(records)
     assert written_id(result) == stored.id
 
 

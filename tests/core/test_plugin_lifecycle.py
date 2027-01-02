@@ -37,17 +37,17 @@ from team_mind_mcp.storage import PluginRecord, Storage
 
 
 @pytest.fixture
-def lifecycle(registry: PluginRegistry, tenants: Storage) -> LifecyclePlugin:
+def lifecycle(registry: PluginRegistry, storage: Storage) -> LifecyclePlugin:
     """The lifecycle plugin of a running Team Mind with no other plugin."""
-    plugin = LifecyclePlugin(registry, tenants)
+    plugin = LifecyclePlugin(registry, storage)
     registry.register(plugin)
     return plugin
 
 
-async def save_plugin(tenants: Storage, name: str, kind: str, module_path: str) -> None:
+async def save_plugin(storage: Storage, name: str, kind: str, module_path: str) -> None:
     """Save the record of a plugin that was added without any options."""
     record = PluginRecord(name=name, plugin_type=kind, module_path=module_path)
-    await tenants.save_plugin(record)
+    await storage.save_plugin(record)
 
 
 def tool_names(registry: PluginRegistry) -> list[str]:
@@ -57,7 +57,7 @@ def tool_names(registry: PluginRegistry) -> list[str]:
 # --- STORY-003: Plugin State Persistence Table ---
 
 
-async def test_a_plugin_record_is_kept_whole(tenants: Storage) -> None:
+async def test_a_plugin_record_is_kept_whole(storage: Storage) -> None:
     """
     AC-002: Save Plugin Record
     AC-006: Event Filter Serialized as JSON
@@ -70,14 +70,14 @@ async def test_a_plugin_record_is_kept_whole(tenants: Storage) -> None:
         config={"key": "value"},
         event_filter={"plugins": ["a"], "record_types": ["b"]},
     )
-    await tenants.save_plugin(saved)
+    await storage.save_plugin(saved)
 
     # When it is retrieved, then all of it comes back
-    assert await tenants.enabled_plugins() == [saved]
+    assert await storage.enabled_plugins() == [saved]
 
 
 async def test_a_disabled_plugin_record_stays_but_is_not_listed(
-    tenants: Storage,
+    storage: Storage,
 ) -> None:
     """
     AC-003: Retrieve Enabled Plugins
@@ -85,15 +85,15 @@ async def test_a_disabled_plugin_record_stays_but_is_not_listed(
     """
     # Given three plugin records
     for name in ("p1", "p2", "p3"):
-        await save_plugin(tenants, name, "tool_provider", f"mod.{name}")
+        await save_plugin(storage, name, "tool_provider", f"mod.{name}")
 
     # When one is disabled
-    assert await tenants.disable_plugin("p3") is True
+    assert await storage.disable_plugin("p3") is True
 
     # Then only the others are listed, and its row still exists
-    enabled = await tenants.enabled_plugins()
+    enabled = await storage.enabled_plugins()
     assert [record.name for record in enabled] == ["p1", "p2"]
-    assert await tenants.has_plugin("p3") is True
+    assert await storage.has_plugin("p3") is True
 
 
 # --- STORY-004: Dynamic Registration MCP Tools ---
@@ -110,7 +110,7 @@ def test_the_lifecycle_tools_are_offered(registry: PluginRegistry) -> None:
 
 
 async def test_a_plugin_is_registered_by_its_module_path(
-    lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: Storage
+    lifecycle: LifecyclePlugin, registry: PluginRegistry, storage: Storage
 ) -> None:
     """
     AC-002: Register Plugin Successfully
@@ -127,12 +127,12 @@ async def test_a_plugin_is_registered_by_its_module_path(
 
     # And the tool is offered, and the plugin is saved for the next start
     assert "sample_action" in tool_names(registry)
-    [record] = await tenants.enabled_plugins()
+    [record] = await storage.enabled_plugins()
     assert record.module_path == TOOL_PLUGIN
 
 
 async def test_unregistering_a_plugin_removes_its_tools(
-    lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: Storage
+    lifecycle: LifecyclePlugin, registry: PluginRegistry, storage: Storage
 ) -> None:
     """AC-004: Unregister Plugin Removes Tools"""
     # Given a registered plugin with a tool
@@ -147,8 +147,8 @@ async def test_unregistering_a_plugin_removes_its_tools(
     assert "sample_action" not in tool_names(registry)
 
     # And it is disabled for the next start
-    assert await tenants.enabled_plugins() == []
-    assert await tenants.has_plugin("sample_tool") is True
+    assert await storage.enabled_plugins() == []
+    assert await storage.has_plugin("sample_tool") is True
 
 
 async def test_the_roster_has_core_and_added_plugins(
@@ -172,7 +172,7 @@ async def test_a_module_path_that_cannot_be_imported_is_an_error(
 
 
 async def test_registering_again_changes_only_the_types_given(
-    lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: Storage
+    lifecycle: LifecyclePlugin, registry: PluginRegistry, storage: Storage
 ) -> None:
     """SPEC-008 STORY-003 AC-004: other semantic types need no new installation"""
     # Given a processor with a semantic type and a media type
@@ -202,7 +202,7 @@ async def test_registering_again_changes_only_the_types_given(
     }
     assert registry.get_processors_for_semantic_types(["notes"]) == [processor]
     assert registry.get_media_types(processor) == ["text/html"]
-    [record] = await tenants.enabled_plugins()
+    [record] = await storage.enabled_plugins()
     assert record.semantic_types == ["designs", "notes"]
     assert record.supported_media_types == ["text/html"]
 
@@ -245,7 +245,7 @@ PRICED_PROCESSOR = f"{__name__}.PricedProcessor"
 
 
 async def test_new_types_leave_the_other_settings_alone(
-    lifecycle: LifecyclePlugin, tenants: Storage
+    lifecycle: LifecyclePlugin, storage: Storage
 ) -> None:
     # Given a plugin with a config and an event filter
     settings: dict[str, Any] = {
@@ -259,14 +259,14 @@ async def test_new_types_leave_the_other_settings_alone(
     await ask(lifecycle, "register_plugin", **settings, semantic_types=["notes"])
 
     # Then it starts with the same config and filter the next time
-    [record] = await tenants.enabled_plugins()
+    [record] = await storage.enabled_plugins()
     assert record.config == settings["config"]
     assert record.event_filter == settings["event_filter"]
     assert record.semantic_types == ["notes"]
 
 
 async def test_new_types_come_with_no_other_change(
-    lifecycle: LifecyclePlugin, tenants: Storage
+    lifecycle: LifecyclePlugin, storage: Storage
 ) -> None:
     # Given a plugin without an event filter
     await ask(
@@ -289,15 +289,15 @@ async def test_new_types_come_with_no_other_change(
         )
 
     # Then nothing changes
-    [record] = await tenants.enabled_plugins()
+    [record] = await storage.enabled_plugins()
     assert record.semantic_types == ["designs"]
 
 
 async def test_new_types_keep_an_old_empty_list_of_media_types_harmless(
-    lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: Storage
+    lifecycle: LifecyclePlugin, registry: PluginRegistry, storage: Storage
 ) -> None:
     # Given a processor stored when an empty list of media types meant all of them
-    await tenants.save_plugin(
+    await storage.save_plugin(
         PluginRecord(
             name="sample_ingest_processor",
             plugin_type="ingest_processor",
@@ -306,7 +306,7 @@ async def test_new_types_keep_an_old_empty_list_of_media_types_harmless(
             supported_media_types=[],
         )
     )
-    await load_persisted_plugins(tenants, registry)
+    await load_persisted_plugins(storage, registry)
     [processor] = registry.get_ingest_processors()
 
     # When it is given another semantic type
@@ -331,7 +331,7 @@ async def test_new_types_keep_an_old_empty_list_of_media_types_harmless(
 )
 async def test_registering_again_without_new_types_fails(
     lifecycle: LifecyclePlugin,
-    tenants: Storage,
+    storage: Storage,
     again: dict[str, Any],
     error: str,
 ) -> None:
@@ -345,12 +345,12 @@ async def test_registering_again_without_new_types_fails(
         await ask(lifecycle, "register_plugin", **{**first, **again})
 
     # Then it is registered as before
-    [record] = await tenants.enabled_plugins()
+    [record] = await storage.enabled_plugins()
     assert record.semantic_types == ["designs"]
 
 
 async def test_registering_an_observer_again_does_not_change_its_filter(
-    lifecycle: LifecyclePlugin, tenants: Storage
+    lifecycle: LifecyclePlugin, storage: Storage
 ) -> None:
     # Given an observer with a filter
     first = {"plugins": ["markdown"]}
@@ -364,12 +364,12 @@ async def test_registering_an_observer_again_does_not_change_its_filter(
         )
 
     # Then it keeps the first
-    [record] = await tenants.enabled_plugins()
+    [record] = await storage.enabled_plugins()
     assert record.event_filter == first
 
 
 async def test_a_built_in_plugin_takes_no_new_types(
-    lifecycle: LifecyclePlugin, registry: PluginRegistry, tenants: Storage
+    lifecycle: LifecyclePlugin, registry: PluginRegistry, storage: Storage
 ) -> None:
     # Given a processor that Team Mind itself registered, as it does with Markdown
     registry.register(SampleIngestProcessor(), semantic_types=["designs"])
@@ -384,7 +384,7 @@ async def test_a_built_in_plugin_takes_no_new_types(
         )
 
     # Then nothing is saved that would load it twice at the next start
-    assert await tenants.enabled_plugins() == []
+    assert await storage.enabled_plugins() == []
 
 
 # --- STORY-005: Plugin Loader & Startup Recovery ---
@@ -392,18 +392,18 @@ async def test_a_built_in_plugin_takes_no_new_types(
 
 @pytest.mark.usefixtures("markdown")
 async def test_enabled_plugins_are_loaded_next_to_the_core_ones(
-    registry: PluginRegistry, tenants: Storage
+    registry: PluginRegistry, storage: Storage
 ) -> None:
     """
     AC-001: Enabled Plugins Loaded on Startup
     AC-005: Core Plugins Unaffected
     """
     # Given a core plugin, and two that were added before the last stop
-    await save_plugin(tenants, "sample_tool", "tool_provider", TOOL_PLUGIN)
-    await save_plugin(tenants, "sample_observer", "ingest_observer", OBSERVER)
+    await save_plugin(storage, "sample_tool", "tool_provider", TOOL_PLUGIN)
+    await save_plugin(storage, "sample_observer", "ingest_observer", OBSERVER)
 
     # When the added ones are loaded
-    loaded = await load_persisted_plugins(tenants, registry)
+    loaded = await load_persisted_plugins(storage, registry)
 
     # Then both are there, and so is the core one
     assert loaded == 2
@@ -413,30 +413,30 @@ async def test_enabled_plugins_are_loaded_next_to_the_core_ones(
 
 
 async def test_a_disabled_plugin_is_not_loaded(
-    registry: PluginRegistry, tenants: Storage
+    registry: PluginRegistry, storage: Storage
 ) -> None:
     """AC-002: Disabled Plugins Not Loaded"""
     # Given a disabled plugin
-    await save_plugin(tenants, "sample_tool", "tool_provider", TOOL_PLUGIN)
-    await tenants.disable_plugin("sample_tool")
+    await save_plugin(storage, "sample_tool", "tool_provider", TOOL_PLUGIN)
+    await storage.disable_plugin("sample_tool")
 
     # When the plugins are loaded, then it isn't among them
-    assert await load_persisted_plugins(tenants, registry) == 0
+    assert await load_persisted_plugins(storage, registry) == 0
     assert tool_names(registry) == []
 
 
 async def test_a_plugin_that_cannot_be_loaded_does_not_stop_the_others(
     registry: PluginRegistry,
-    tenants: Storage,
+    storage: Storage,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """AC-003: Failed Load Logged Not Fatal"""
     # Given a plugin whose module is gone, and one that is fine
-    await save_plugin(tenants, "bad_plugin", "tool_provider", "nonexistent.BadPlugin")
-    await save_plugin(tenants, "sample_tool", "tool_provider", TOOL_PLUGIN)
+    await save_plugin(storage, "bad_plugin", "tool_provider", "nonexistent.BadPlugin")
+    await save_plugin(storage, "sample_tool", "tool_provider", TOOL_PLUGIN)
 
     # When the plugins are loaded
-    loaded = await load_persisted_plugins(tenants, registry)
+    loaded = await load_persisted_plugins(storage, registry)
 
     # Then the second one is there, and the log names the first
     assert loaded == 1
@@ -498,13 +498,13 @@ DECLARED = EventFilter(plugins=["markdown_plugin"])
 )
 async def test_a_stored_event_filter_never_lets_more_through_than_it_says(
     registry: PluginRegistry,
-    tenants: Storage,
+    storage: Storage,
     stored: dict[str, Any] | None,
     heard: EventFilter,
 ) -> None:
     """AC-004: Event Filters Restored"""
     # Given a stored observer that declares a filter too
-    await tenants.save_plugin(
+    await storage.save_plugin(
         PluginRecord(
             name="picky",
             plugin_type="ingest_processor,ingest_observer",
@@ -515,7 +515,7 @@ async def test_a_stored_event_filter_never_lets_more_through_than_it_says(
     )
 
     # When the plugins are loaded
-    await load_persisted_plugins(tenants, registry)
+    await load_persisted_plugins(storage, registry)
 
     # Then the stored filter counts if it can be understood
     [observer] = registry.get_ingest_observers()
@@ -527,7 +527,7 @@ async def test_a_stored_event_filter_never_lets_more_through_than_it_says(
 
 
 async def test_list_plugins_shows_the_filter_in_effect(
-    registry: PluginRegistry, tenants: Storage
+    registry: PluginRegistry, storage: Storage
 ) -> None:
     # Given an observer registered with a filter
     registry.register(
@@ -535,7 +535,7 @@ async def test_list_plugins_shows_the_filter_in_effect(
     )
 
     # When the plugins are listed, then it is shown
-    [listed] = await ask(LifecyclePlugin(registry, tenants), "list_plugins")
+    [listed] = await ask(LifecyclePlugin(registry, storage), "list_plugins")
     assert listed["event_filter"] == {
         "plugins": None,
         "record_types": None,
@@ -563,7 +563,7 @@ class ReadingToolPlugin(SampleToolPlugin, IngestProcessor):
 )
 async def test_list_plugins_says_what_is_enabled(
     registry: PluginRegistry,
-    tenants: Storage,
+    storage: Storage,
     plugin: ToolProvider | IngestProcessor | IngestObserver,
     semantic_types: list[str] | None,
     status: dict[str, Any],
@@ -573,7 +573,7 @@ async def test_list_plugins_says_what_is_enabled(
     registry.register(plugin, semantic_types=semantic_types)
 
     # When the plugins are listed
-    [listed] = await ask(LifecyclePlugin(registry, tenants), "list_plugins")
+    [listed] = await ask(LifecyclePlugin(registry, storage), "list_plugins")
 
     # Then a processor that receives nothing isn't enabled, and all others are
     assert listed.pop("event_filter", None) is None
@@ -677,28 +677,28 @@ class Broken:
     ],
 )
 def test_a_plugin_gets_its_config_and_the_storage_it_takes(
-    tenants: Storage, plugin: type[Configured], storage_name: str | None
+    storage: Storage, plugin: type[Configured], storage_name: str | None
 ) -> None:
     # Given a plugin class that takes a setting, and perhaps the storage
     # When it is loaded with a config
     loaded = load_plugin(
-        f"{__name__}.{plugin.__name__}", storage=tenants, config={"colour": "blue"}
+        f"{__name__}.{plugin.__name__}", storage=storage, config={"colour": "blue"}
     )
 
     # Then it gets both
-    expected = {storage_name: tenants} if storage_name else {}
+    expected = {storage_name: storage} if storage_name else {}
     assert isinstance(loaded, Configured)
     assert loaded.given == {**expected, "colour": "blue"}
 
 
 @pytest.mark.parametrize("config", [None, {}, {"colour": "red"}])
 def test_the_storage_does_not_take_the_place_of_a_setting(
-    tenants: Storage, config: dict[str, str] | None
+    storage: Storage, config: dict[str, str] | None
 ) -> None:
     # Given a plugin class that doesn't take the storage
     # When it is loaded without its first setting
     loaded = load_plugin(
-        f"{__name__}.WithAnOptionalSetting", storage=tenants, config=config
+        f"{__name__}.WithAnOptionalSetting", storage=storage, config=config
     )
 
     # Then that has its usual value
@@ -710,23 +710,23 @@ def test_the_storage_does_not_take_the_place_of_a_setting(
     ("config", "name"), [({"size": 3}, "size"), ({"storage": "elsewhere"}, "storage")]
 )
 def test_a_config_that_does_not_fit_is_refused(
-    tenants: Storage, config: dict[str, object], name: str
+    storage: Storage, config: dict[str, object], name: str
 ) -> None:
     # Given a plugin class that takes the storage and a colour
     # When it is loaded with anything else, then the caller is told what
     with pytest.raises(ValueError, match=f"'{name}'"):
-        load_plugin(f"{__name__}.StoringAndConfigured", storage=tenants, config=config)
+        load_plugin(f"{__name__}.StoringAndConfigured", storage=storage, config=config)
 
 
-def test_a_missing_setting_is_named(tenants: Storage) -> None:
+def test_a_missing_setting_is_named(storage: Storage) -> None:
     # Given a plugin class that needs a setting
     # When it is loaded without a config, then the caller is told what is missing
     with pytest.raises(ValueError, match=r"missing .* 'colour'"):
-        load_plugin(f"{__name__}.WithARequiredSetting", storage=tenants)
+        load_plugin(f"{__name__}.WithARequiredSetting", storage=storage)
 
 
-def test_a_mistake_in_a_plugin_is_not_hidden(tenants: Storage) -> None:
+def test_a_mistake_in_a_plugin_is_not_hidden(storage: Storage) -> None:
     # Given a plugin whose constructor fails
     # When it is loaded, then its own error comes through
     with pytest.raises(TypeError, match="a mistake in the plugin"):
-        load_plugin(f"{__name__}.Broken", storage=tenants)
+        load_plugin(f"{__name__}.Broken", storage=storage)

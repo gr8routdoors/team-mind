@@ -11,7 +11,8 @@ from tool_calls import ask
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordStore
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 def test_markdown_declares_a_source_and_its_chunks(markdown: MarkdownPlugin) -> None:
@@ -31,7 +32,7 @@ def test_markdown_declares_a_source_and_its_chunks(markdown: MarkdownPlugin) -> 
 async def test_records_say_which_plugin_and_type_they_are_of(
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     page: Path,
 ) -> None:
     """
@@ -43,7 +44,7 @@ async def test_records_say_which_plugin_and_type_they_are_of(
     await pipeline.ingest([page.as_uri()])
 
     # Then the file and its one chunk are stored as records of the plugin
-    stored = [(record.plugin, record.record_type) for record in read_records(storage)]
+    stored = [(record.plugin, record.record_type) for record in read_records(records)]
     assert stored == [
         ("markdown_plugin", "markdown_source"),
         ("markdown_plugin", "markdown_chunk"),
@@ -83,7 +84,7 @@ async def test_records_say_which_plugin_and_type_they_are_of(
 )
 async def test_a_search_can_be_limited_to_plugins_and_record_types(
     markdown: MarkdownPlugin,
-    storage: StorageAdapter,
+    records: RecordStore,
     filters: dict[str, list[str]],
     expected: set[str],
 ) -> None:
@@ -95,7 +96,7 @@ async def test_a_search_can_be_limited_to_plugins_and_record_types(
     saved = [("a", "note"), ("a", "task"), ("b", "note"), ("c", "note")]
     for plugin, record_type in saved:
         uri = f"{record_type} of {plugin}"
-        await save_record(storage, uri, plugin=plugin, record_type=record_type)
+        await save_record(records, uri, plugin=plugin, record_type=record_type)
 
     # When they are searched with filters, then only those that fit are found
     found = await ask(markdown, "semantic_search", query="travel", **filters)

@@ -20,7 +20,7 @@ from team_mind_mcp import plugins
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.plugins import IngestObserver, IngestProcessor
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 class PlainProcessor(IngestProcessor):
@@ -103,7 +103,7 @@ async def test_an_observer_with_only_a_name_lets_everything_pass(
 
 @pytest.mark.usefixtures("markdown")
 async def test_the_markdown_plugin_reports_what_it_stored(
-    pipeline: IngestionPipeline, storage: StorageAdapter, tmp_path: Path
+    pipeline: IngestionPipeline, records: SqliteRecordStore, tmp_path: Path
 ) -> None:
     """
     SPEC-003 / STORY-001 / AC-001: Event Fields
@@ -124,7 +124,7 @@ async def test_the_markdown_plugin_reports_what_it_stored(
     # Then there is an event for each record type, with the ids of all its records
     reported = json.loads(json.dumps([asdict(event) for event in outcome.events]))
     sources, chunks = (
-        [record.id for record in read_records(storage, record_type)]
+        [record.id for record in read_records(records, record_type)]
         for record_type in ("markdown_source", "markdown_chunk")
     )
     assert (len(sources), len(chunks)) == (2, 3)

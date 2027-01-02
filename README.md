@@ -59,7 +59,7 @@ graph TD
 - **Plugin Registry**: Manages registered tools (`ToolProvider`), ingestion processors (`IngestProcessor`), and ingestion observers (`IngestObserver`). Plugins can be added and removed while the server runs, with the tools `register_plugin` and `unregister_plugin`.
 - **Ingestion Pipeline**: A two-phase event-driven loop that resolves URIs, routes bundles to the processors enabled for their semantic and media types (Phase 1), then notifies observers with structured events (Phase 2).
 - **Search model**: [all-mpnet-base-v2](https://huggingface.co/sentence-transformers/all-mpnet-base-v2) turns each text and each question into a vector, so that a search finds what means the same in other words. It runs on your computer, and no text leaves it.
-- **Storage Adapter**: An embedded SQLite database utilizing the `sqlite-vec` extension for high-performance semantic vector search and `json1` for metadata.
+- **Storage**: An interface with one store behind it so far, an embedded SQLite database for each tenant, utilizing the `sqlite-vec` extension for high-performance semantic vector search and `json1` for metadata.
 
 ## Usage
 

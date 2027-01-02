@@ -10,8 +10,8 @@ from team_mind_mcp.storage.errors import TenantNotFoundError
 from team_mind_mcp.storage.interface import Storage
 from team_mind_mcp.storage.records import PluginRecord, Tenant
 from team_mind_mcp.storage.sqlite import system
-from team_mind_mcp.storage.sqlite.adapter import StorageAdapter
 from team_mind_mcp.storage.sqlite.data_file import DataFile
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.tenant_ids import InvalidTenantIdError, check_new_tenant_id
 
 _MOST_OPEN_FILES = 64
@@ -62,12 +62,12 @@ class SqliteStorage(Storage):
     async def list_tenants(self) -> list[Tenant]:
         return system.list_tenants(self._system_connection)
 
-    async def records_of(self, tenant_id: str) -> StorageAdapter:
+    async def records_of(self, tenant_id: str) -> SqliteRecordStore:
         if not system.has_tenant(self._system_connection, tenant_id):
             raise TenantNotFoundError(f"Tenant '{tenant_id}' is not registered")
         # Opened at once, so that a file that can't be opened is noticed here.
         file = self._file_of(tenant_id)
-        return StorageAdapter(file.path, partial(self._file_of, tenant_id))
+        return SqliteRecordStore(file.path, partial(self._file_of, tenant_id))
 
     def _file_of(self, tenant_id: str) -> DataFile:
         """The file of a tenant, which is opened if it isn't open yet.

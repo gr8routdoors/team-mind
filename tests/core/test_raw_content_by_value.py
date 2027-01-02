@@ -21,18 +21,19 @@ from team_mind_mcp.ingestion_plugin import IngestionPlugin
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import Storage, StorageAdapter
+from team_mind_mcp.storage import Storage
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 @pytest.fixture
 def ingestion(
     registry: PluginRegistry,
-    tenants: Storage,
+    storage: Storage,
     markdown: MarkdownPlugin,
 ) -> IngestionPlugin:
     """The plugin with the ingestion tools, next to the Markdown plugin."""
     del markdown
-    return IngestionPlugin(registry, storage=tenants)
+    return IngestionPlugin(registry, storage=storage)
 
 
 def inline(
@@ -45,13 +46,13 @@ def inline(
 GOOD = inline("mem://good", "Good.")
 
 
-def read_uris(storage: StorageAdapter) -> list[str]:
-    return [record.uri for record in read_records(storage)]
+def read_uris(records: SqliteRecordStore) -> list[str]:
+    return [record.uri for record in read_records(records)]
 
 
-def read_chunks(storage: StorageAdapter) -> dict[str, str]:
+def read_chunks(records: SqliteRecordStore) -> dict[str, str]:
     """The text of each chunk, by its URI."""
-    chunks = read_records(storage, "markdown_chunk")
+    chunks = read_records(records, "markdown_chunk")
     return {chunk.uri: chunk.metadata["chunk"] for chunk in chunks}
 
 
@@ -59,10 +60,10 @@ def read_chunks(storage: StorageAdapter) -> dict[str, str]:
 
 
 async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     ingestion: IngestionPlugin,
     registry: PluginRegistry,
-    tenants: Storage,
+    storage: Storage,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """AC-001: Inline content is processed without a fetch"""
@@ -81,19 +82,19 @@ async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
 
     # Then it is stored
     assert reply == "Stored 1 item."
-    assert read_uris(storage)[0] == "mem://note/1"
-    assert read_chunks(storage) == {
+    assert read_uris(records)[0] == "mem://note/1"
+    assert read_chunks(records) == {
         "mem://note/1#chunk-0": "Paragraph one.",
         "mem://note/1#chunk-1": "Paragraph two.",
     }
 
     # And it can be read back as it was sent
-    retrieval = DocumentRetrievalPlugin(tenants, registry)
+    retrieval = DocumentRetrievalPlugin(storage, registry)
     found = await ask_for_text(retrieval, "get_full_document", uri="mem://note/1")
     assert found == text
 
     # And also once its plugin is gone, when the record comes with it
-    retrieval = DocumentRetrievalPlugin(tenants, PluginRegistry())
+    retrieval = DocumentRetrievalPlugin(storage, PluginRegistry())
     first, _record = await retrieval.call_tool(
         "get_full_document", {"uri": "mem://note/1"}
     )
@@ -101,7 +102,7 @@ async def test_an_inline_text_is_stored_and_read_back_without_a_fetch(
 
 
 async def test_every_problem_is_named_when_nothing_can_be_stored(
-    storage: StorageAdapter, ingestion: IngestionPlugin, tmp_path: Path
+    records: SqliteRecordStore, ingestion: IngestionPlugin, tmp_path: Path
 ) -> None:
     """AC-002: Content without media_type is rejected"""
     # Given a text without a media type, and a missing file
@@ -121,11 +122,11 @@ async def test_every_problem_is_named_when_nothing_can_be_stored(
         "mem://untyped (media_type is required with inline content); "
         f"{missing} (URI path does not exist: {missing})."
     )
-    assert count_parts(storage) == NOTHING
+    assert count_parts(records) == NOTHING
 
 
 async def test_a_file_and_an_inline_text_can_be_ingested_together(
-    storage: StorageAdapter, ingestion: IngestionPlugin, page: Path
+    records: SqliteRecordStore, ingestion: IngestionPlugin, page: Path
 ) -> None:
     """AC-003: Mixed batch of URI and inline items"""
     # Given a file, and a text that is sent in
@@ -139,29 +140,29 @@ async def test_a_file_and_an_inline_text_can_be_ingested_together(
 
     # Then the one is read, and the other is used as it is
     assert reply == "Stored 2 items."
-    assert read_chunks(storage) == {
+    assert read_chunks(records) == {
         f"{file}#chunk-0": "From the file.",
         "mem://note/3#chunk-0": "Sent in.",
     }
 
 
 async def test_a_text_takes_the_place_of_the_earlier_one_with_its_uri(
-    storage: StorageAdapter, ingestion: IngestionPlugin
+    records: SqliteRecordStore, ingestion: IngestionPlugin
 ) -> None:
     """AC-004: uri remains the identity key for inline content"""
     # Given a text that was sent in
     uri = "mem://note/42"
     first = inline(uri, "First.")
     await ask_for_text(ingestion, "ingest_documents", documents=[first])
-    assert read_uris(storage) == [uri, f"{uri}#chunk-0"]
+    assert read_uris(records) == [uri, f"{uri}#chunk-0"]
 
     # When another one is sent in with the same URI
     second = inline(uri, "Second body.")
     await ask_for_text(ingestion, "ingest_documents", documents=[second])
 
     # Then only that one is stored
-    assert read_uris(storage) == [uri, f"{uri}#chunk-0"]
-    assert read_chunks(storage) == {f"{uri}#chunk-0": "Second body."}
+    assert read_uris(records) == [uri, f"{uri}#chunk-0"]
+    assert read_chunks(records) == {f"{uri}#chunk-0": "Second body."}
 
 
 async def test_only_processors_for_its_media_type_receive_an_inline_text(
@@ -188,21 +189,21 @@ async def test_only_processors_for_its_media_type_receive_an_inline_text(
 
 
 async def test_a_declared_media_type_ignores_case_and_parameters(
-    storage: StorageAdapter, ingestion: IngestionPlugin
+    records: SqliteRecordStore, ingestion: IngestionPlugin
 ) -> None:
     # Given Markdown whose media type has capitals and a charset
     text = inline("mem://note/6", "Body.", "Text/Markdown; charset=utf-8")
 
     # When it is ingested, then it is stored as Markdown
     await ask_for_text(ingestion, "ingest_documents", documents=[text])
-    assert [record.media_type for record in read_records(storage)] == [
+    assert [record.media_type for record in read_records(records)] == [
         "text/markdown",
         "text/markdown",
     ]
 
 
 async def test_a_text_that_no_plugin_takes_is_named(
-    storage: StorageAdapter, ingestion: IngestionPlugin
+    records: SqliteRecordStore, ingestion: IngestionPlugin
 ) -> None:
     # Given a text that a plugin takes, and one that none does
     lost = inline("mem://lost", "<p>x</p>", "text/html")
@@ -215,7 +216,7 @@ async def test_a_text_that_no_plugin_takes_is_named(
         "Stored 1 item. Not stored: mem://lost "
         "(no plugin is enabled for text/html without a semantic type)."
     )
-    assert read_uris(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert read_uris(records) == ["mem://good", "mem://good#chunk-0"]
 
 
 @pytest.mark.parametrize(
@@ -236,7 +237,7 @@ async def test_a_text_that_no_plugin_takes_is_named(
     ],
 )
 async def test_one_uri_with_two_sources_is_rejected(
-    storage: StorageAdapter, ingestion: IngestionPlugin, items: dict[str, Any]
+    records: SqliteRecordStore, ingestion: IngestionPlugin, items: dict[str, Any]
 ) -> None:
     # Given one URI with two different sources in one call
     # When they are ingested
@@ -244,11 +245,11 @@ async def test_one_uri_with_two_sources_is_rejected(
 
     # Then the reply says which URI is ambiguous, and neither source is stored
     assert "mem://a (it is listed more than once with different sources" in reply
-    assert count_parts(storage) == NOTHING
+    assert count_parts(records) == NOTHING
 
 
 async def test_rejected_items_do_not_stop_the_others(
-    storage: StorageAdapter, ingestion: IngestionPlugin, tmp_path: Path
+    records: SqliteRecordStore, ingestion: IngestionPlugin, tmp_path: Path
 ) -> None:
     # Given an ambiguous item, a missing file, an unknown scheme, and a good item
     missing = (tmp_path / "missing.md").as_uri()
@@ -263,7 +264,7 @@ async def test_rejected_items_do_not_stop_the_others(
     )
 
     # Then the good item is stored, and each of the others is named
-    assert read_uris(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert read_uris(records) == ["mem://good", "mem://good#chunk-0"]
     assert reply.startswith("Stored 1 item. Not stored: ")
     assert "mem://twice (it is listed more than once" in reply
     assert f"{missing} (URI path does not exist" in reply
@@ -284,7 +285,7 @@ async def test_rejected_items_do_not_stop_the_others(
     ],
 )
 async def test_a_malformed_item_does_not_stop_the_others(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     ingestion: IngestionPlugin,
     kind: str,
     item: object,
@@ -299,12 +300,12 @@ async def test_a_malformed_item_does_not_stop_the_others(
     reply = await ask_for_text(ingestion, "ingest_documents", **items)
 
     # Then the good one is stored, and the other is named with the reason
-    assert read_uris(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert read_uris(records) == ["mem://good", "mem://good#chunk-0"]
     assert named in reply
 
 
 async def test_a_folder_that_cannot_be_listed_is_named(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     ingestion: IngestionPlugin,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -322,12 +323,12 @@ async def test_a_folder_that_cannot_be_listed_is_named(
     )
 
     # Then the good text is stored, and the folder is named with the reason
-    assert read_uris(storage) == ["mem://good", "mem://good#chunk-0"]
+    assert read_uris(records) == ["mem://good", "mem://good#chunk-0"]
     assert reply == f"Stored 1 item. Not stored: {folder} (No access)."
 
 
 async def test_what_cannot_be_read_in_a_folder_costs_only_itself(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     ingestion: IngestionPlugin,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -352,7 +353,7 @@ async def test_what_cannot_be_read_in_a_folder_costs_only_itself(
     reply = await ask_for_text(ingestion, "ingest_documents", uris=[folder])
 
     # Then the file is stored, and the other two are named with the reason
-    assert read_uris(storage) == [good, f"{good}#chunk-0"]
+    assert read_uris(records) == [good, f"{good}#chunk-0"]
     assert f"{broken.as_uri()} (" in reply
     assert f"{locked.as_uri()} ([Errno 13] No access" in reply
 
@@ -363,11 +364,11 @@ async def test_what_cannot_be_read_in_a_folder_costs_only_itself(
             ingestion, "ingest_documents", uris=[folder], documents=[sent]
         )
         assert broken.as_uri() not in reply
-    assert read_chunks(storage)[f"{broken.as_uri()}#chunk-0"] == "Sent."
+    assert read_chunks(records)[f"{broken.as_uri()}#chunk-0"] == "Sent."
 
 
 async def test_a_file_that_is_listed_twice_is_stored_once(
-    storage: StorageAdapter, ingestion: IngestionPlugin, page: Path
+    records: SqliteRecordStore, ingestion: IngestionPlugin, page: Path
 ) -> None:
     # Given a file with two paragraphs
     uri = write_file(page, "One.\n\nTwo.")
@@ -377,7 +378,7 @@ async def test_a_file_that_is_listed_twice_is_stored_once(
     await ask_for_text(ingestion, "ingest_documents", uris=uris)
 
     # Then it has one parent with its two chunks, and no empty twin
-    assert read_uris(storage) == [uri, f"{uri}#chunk-0", f"{uri}#chunk-1"]
+    assert read_uris(records) == [uri, f"{uri}#chunk-0", f"{uri}#chunk-1"]
 
 
 def test_the_tools_ask_for_no_choice_between_schemas(

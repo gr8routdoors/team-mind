@@ -18,13 +18,14 @@ from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionContext, IngestProcessor
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import StorageAdapter, StoredVersion
+from team_mind_mcp.storage import RecordStore, StoredVersion
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 # --- STORY-001: Content Hash & Plugin Version Columns ---
 
 
 async def test_records_are_looked_up_with_their_hash_and_version(
-    storage: StorageAdapter,
+    records: RecordStore,
 ) -> None:
     """
     AC-001: Columns Exist on Fresh DB
@@ -34,19 +35,19 @@ async def test_records_are_looked_up_with_their_hash_and_version(
     # Given two records under one URI, and one under another
     address = "file:///doc.md"
     first = await save_record(
-        storage, address, content_hash="h1", plugin_version="1.0.0"
+        records, address, content_hash="h1", plugin_version="1.0.0"
     )
     second = await save_record(
-        storage,
+        records,
         address,
         record_type="summary",
         content_hash="h2",
         plugin_version="2.0.0",
     )
-    await save_record(storage, "file:///other.md", content_hash="h3")
+    await save_record(records, "file:///other.md", content_hash="h3")
 
     # When the first URI is looked up
-    found = await storage.versions_at(address, "notes")
+    found = await records.versions_at(address, "notes")
 
     # Then both of its records are returned, each with its own hash and version
     assert found == [
@@ -62,9 +63,9 @@ async def test_records_are_looked_up_with_their_hash_and_version(
     ]
 
 
-async def test_looking_up_an_unknown_uri_finds_nothing(storage: StorageAdapter) -> None:
+async def test_looking_up_an_unknown_uri_finds_nothing(records: RecordStore) -> None:
     """AC-004: Looking Up a Source Returns Empty for No Match"""
-    assert await storage.versions_at("file:///nope.md", "notes") == []
+    assert await records.versions_at("file:///nope.md", "notes") == []
 
 
 async def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) -> None:
@@ -87,11 +88,11 @@ async def test_a_database_without_hashes_and_versions_gets_them(tmp_path: Path) 
         )
 
     # When it is opened and a record with both is saved
-    with open_file(str(database)) as storage:
+    with open_file(str(database)) as records:
         await save_record(
-            storage, record_type="summary", content_hash="h1", plugin_version="1.0.0"
+            records, record_type="summary", content_hash="h1", plugin_version="1.0.0"
         )
-        old, new = await storage.versions_at("note://1", "notes")
+        old, new = await records.versions_at("note://1", "notes")
 
     # Then that one has them, and the old one has none yet
     assert (new.content_hash, new.plugin_version) == ("h1", "1.0.0")
@@ -129,10 +130,10 @@ def register_tracker(
 
 
 @pytest.fixture
-async def stored_page(storage: StorageAdapter, page: Path) -> int:
+async def stored_page(records: RecordStore, page: Path) -> int:
     """The record that version 1.0.0 of the plugin ``tracker`` made of ``page``."""
     return await save_record(
-        storage,
+        records,
         page.as_uri(),
         plugin="tracker",
         content_hash="old",
@@ -238,13 +239,13 @@ async def test_each_processor_gets_its_own_history(
 
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_skips_unchanged_content(
-    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
+    records: SqliteRecordStore, pipeline: IngestionPipeline, page: Path
 ) -> None:
     """AC-001: Skips Unchanged Content"""
     # Given an ingested page with two paragraphs
     address = write_file(page, "Paragraph one.\n\nParagraph two.")
     await pipeline.ingest([address])
-    before = read_records(storage)
+    before = read_records(records)
     assert len(before) == 1 + 2
 
     # When it is ingested again
@@ -252,12 +253,12 @@ async def test_markdown_skips_unchanged_content(
 
     # Then nothing is reported, and the same records are stored
     assert outcome.events == []
-    assert read_records(storage) == before
+    assert read_records(records) == before
 
 
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_replaces_changed_content(
-    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
+    records: SqliteRecordStore, pipeline: IngestionPipeline, page: Path
 ) -> None:
     """AC-002: Replaces Changed Content"""
     # Given an ingested page
@@ -268,8 +269,8 @@ async def test_markdown_replaces_changed_content(
     outcome = await pipeline.ingest([write_file(page, new_text)])
 
     # Then only the new text is stored, with its hash
-    [source] = read_records(storage, "markdown_source")
-    chunks = read_records(storage, "markdown_chunk")
+    [source] = read_records(records, "markdown_source")
+    chunks = read_records(records, "markdown_chunk")
     assert source.content_hash == content_hash(new_text)
     assert [chunk.metadata["chunk"] for chunk in chunks] == [
         "Updated content.",
@@ -284,7 +285,7 @@ async def test_markdown_replaces_changed_content(
 
 
 async def test_markdown_reprocesses_on_version_change(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     markdown: MarkdownPlugin,
     page: Path,
@@ -293,7 +294,7 @@ async def test_markdown_reprocesses_on_version_change(
     # Given a page that an older version of the plugin stored, with the same text
     address = write_file(page, "Same content.")
     await save_parent(
-        storage,
+        records,
         address,
         {"source_uri": address, "chunk_count": 1},
         plugin=markdown.name,
@@ -307,13 +308,13 @@ async def test_markdown_reprocesses_on_version_change(
 
     # Then only records of the current version are stored
     assert [
-        (record.record_type, record.plugin_version) for record in read_records(storage)
+        (record.record_type, record.plugin_version) for record in read_records(records)
     ] == [("markdown_source", "1.1.0"), ("markdown_chunk", "1.1.0")]
 
 
 @pytest.mark.usefixtures("markdown")
 async def test_markdown_stores_the_hash_and_its_version(
-    storage: StorageAdapter, pipeline: IngestionPipeline, page: Path
+    records: SqliteRecordStore, pipeline: IngestionPipeline, page: Path
 ) -> None:
     """
     STORY-002 AC-003: Version Stored on Ingestion
@@ -326,15 +327,15 @@ async def test_markdown_stores_the_hash_and_its_version(
     await pipeline.ingest([address])
 
     # Then it is stored with the hash of its text and the plugin's version
-    [source] = read_records(storage, "markdown_source")
-    [chunk] = read_records(storage, "markdown_chunk")
+    [source] = read_records(records, "markdown_source")
+    [chunk] = read_records(records, "markdown_chunk")
     assert source.content_hash == content_hash("Hello world.")
     assert (source.plugin_version, chunk.plugin_version) == ("1.1.0", "1.1.0")
 
 
 @pytest.mark.usefixtures("markdown")
 async def test_a_page_asked_for_twice_at_once_is_stored_once_as_it_is_now(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -354,5 +355,5 @@ async def test_a_page_asked_for_twice_at_once_is_stored_once_as_it_is_now(
     await asyncio.gather(pipeline.ingest([address]), pipeline.ingest([address]))
 
     # Then it is stored once, with the newer text
-    [stored] = read_records(storage, "markdown_source")
+    [stored] = read_records(records, "markdown_source")
     assert stored.content_hash == content_hash("The keys are lost.")

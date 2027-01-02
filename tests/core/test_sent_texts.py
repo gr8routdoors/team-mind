@@ -21,8 +21,8 @@ from team_mind_mcp.storage import (
     RecordKey,
     RecordStore,
     SentText,
-    StorageAdapter,
 )
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 NOTE = "note://1"
 
@@ -89,11 +89,11 @@ async def remove_and_add(records: RecordStore, uri: str, text: str) -> None:
     await save(records, uri, text)
 
 
-def read_notes(storage: StorageAdapter, uri: str) -> list[tuple[str, str | None]]:
+def read_notes(records: SqliteRecordStore, uri: str) -> list[tuple[str, str | None]]:
     """What each record was made from, and the text that is kept with it."""
     return [
         (record.metadata["made_from"], record.metadata.get(SENT_TEXT))
-        for record in read_records(storage)
+        for record in read_records(records)
         if (record.uri, record.plugin) == (uri, "notes")
     ]
 
@@ -110,30 +110,30 @@ def draft() -> RecordDraft:
 
 @pytest.mark.parametrize("text", ["New", None], ids=["sent in", "read"])
 async def test_a_record_is_saved_with_its_text(
-    storage: StorageAdapter, draft: RecordDraft, text: str | None
+    records: SqliteRecordStore, draft: RecordDraft, text: str | None
 ) -> None:
     # Given a text that is newer than what the next record knows of
-    await save_sent(storage, NOTE, "Newer")
+    await save_sent(records, NOTE, "Newer")
 
     # When that record is saved with its own text, or without any
     sent = SentText(text, replaces={"notes": "Old"})
-    saved = await storage.save(replace(draft, sent=sent))
+    saved = await records.save(replace(draft, sent=sent))
 
     # Then the store has what goes with the record
     assert saved.sent_text == text
-    assert read_notes(storage, NOTE) == [("New", text)]
+    assert read_notes(records, NOTE) == [("New", text)]
 
 
 async def test_a_save_that_says_nothing_of_a_text_tells_which_one_there_is(
-    storage: StorageAdapter, draft: RecordDraft
+    records: SqliteRecordStore, draft: RecordDraft
 ) -> None:
     # Given a record with a text
-    await save_sent(storage, NOTE, "Sent")
+    await save_sent(records, NOTE, "Sent")
 
     # When it is replaced by a record that says nothing of it, then the text stays
-    saved = await storage.save(draft)
+    saved = await records.save(draft)
     assert saved.sent_text == "Sent"
-    assert read_notes(storage, NOTE) == [("New", "Sent")]
+    assert read_notes(records, NOTE) == [("New", "Sent")]
 
 
 @pytest.mark.parametrize(
@@ -141,54 +141,54 @@ async def test_a_save_that_says_nothing_of_a_text_tells_which_one_there_is(
 )
 @pytest.mark.parametrize("way", ["keep", "delete", "make a segment"])
 async def test_a_newer_text_stays_when_no_whole_record_is_saved(
-    storage: StorageAdapter, draft: RecordDraft, known: str, left: str, way: str
+    records: RecordStore, draft: RecordDraft, known: str, left: str, way: str
 ) -> None:
     # Given a text with two records of a plugin
-    await save_sent(storage, NOTE, "Stored")
-    other = await save_record(storage, NOTE, {"made_from": "-"}, record_type="memo")
+    await save_sent(records, NOTE, "Stored")
+    other = await save_record(records, NOTE, {"made_from": "-"}, record_type="memo")
     sent = SentText("New", replaces={"notes": known})
 
     # When a text comes that replaces this one or an older one, without a new record
     if way == "keep":
-        await storage.keep_sent_text(NOTE, "notes", sent)
+        await records.keep_sent_text(NOTE, "notes", sent)
     elif way == "delete":
-        await storage.delete(draft.key, sent)
+        await records.delete(draft.key, sent)
     else:
-        await storage.save(replace(draft, parent_id=other, sent=sent))
+        await records.save(replace(draft, parent_id=other, sent=sent))
 
     # Then only the text that it knows of is replaced
-    assert await storage.sent_texts_at(NOTE) == {"notes": left}
+    assert await records.sent_texts_at(NOTE) == {"notes": left}
 
 
 @pytest.mark.parametrize(
     ("text", "left"), [("New", "New"), (None, "Stored")], ids=["sent in", "read"]
 )
 async def test_the_end_of_a_payload_makes_room_for_a_text(
-    storage: StorageAdapter, text: str | None, left: str
+    records: RecordStore, text: str | None, left: str
 ) -> None:
     # Given a record with a text, and another that has a payload of its own
-    await save_sent(storage, NOTE, "Stored")
+    await save_sent(records, NOTE, "Stored")
     own = {"local_payload": "Summary"}
-    await save_record(storage, NOTE, own, record_type="memo")
+    await save_record(records, NOTE, own, record_type="memo")
 
     # When the one with the payload is deleted
     sent = SentText(text, replaces={"notes": "Stored"})
-    await storage.delete(RecordKey(NOTE, "notes", "memo"), sent)
+    await records.delete(RecordKey(NOTE, "notes", "memo"), sent)
 
     # Then a new text has its place, and nothing ends the stored one without it
-    assert await storage.sent_texts_at(NOTE) == {"notes": left}
+    assert await records.sent_texts_at(NOTE) == {"notes": left}
 
 
 async def test_a_segment_brings_no_text(
-    storage: StorageAdapter, draft: RecordDraft
+    records: RecordStore, draft: RecordDraft
 ) -> None:
     # Given a whole record
-    whole = await save_record(storage, NOTE, {"made_from": "-"}, record_type="memo")
+    whole = await save_record(records, NOTE, {"made_from": "-"}, record_type="memo")
     segment = replace(draft, parent_id=whole, sent=SentText("New", replaces={}))
 
     # When a segment is saved with a text, and then saved again
     for _ in range(2):
-        saved = await storage.save(segment)
+        saved = await records.save(segment)
 
         # Then the text isn't kept, because the segment is only a part of it
         assert saved.is_segment
@@ -201,18 +201,18 @@ async def test_a_segment_brings_no_text(
     ids=["known", "newer"],
 )
 async def test_another_plugins_copy_goes_if_it_is_the_one_that_is_replaced(
-    storage: StorageAdapter, draft: RecordDraft, known: str, left: dict[str, str]
+    records: RecordStore, draft: RecordDraft, known: str, left: dict[str, str]
 ) -> None:
     # Given the record of another plugin, with a text
-    await save_record(storage, NOTE, plugin="others")
-    await keep_text(storage, NOTE, "others", "Stored")
+    await save_record(records, NOTE, plugin="others")
+    await keep_text(records, NOTE, "others", "Stored")
 
     # When a record is saved with a text that replaces this one or an older one
     sent = SentText("New", replaces={"others": known})
-    await storage.save(replace(draft, sent=sent))
+    await records.save(replace(draft, sent=sent))
 
     # Then only the copy that it knows of is gone
-    assert await storage.sent_texts_at(NOTE) == left
+    assert await records.sent_texts_at(NOTE) == left
 
 
 # --- One ingest at a time ---
@@ -221,14 +221,14 @@ async def test_another_plugins_copy_goes_if_it_is_the_one_that_is_replaced(
 @pytest.mark.parametrize("text", ["Stored", "Newer"], ids=["same", "newer"])
 @pytest.mark.parametrize("store", [add_and_remove, remove_and_add])
 async def test_a_text_is_kept_with_the_record_that_replaces_another(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     store: Store,
     text: str,
 ) -> None:
     # Given a stored text, and a plugin that stores a new record each time
-    await save_sent(storage, NOTE, "Stored")
+    await save_sent(records, NOTE, "Stored")
 
     register(registry, store)
 
@@ -236,18 +236,18 @@ async def test_a_text_is_kept_with_the_record_that_replaces_another(
     await ingest(pipeline, sent={NOTE: text})
 
     # Then it is kept with the new record
-    assert read_notes(storage, NOTE) == [(text, text)]
+    assert read_notes(records, NOTE) == [(text, text)]
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, StepFailedError])
 async def test_a_failure_after_storing_keeps_the_new_text(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     failure: type[Exception],
 ) -> None:
     # Given a stored text, and a plugin that stores the next one and then fails
-    await save_sent(storage, NOTE, "Stored")
+    await save_sent(records, NOTE, "Stored")
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
         await save(records, uri, text)
@@ -257,12 +257,12 @@ async def test_a_failure_after_storing_keeps_the_new_text(
 
     # When a newer text is sent in, then it is kept
     await ingest(pipeline, sent={NOTE: "Newer"})
-    assert read_notes(storage, NOTE) == [("Newer", "Newer")]
+    assert read_notes(records, NOTE) == [("Newer", "Newer")]
 
 
 @pytest.mark.parametrize("failure", [RuntimeError, StepFailedError])
 async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -270,7 +270,7 @@ async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
 ) -> None:
     # Given a text that was sent in for a file, and a plugin that fails after it
     # replaced the record
-    await save_sent(storage, file_uri, "Stored")
+    await save_sent(records, file_uri, "Stored")
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
         await add_and_remove(records, uri, text)
@@ -280,7 +280,7 @@ async def test_a_failure_leaves_no_old_text_on_the_record_of_a_file(
 
     # When the file is ingested, then its record doesn't get the old text
     await ingest(pipeline, file_uri)
-    assert read_notes(storage, file_uri) == [(THE_FILE, None)]
+    assert read_notes(records, file_uri) == [(THE_FILE, None)]
 
 
 async def try_in_vain(records: RecordStore, uri: str) -> None:
@@ -290,10 +290,10 @@ async def try_in_vain(records: RecordStore, uri: str) -> None:
 
 
 async def test_a_second_try_keeps_the_new_text(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a stored text, and a plugin that needs two tries to store the next one
-    await save_sent(storage, NOTE, "Stored")
+    await save_sent(records, NOTE, "Stored")
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
         await try_in_vain(records, uri)
@@ -303,17 +303,17 @@ async def test_a_second_try_keeps_the_new_text(
 
     # When a newer text is sent in, then it is kept
     await ingest(pipeline, sent={NOTE: "Newer"})
-    assert read_notes(storage, NOTE) == [("Newer", "Newer")]
+    assert read_notes(records, NOTE) == [("Newer", "Newer")]
 
 
 async def test_a_text_whose_record_cannot_be_stored_is_not_kept(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
 ) -> None:
     # Given the record of a file, and a plugin that can't store the next one
-    await save(storage, file_uri, THE_FILE)
+    await save(records, file_uri, THE_FILE)
 
     async def store(records: RecordStore, uri: str, _text: str) -> None:
         await try_in_vain(records, uri)
@@ -323,18 +323,18 @@ async def test_a_text_whose_record_cannot_be_stored_is_not_kept(
 
     # When a text is sent in for the file, then the file's record doesn't get it
     await ingest(pipeline, sent={file_uri: "Newer"})
-    assert read_notes(storage, file_uri) == [(THE_FILE, None)]
+    assert read_notes(records, file_uri) == [(THE_FILE, None)]
 
 
 async def test_an_old_text_goes_if_a_file_cannot_be_stored_a_second_time(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
 ) -> None:
     # Given a text that was sent in for a file, and a plugin that stores the file,
     # and then can't store it again
-    await save_sent(storage, file_uri, "Sent")
+    await save_sent(records, file_uri, "Sent")
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
         await save(records, uri, text)
@@ -344,12 +344,12 @@ async def test_an_old_text_goes_if_a_file_cannot_be_stored_a_second_time(
 
     # When the file is ingested, then the text is gone
     await ingest(pipeline, file_uri)
-    assert read_notes(storage, file_uri) == [(THE_FILE, None)]
+    assert read_notes(records, file_uri) == [(THE_FILE, None)]
 
 
 @pytest.mark.parametrize("text", ["Sent", None], ids=["text", "file"])
 async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -357,9 +357,9 @@ async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
 ) -> None:
     # Given a stored text or file, and a plugin that skips what it knows
     if text:
-        await save_sent(storage, file_uri, text)
+        await save_sent(records, file_uri, text)
     else:
-        await save(storage, file_uri, THE_FILE)
+        await save(records, file_uri, THE_FILE)
 
     async def skip(_records: RecordStore, _uri: str, _text: str) -> None:
         pass
@@ -367,7 +367,7 @@ async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
     register(registry, skip)
 
     # When the same is ingested again while another program is writing
-    with another_program_writing(storage):
+    with another_program_writing(records):
         outcome = await ingest(pipeline, sent={file_uri: text})
 
     # Then there is nothing to change, so nothing to wait for
@@ -378,7 +378,7 @@ async def test_a_plugin_with_nothing_new_waits_for_no_other_program(
 
 
 async def test_a_text_outlives_a_record_of_the_plugins_progress(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a plugin that stores its progress next to its record for a while
     async def store(records: RecordStore, uri: str, text: str) -> None:
@@ -391,12 +391,12 @@ async def test_a_text_outlives_a_record_of_the_plugins_progress(
 
     # When a text is sent in, then it is kept with the record that is left
     await ingest(pipeline, sent={NOTE: "First"})
-    assert read_notes(storage, NOTE) == [("First", "First")]
+    assert read_notes(records, NOTE) == [("First", "First")]
 
 
 @pytest.mark.parametrize("sent", ["Sent", None], ids=["text", "file"])
 async def test_a_text_outlives_a_copy_that_the_plugin_kept_for_a_while(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -412,11 +412,11 @@ async def test_a_text_outlives_a_copy_that_the_plugin_kept_for_a_while(
 
     # When a source is ingested, then its text is kept if it was sent in
     await ingest(pipeline, sent={file_uri: sent})
-    assert read_notes(storage, file_uri) == [(sent or THE_FILE, sent)]
+    assert read_notes(records, file_uri) == [(sent or THE_FILE, sent)]
 
 
 async def test_a_text_that_arrives_meanwhile_outlives_a_helper_record(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -444,12 +444,12 @@ async def test_a_text_that_arrives_meanwhile_outlives_a_helper_record(
     await reading
 
     # Then the text is kept with its record
-    assert read_notes(storage, file_uri) == [("Sent", "Sent")]
+    assert read_notes(records, file_uri) == [("Sent", "Sent")]
 
 
 @pytest.mark.parametrize("key", ["part", "local_payload"])
 async def test_a_text_moves_off_a_record_that_becomes_a_segment(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     key: str,
@@ -473,7 +473,7 @@ async def test_a_text_moves_off_a_record_that_becomes_a_segment(
     await ingest(pipeline, sent={NOTE: "One two"})
 
     # Then the whole record has the text, and the parts don't
-    one, two, whole = read_records(storage)
+    one, two, whole = read_records(records)
     assert (one.metadata, two.metadata) == ({key: "One"}, {key: "two"})
     assert whole.metadata == {"made_from": "One two", SENT_TEXT: "One two"}
     assert one.parent_id == two.parent_id == whole.id
@@ -481,7 +481,7 @@ async def test_a_text_moves_off_a_record_that_becomes_a_segment(
 
 @pytest.mark.parametrize("fails", [False, True], ids=["done", "fails"])
 async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -490,7 +490,7 @@ async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
 ) -> None:
     # Given a text that was sent in for a file, and a plugin that makes its record a
     # part of a new one
-    await save_sent(storage, file_uri, "Sent")
+    await save_sent(records, file_uri, "Sent")
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
         new = {"made_from": text}
@@ -503,46 +503,48 @@ async def test_a_file_takes_no_text_from_a_record_that_becomes_a_segment(
 
     # When the file is ingested, then neither record has the text
     await ingest(pipeline, file_uri)
-    old, whole = read_records(storage)
+    old, whole = read_records(records)
     assert old.parent_id == whole.id
-    assert read_notes(storage, file_uri) == [("old", None), (THE_FILE, None)]
+    assert read_notes(records, file_uri) == [("old", None), (THE_FILE, None)]
 
 
 async def test_a_text_moves_off_a_new_segment_outside_an_ingest(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
 ) -> None:
     # Given a record with a text, and one without
-    await save_sent(storage, NOTE, "Sent")
-    second = await save_record(storage, NOTE, {"made_from": "Sent"}, record_type="memo")
+    await save_sent(records, NOTE, "Sent")
+    second = await save_record(records, NOTE, {"made_from": "Sent"}, record_type="memo")
 
     # When the first becomes a segment of the second, and nothing is being ingested
-    await save_record(storage, NOTE, {"made_from": "a part"}, parent_id=second)
+    await save_record(records, NOTE, {"made_from": "a part"}, parent_id=second)
 
     # Then the second has the text
-    assert read_notes(storage, NOTE) == [("a part", None), ("Sent", "Sent")]
+    assert read_notes(records, NOTE) == [("a part", None), ("Sent", "Sent")]
 
 
-async def test_a_text_is_deleted_with_the_last_record(storage: StorageAdapter) -> None:
+async def test_a_text_is_deleted_with_the_last_record(
+    records: SqliteRecordStore,
+) -> None:
     # Given a text, and another record of the same plugin
-    await save_sent(storage, NOTE, "Stored")
-    await save_record(storage, NOTE, {"made_from": "a part"}, record_type="fact")
+    await save_sent(records, NOTE, "Stored")
+    await save_record(records, NOTE, {"made_from": "a part"}, record_type="fact")
 
     # When the first record is deleted, and nothing is being ingested
-    await storage.delete(RecordKey(NOTE, "notes", "note"))
+    await records.delete(RecordKey(NOTE, "notes", "note"))
 
     # Then the other one has the text
-    assert read_notes(storage, NOTE) == [("a part", "Stored")]
+    assert read_notes(records, NOTE) == [("a part", "Stored")]
 
     # And when that is deleted too, then the text is gone
-    await storage.delete(RecordKey(NOTE, "notes", "fact"))
-    assert await storage.sent_texts_at(NOTE) == {}
+    await records.delete(RecordKey(NOTE, "notes", "fact"))
+    assert await records.sent_texts_at(NOTE) == {}
 
 
 # --- Several plugins ---
 
 
 async def test_a_text_moves_to_the_record_of_another_plugin(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given one plugin that gives up, and one that stores its record meanwhile
     is_stored = asyncio.Event()
@@ -561,16 +563,16 @@ async def test_a_text_moves_to_the_record_of_another_plugin(
 
     # When a text is sent in for both, then it is kept with the record that there is
     await ingest(pipeline, sent={NOTE: "Sent"})
-    assert read_notes(storage, NOTE) == [("Sent", "Sent")]
+    assert read_notes(records, NOTE) == [("Sent", "Sent")]
 
 
 async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a record of one plugin, and a second plugin that fails after it deleted
     # its own, which had a text
-    await save(storage, NOTE, "elsewhere")
-    await save_record(storage, NOTE, {"local_payload": "Old"}, plugin="copies")
+    await save(records, NOTE, "elsewhere")
+    await save_record(records, NOTE, {"local_payload": "Old"}, plugin="copies")
 
     async def give_up(records: RecordStore, uri: str, _text: str) -> None:
         await records.delete(RecordKey(uri, "copies", "note"))
@@ -580,12 +582,12 @@ async def test_a_plugin_that_stores_nothing_leaves_other_records_alone(
 
     # When a text is sent in, then the first plugin's record doesn't get it
     await ingest(pipeline, sent={NOTE: "Sent"})
-    assert read_notes(storage, NOTE) == [("elsewhere", None)]
+    assert read_notes(records, NOTE) == [("elsewhere", None)]
 
 
 @pytest.mark.parametrize("way", ["updates", "replaces", "adds a parent"])
 async def test_a_plugin_with_a_payload_leaves_the_text_to_another(
-    storage: StorageAdapter,
+    records: RecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     way: str,
@@ -620,16 +622,16 @@ async def test_a_plugin_with_a_payload_leaves_the_text_to_another(
 
     # When a text is sent in for both, then it is kept with the second one's record
     await ingest(pipeline, sent={NOTE: "Sent"})
-    assert await storage.sent_texts_at(NOTE) == {"notes": "Sent"}
+    assert await records.sent_texts_at(NOTE) == {"notes": "Sent"}
 
 
 async def test_a_text_that_one_plugin_skips_is_kept(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a stored text, and a summary of it by another plugin
-    await save_sent(storage, NOTE, "Sent")
+    await save_sent(records, NOTE, "Sent")
     own = {"local_payload": "Summary"}
-    await save_record(storage, NOTE, own, plugin="summaries")
+    await save_record(records, NOTE, own, plugin="summaries")
     is_summarized = asyncio.Event()
 
     # And that only the summary is written again
@@ -645,11 +647,11 @@ async def test_a_text_that_one_plugin_skips_is_kept(
 
     # When the text is sent in with another end, then it is the one that is kept
     await ingest(pipeline, sent={NOTE: "Sent\n"})
-    assert read_notes(storage, NOTE) == [("Sent", "Sent\n")]
+    assert read_notes(records, NOTE) == [("Sent", "Sent\n")]
 
 
 async def test_a_second_text_replaces_the_first_next_to_a_plugin_with_its_own(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: RecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given two plugins that replace their record each time, of which the first also
     # keeps the text by itself
@@ -670,12 +672,12 @@ async def test_a_second_text_replaces_the_first_next_to_a_plugin_with_its_own(
         await ingest(pipeline, sent={NOTE: text})
 
     # Then the second one is kept
-    assert await storage.sent_texts_at(NOTE) == {"notes": "Second."}
+    assert await records.sent_texts_at(NOTE) == {"notes": "Second."}
 
 
 @pytest.mark.parametrize("way", ["deleted", "payload"])
 async def test_each_plugin_has_its_own_copy_of_the_text(
-    storage: StorageAdapter,
+    records: RecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     way: str,
@@ -690,16 +692,16 @@ async def test_each_plugin_has_its_own_copy_of_the_text(
     register(registry, store_too, "others")
     register(registry, store)
     await ingest(pipeline, sent={NOTE: "Sent"})
-    assert await storage.sent_texts_at(NOTE) == {"others": "Sent", "notes": "Sent"}
+    assert await records.sent_texts_at(NOTE) == {"others": "Sent", "notes": "Sent"}
 
     # When the record of one is deleted or gets a text of its own
     if way == "deleted":
-        await storage.delete(RecordKey(NOTE, "others", "note"))
+        await records.delete(RecordKey(NOTE, "others", "note"))
     else:
-        await save_record(storage, NOTE, {"local_payload": "Own"}, plugin="others")
+        await save_record(records, NOTE, {"local_payload": "Own"}, plugin="others")
 
     # Then the other still has the text
-    assert await storage.sent_texts_at(NOTE) == {"notes": "Sent"}
+    assert await records.sent_texts_at(NOTE) == {"notes": "Sent"}
 
 
 # --- Several ingests at a time ---
@@ -717,7 +719,7 @@ async def test_each_plugin_has_its_own_copy_of_the_text(
     ids=["second text last", "first text last", "text last", "file last"],
 )
 async def test_the_text_that_is_kept_is_the_one_that_was_stored_last(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -727,7 +729,7 @@ async def test_the_text_that_is_kept_is_the_one_that_was_stored_last(
 ) -> None:
     # Given a plugin that takes longer for one source than for the other
     if earlier:
-        await save_sent(storage, file_uri, earlier)
+        await save_sent(records, file_uri, earlier)
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
         await asyncio.sleep(seconds[text])
@@ -745,12 +747,12 @@ async def test_the_text_that_is_kept_is_the_one_that_was_stored_last(
 
     # Then the record has the text that it was made from, or none for the file
     kept = None if last == THE_FILE else last
-    assert read_notes(storage, file_uri) == [(last, kept)]
+    assert read_notes(records, file_uri) == [(last, kept)]
 
 
 @pytest.mark.parametrize("sent", ["First", None], ids=["text", "file"])
 async def test_a_record_that_is_stored_twice_has_its_own_text(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -776,7 +778,7 @@ async def test_a_record_that_is_stored_twice_has_its_own_text(
     await first
 
     # Then the text of the draft's own ingest is kept, or none for a file
-    assert read_notes(storage, file_uri) == [(sent or THE_FILE, sent)]
+    assert read_notes(records, file_uri) == [(sent or THE_FILE, sent)]
 
 
 @pytest.mark.parametrize(
@@ -785,7 +787,7 @@ async def test_a_record_that_is_stored_twice_has_its_own_text(
     ids=["text, then file", "text, then text", "file, then text"],
 )
 async def test_the_end_of_a_batch_leaves_what_was_stored_meanwhile(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -805,7 +807,7 @@ async def test_the_end_of_a_batch_leaves_what_was_stored_meanwhile(
     sources = {file_uri: in_the_batch, NOTE: "Second"}
     batch = asyncio.create_task(ingest(pipeline, sent=sources))
     await has_the_first.wait()
-    assert read_notes(storage, file_uri) == [(in_the_batch or THE_FILE, in_the_batch)]
+    assert read_notes(records, file_uri) == [(in_the_batch or THE_FILE, in_the_batch)]
 
     # When the first is ingested again before the batch ends
     await ingest(pipeline, sent={file_uri: meanwhile})
@@ -813,11 +815,11 @@ async def test_the_end_of_a_batch_leaves_what_was_stored_meanwhile(
     await batch
 
     # Then the record is of that one, with its text if it was sent in
-    assert read_notes(storage, file_uri) == [(meanwhile or THE_FILE, meanwhile)]
+    assert read_notes(records, file_uri) == [(meanwhile or THE_FILE, meanwhile)]
 
 
 async def test_a_file_leaves_a_text_that_another_plugin_stored_meanwhile(
-    storage: StorageAdapter,
+    records: RecordStore,
     registry: PluginRegistry,
     pipeline: IngestionPipeline,
     file_uri: str,
@@ -840,7 +842,7 @@ async def test_a_file_leaves_a_text_that_another_plugin_stored_meanwhile(
     )
 
     # Then only the second still has its copy
-    assert await storage.sent_texts_at(file_uri) == {"second": "Sent"}
+    assert await records.sent_texts_at(file_uri) == {"second": "Sent"}
 
 
 class SlowToTidyUp(StandInProcessor):
@@ -869,7 +871,7 @@ class SlowToTidyUp(StandInProcessor):
 
 
 async def test_a_text_gets_its_place_when_another_ingest_has_dropped_it(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a text that is stored, and is sent in again
     plugin = SlowToTidyUp("notes")
@@ -888,15 +890,15 @@ async def test_a_text_gets_its_place_when_another_ingest_has_dropped_it(
     await again
 
     # Then the note has the text that it is made from
-    assert read_notes(storage, NOTE) == [("Sent", "Sent")]
+    assert read_notes(records, NOTE) == [("Sent", "Sent")]
 
 
 async def test_a_text_that_comes_back_meanwhile_outlives_an_older_record(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given a text with a kind of record that a plugin has given up
-    await save_record(storage, NOTE, {"made_from": "First"}, record_type="memo")
-    await keep_text(storage, NOTE, "notes", "First")
+    await save_record(records, NOTE, {"made_from": "First"}, record_type="memo")
+    await keep_text(records, NOTE, "notes", "First")
     second_is_saved, first_is_back, second_is_done = (asyncio.Event() for _ in "123")
 
     async def store(records: RecordStore, uri: str, text: str) -> None:
@@ -922,11 +924,11 @@ async def test_a_text_that_comes_back_meanwhile_outlives_an_older_record(
     await asyncio.gather(second, ingest(pipeline, sent={NOTE: "First"}))
 
     # Then the note has the text that it is made from
-    assert read_notes(storage, NOTE) == [("First", "First")]
+    assert read_notes(records, NOTE) == [("First", "First")]
 
 
 async def test_a_deletion_leaves_the_text_of_another_plugin(
-    storage: StorageAdapter, registry: PluginRegistry, pipeline: IngestionPipeline
+    records: SqliteRecordStore, registry: PluginRegistry, pipeline: IngestionPipeline
 ) -> None:
     # Given two plugins that have stored a text
     note_is_saved = asyncio.Event()
@@ -954,4 +956,4 @@ async def test_a_deletion_leaves_the_text_of_another_plugin(
     await asyncio.gather(second, once_more)
 
     # Then the other plugin's note still has the text that it is made from
-    assert read_notes(storage, NOTE) == [("First", "First")]
+    assert read_notes(records, NOTE) == [("First", "First")]

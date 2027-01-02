@@ -27,7 +27,8 @@ from team_mind_mcp.source_records import (
     StoredSources,
     store_sources,
 )
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordStore
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 LIST = "list://groceries"
 OTHER = "list://tools"
@@ -102,7 +103,7 @@ def lists(registry: PluginRegistry) -> ListPlugin:
 
 @pytest.mark.usefixtures("lists")
 async def test_an_event_for_each_type_names_the_new_records(
-    storage: StorageAdapter, pipeline: IngestionPipeline
+    records: SqliteRecordStore, pipeline: IngestionPipeline
 ) -> None:
     # Given two lists, of which one has a heading
     # When they are ingested
@@ -116,13 +117,13 @@ async def test_an_event_for_each_type_names_the_new_records(
         "item": [LIST, OTHER],
     }
     assert {name: event.doc_ids for name, event in events.items()} == {
-        name: [record.id for record in read_records(storage, name)] for name in events
+        name: [record.id for record in read_records(records, name)] for name in events
     }
 
 
 @pytest.mark.usefixtures("lists")
 async def test_a_type_without_new_records_is_named_too(
-    storage: StorageAdapter, pipeline: IngestionPipeline
+    records: SqliteRecordStore, pipeline: IngestionPipeline
 ) -> None:
     # Given a stored list
     await ingest(pipeline, sent={LIST: "apples"})
@@ -131,27 +132,27 @@ async def test_a_type_without_new_records_is_named_too(
     outcome = await ingest(pipeline, sent={LIST: ""})
 
     # Then whoever watches its items hears of it, since they are gone
-    assert read_records(storage, "item") == []
+    assert read_records(records, "item") == []
     [event] = [event for event in outcome.events if event.record_type == "item"]
     assert (event.uris, event.doc_ids) == ([LIST], [])
 
 
 @pytest.mark.usefixtures("lists")
 async def test_a_segment_without_a_text_to_search_is_found_by_all_of_it(
-    storage: StorageAdapter, pipeline: IngestionPipeline
+    records: SqliteRecordStore, pipeline: IngestionPipeline
 ) -> None:
     # Given a list with two headings, which can't be searched, and the second is hidden
     await ingest(pipeline, sent={LIST: "# Fruit\n# Spam"})
-    _, spam = read_records(storage, "heading")
-    await hide(storage, spam.id)
+    _, spam = read_records(records, "heading")
+    await hide(records, spam.id)
 
     # When an item is added between them, and the first heading is another one
     await ingest(pipeline, sent={LIST: "# Bread\nspam\n# Spam"})
 
     # Then the second heading is still hidden, and the new one isn't
     hidden = {
-        heading.metadata["text"]: read_weight(storage, heading.id).tombstoned
-        for heading in read_records(storage, "heading")
+        heading.metadata["text"]: read_weight(records, heading.id).tombstoned
+        for heading in read_records(records, "heading")
     }
     assert hidden == {"# Bread": False, "# Spam": True}
 
@@ -160,9 +161,9 @@ async def test_a_segment_without_a_text_to_search_is_found_by_all_of_it(
 
     # Then nothing is hidden any more
     assert not any(
-        read_weight(storage, record.id).tombstoned
+        read_weight(records, record.id).tombstoned
         for name in ("heading", "item")
-        for record in read_records(storage, name)
+        for record in read_records(records, name)
     )
 
 
@@ -189,7 +190,7 @@ async def too_late(_texts: Sequence[str]) -> list[list[float]]:
     ],
 )
 async def test_a_source_that_does_not_fit_leaves_the_old_version(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     pipeline: IngestionPipeline,
     plugin_type: type[ListPlugin],
     text: str,
@@ -198,27 +199,27 @@ async def test_a_source_that_does_not_fit_leaves_the_old_version(
 ) -> None:
     # Given a stored list with a rated item
     await ingest(pipeline, sent={LIST: "apples"})
-    [apples] = read_records(storage, "item")
-    await rate(storage, apples.id, 3)
+    [apples] = read_records(records, "item")
+    await rate(records, apples.id, 3)
 
     # When a new version can't be stored as the plugin parsed it
     monkeypatch.setattr("team_mind_mcp.source_records.embed_in_background", too_late)
-    bundle = IngestionBundle(uris=[LIST], contents={LIST: text}, records=storage)
+    bundle = IngestionBundle(uris=[LIST], contents={LIST: text}, records=records)
     stored = await plugin_type().store(bundle)
 
     # Then the failure says why, and the old version is as it was
     assert bundle.failures == {LIST: f"it could not be stored: {reason}"}
     assert stored.events() == []
-    assert read_records(storage, "item") == [apples]
-    assert read_weight(storage, apples.id).usage_score == 3
+    assert read_records(records, "item") == [apples]
+    assert read_weight(records, apples.id).usage_score == 3
 
 
 async def test_a_source_that_cannot_be_read_does_not_stop_the_others(
-    storage: StorageAdapter,
+    records: RecordStore,
 ) -> None:
     # Given a source that is out of reach, and a text that was sent in
     bundle = IngestionBundle(
-        uris=[LIST, OTHER], contents={OTHER: "saw"}, records=storage
+        uris=[LIST, OTHER], contents={OTHER: "saw"}, records=records
     )
 
     # When both are stored
@@ -232,7 +233,7 @@ async def test_a_source_that_cannot_be_read_does_not_stop_the_others(
 
 
 async def test_a_source_that_is_stored_by_others_during_the_reading_is_read_again(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
 ) -> None:
     # Given another program that stores a newer list while this one reads an older one
     texts = iter(["apples", "apples\npears\nplums"])
@@ -241,14 +242,14 @@ async def test_a_source_that_is_stored_by_others_during_the_reading_is_read_agai
         text = next(texts)
         if text == "apples":
             newer = {uri: "apples\npears"}
-            other = IngestionBundle(uris=[uri], contents=newer, records=storage)
+            other = IngestionBundle(uris=[uri], contents=newer, records=records)
             await ListPlugin().store(other)
         return text
 
     # When this one stores it
-    bundle = IngestionBundle(uris=[LIST], records=storage)
+    bundle = IngestionBundle(uris=[LIST], records=records)
     await ListPlugin(read_slowly).store(bundle)
 
     # Then it doesn't put the older list back, but what is there by now
-    items = [item.metadata["text"] for item in read_records(storage, "item")]
+    items = [item.metadata["text"] for item in read_records(records, "item")]
     assert items == ["apples", "pears", "plums"]

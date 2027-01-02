@@ -36,9 +36,9 @@ def processor(registry: PluginRegistry) -> StandInProcessor:
 
 
 @pytest.fixture
-def tool(registry: PluginRegistry, tenants: Storage) -> IngestionPlugin:
+def tool(registry: PluginRegistry, storage: Storage) -> IngestionPlugin:
     """The plugin with the ingestion tool."""
-    return IngestionPlugin(registry, storage=tenants)
+    return IngestionPlugin(registry, storage=storage)
 
 
 # --- STORY-003: URI-based Bundle Ingestion Loop ---

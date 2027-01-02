@@ -126,7 +126,7 @@ async def test_a_processor_gets_only_the_media_types_it_supports(
 
 
 async def test_a_processor_is_registered_for_the_same_types_after_a_restart(
-    registry: PluginRegistry, tenants: Storage
+    registry: PluginRegistry, storage: Storage
 ) -> None:
     """
     AC-001: Store Semantic Types on Registration
@@ -135,7 +135,7 @@ async def test_a_processor_is_registered_for_the_same_types_after_a_restart(
     """
     # Given a processor that was added with semantic types and media types
     answer = await ask(
-        LifecyclePlugin(registry, tenants),
+        LifecyclePlugin(registry, storage),
         "register_plugin",
         module_path=PROCESSOR,
         semantic_types=["designs", "meetings"],
@@ -146,10 +146,10 @@ async def test_a_processor_is_registered_for_the_same_types_after_a_restart(
     assert registry.get_semantic_types(before) == ["designs", "meetings"]
 
     # When Team Mind starts again
-    await tenants.close()
-    await tenants.open()
+    await storage.close()
+    await storage.open()
     registry = PluginRegistry()
-    await load_persisted_plugins(tenants, registry)
+    await load_persisted_plugins(storage, registry)
 
     # Then it receives the same types as before
     [after] = registry.get_ingest_processors()

@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 
 from team_mind_mcp.ingestion import IngestionPipeline
 from team_mind_mcp.ingestion_report import IngestionOutcome
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 
 
 async def ingest(
@@ -32,8 +32,8 @@ async def ingest(
 
 
 @contextmanager
-def another_program_writing(storage: StorageAdapter) -> Generator[None]:
+def another_program_writing(records: SqliteRecordStore) -> Generator[None]:
     """Keep everyone else from writing to the database for a while."""
-    with closing(sqlite3.connect(storage.path)) as program:
+    with closing(sqlite3.connect(records.path)) as program:
         program.execute("BEGIN IMMEDIATE")
         yield

@@ -11,21 +11,22 @@ from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.registry import PluginRegistry
-from team_mind_mcp.storage import RecordKey, StorageAdapter
+from team_mind_mcp.storage import RecordKey, RecordStore
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 PAGE = "file:///page.md"
 
 
 @pytest.fixture
-def feedback(tenants: SqliteStorage) -> FeedbackPlugin:
-    return FeedbackPlugin(tenants)
+def feedback(storage: SqliteStorage) -> FeedbackPlugin:
+    return FeedbackPlugin(storage)
 
 
 @pytest.fixture
-async def record(storage: StorageAdapter) -> int:
+async def record(records: RecordStore) -> int:
     """A record of ``PAGE`` in the default tenant that nobody rated yet."""
-    return await save_record(storage, PAGE)
+    return await save_record(records, PAGE)
 
 
 async def rate(
@@ -72,7 +73,7 @@ def test_both_tools_are_offered(
     ],
 )
 async def test_a_rating_moves_the_score(
-    storage: StorageAdapter,
+    records: SqliteRecordStore,
     feedback: FeedbackPlugin,
     record: int,
     signals: list[int],
@@ -88,29 +89,29 @@ async def test_a_rating_moves_the_score(
 
     # Then the last answer has its new score, and that is what is stored
     assert answers[-1]["usage_score"] == score
-    assert read_weight(storage, record).usage_score == score
+    assert read_weight(records, record).usage_score == score
 
 
 @pytest.mark.parametrize("signal", [10, 6, -6, 2.5])
 async def test_a_signal_outside_the_range_is_refused(
-    storage: StorageAdapter, feedback: FeedbackPlugin, record: int, signal: float
+    records: SqliteRecordStore, feedback: FeedbackPlugin, record: int, signal: float
 ) -> None:
     """
     AC-004: Signal Clamped to Range
     """
     # Given an unrated record
-    before = read_weight(storage, record)
+    before = read_weight(records, record)
 
     # When it is rated with a signal that isn't a whole number from -5 to 5
     with pytest.raises(ValueError, match="Signal must be an integer from -5 to"):
         await rate(feedback, record, signal)
 
     # Then nothing changes
-    assert read_weight(storage, record) == before
+    assert read_weight(records, record) == before
 
 
 async def test_a_whole_number_may_be_written_with_a_decimal_point(
-    storage: StorageAdapter, feedback: FeedbackPlugin, record: int
+    records: SqliteRecordStore, feedback: FeedbackPlugin, record: int
 ) -> None:
     # Given a client that writes all numbers with a decimal point
     # When it rates a record
@@ -119,7 +120,7 @@ async def test_a_whole_number_may_be_written_with_a_decimal_point(
     # Then the rating counts, and the answer names the record by its usual id
     assert answer["usage_score"] == 3.0
     assert repr(answer["doc_id"]) == repr(record)
-    assert read_weight(storage, record).usage_score == 3.0
+    assert read_weight(records, record).usage_score == 3.0
 
 
 async def test_a_record_that_does_not_exist_cannot_be_rated(
@@ -157,17 +158,17 @@ async def test_the_reason_is_kept_with_the_rating(
 
 
 async def test_a_rating_counts_as_an_access(
-    storage: StorageAdapter, feedback: FeedbackPlugin, record: int
+    records: SqliteRecordStore, feedback: FeedbackPlugin, record: int
 ) -> None:
     """
     AC-007: Last Accessed Updated
     """
     # Given a record that was never accessed
-    assert read_weight(storage, record).last_accessed is None
+    assert read_weight(records, record).last_accessed is None
 
     # When it is rated, then the time of that is stored
     answer = await rate(feedback, record, 1)
-    weight = read_weight(storage, record)
+    weight = read_weight(records, record)
     assert weight.last_accessed == answer["last_accessed"]
     assert answer["last_accessed"] >= weight.created_at
 
@@ -203,10 +204,10 @@ async def test_each_feedback_is_kept_newest_first(
 
 
 async def test_refused_feedback_is_not_kept(
-    storage: StorageAdapter, feedback: FeedbackPlugin
+    records: RecordStore, feedback: FeedbackPlugin
 ) -> None:
     # Given a document whose text is in a segment, so that it can't be rated itself
-    parent = await save_parent(storage, PAGE)
+    parent = await save_parent(records, PAGE)
 
     # When it is rated
     with pytest.raises(ValueError, match="No weight entry"):
@@ -217,13 +218,13 @@ async def test_refused_feedback_is_not_kept(
 
 
 async def test_feedback_outlives_its_record(
-    storage: StorageAdapter, feedback: FeedbackPlugin, record: int
+    records: RecordStore, feedback: FeedbackPlugin, record: int
 ) -> None:
     # Given a rated record
     await rate(feedback, record, -5, reason="wrong")
 
     # When the record is deleted
-    assert await storage.delete(RecordKey(PAGE, "notes", "note")) == 1
+    assert await records.delete(RecordKey(PAGE, "notes", "note")) == 1
 
     # Then what was said about it can still be read
     [kept] = await list_feedback(feedback)
@@ -239,11 +240,11 @@ async def test_an_address_that_nothing_is_stored_at_has_no_feedback(
 
 
 async def test_feedback_is_found_under_the_uri_as_it_is_stored(
-    storage: StorageAdapter, feedback: FeedbackPlugin
+    records: RecordStore, feedback: FeedbackPlugin
 ) -> None:
     # Given a rated record whose URI an older version stored as it was given
     uri = "file:///my page.md"
-    await rate(feedback, await save_record(storage, uri), 2, reason="right")
+    await rate(feedback, await save_record(records, uri), 2, reason="right")
 
     # When the feedback is listed with that spelling, then it is found
     listed = await list_feedback(feedback, uri)
@@ -251,14 +252,14 @@ async def test_feedback_is_found_under_the_uri_as_it_is_stored(
 
 
 async def test_feedback_stays_in_the_tenant_that_it_names(
-    tenants: SqliteStorage,
-    storage: StorageAdapter,
+    storage: SqliteStorage,
+    records: SqliteRecordStore,
     feedback: FeedbackPlugin,
     record: int,
 ) -> None:
     # Given a record in another tenant with the same id and URI
-    await tenants.create_tenant("acme")
-    acme = await tenants.records_of("acme")
+    await storage.create_tenant("acme")
+    acme = await storage.records_of("acme")
     assert await save_record(acme, PAGE) == record
 
     # When each is rated, the default tenant's without naming it
@@ -267,7 +268,7 @@ async def test_feedback_stays_in_the_tenant_that_it_names(
 
     # Then each has its own score
     assert read_weight(acme, record).usage_score == 5.0
-    assert read_weight(storage, record).usage_score == 2.0
+    assert read_weight(records, record).usage_score == 2.0
 
     # And its own reasons
     for tenant_id, reason in (("acme", "in acme"), ("default", "in the default one")):
@@ -276,18 +277,18 @@ async def test_feedback_stays_in_the_tenant_that_it_names(
 
 
 async def test_a_record_of_another_tenant_cannot_be_rated(
-    tenants: SqliteStorage,
-    storage: StorageAdapter,
+    storage: SqliteStorage,
+    records: SqliteRecordStore,
     feedback: FeedbackPlugin,
     record: int,
 ) -> None:
     # Given a tenant that has no record
-    await tenants.create_tenant("acme")
+    await storage.create_tenant("acme")
 
     # When the default tenant's record is rated there, then that is refused
     with pytest.raises(ValueError, match="No weight entry"):
         await rate(feedback, record, 1, tenant_id="acme")
-    assert read_weight(storage, record).signal_count == 0
+    assert read_weight(records, record).signal_count == 0
 
     # And so is any feedback in a tenant that doesn't exist
     with pytest.raises(ValueError, match="missing"):

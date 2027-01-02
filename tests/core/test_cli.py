@@ -10,7 +10,7 @@ from command_line import run_command
 from files import write_file
 from stored import read_records
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage.sqlite.records import SqliteRecordStore
 from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
@@ -80,8 +80,8 @@ def test_the_database_is_in_the_home_folder_by_default(
 
 def test_a_folder_is_ingested_with_its_subfolders(
     tmp_path: Path,
-    tenants: SqliteStorage,
-    storage: StorageAdapter,
+    storage: SqliteStorage,
+    records: SqliteRecordStore,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """
@@ -93,10 +93,10 @@ def test_a_folder_is_ingested_with_its_subfolders(
     nested = write_file(tmp_path / "subfolder" / "nested.md", "Further down.")
 
     # When the folder is ingested
-    status = run_command("--db-path", tenants.folder, "ingest", str(tmp_path))
+    status = run_command("--db-path", storage.folder, "ingest", str(tmp_path))
 
     # Then both pages are stored under their own addresses
-    documents = read_records(storage, "markdown_source")
+    documents = read_records(records, "markdown_source")
     assert sorted(document.uri for document in documents) == sorted([top, nested])
 
     # And the command says so

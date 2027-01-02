@@ -29,35 +29,35 @@ from team_mind_mcp.storage.sqlite.store import SqliteStorage
 
 
 @pytest.fixture
-async def ranked_notes(tenants: SqliteStorage) -> SqliteStorage:
+async def ranked_notes(storage: SqliteStorage) -> SqliteStorage:
     """Four notes, ``note://1`` being the best by its score and for "question".
 
     "acme" has the first and the third, the default tenant the others, and "empty"
     has none.
     """
     for tenant_id in ("acme", "empty"):
-        await tenants.create_tenant(tenant_id)
+        await storage.create_tenant(tenant_id)
     question = embed_text("question")
     for rank in (3, 1, 4, 2):
         await save_record(
-            await tenants.records_of("acme" if rank % 2 else "default"),
+            await storage.records_of("acme" if rank % 2 else "default"),
             f"note://{rank}",
             {"color": "red" if rank == 3 else "blue", "rank": rank},
             near=[value + 0.01 * rank for value in question],
             record_type="early" if rank <= 2 else "late",
             starting_score=5.0 - rank,
         )
-    return tenants
+    return storage
 
 
 async def find_best(
-    tenants: SqliteStorage,
+    storage: SqliteStorage,
     *,
     tenant_ids: list[str] | None = None,
     limit: int = 10,
 ) -> list[tuple[str, str]]:
     """The tenant and URI of the records with the highest scores, best first."""
-    found = await search_tenants(tenants, None, limit=limit, tenant_ids=tenant_ids)
+    found = await search_tenants(storage, None, limit=limit, tenant_ids=tenant_ids)
     return [(record["tenant_id"], record["uri"]) for record in found]
 
 
@@ -136,10 +136,10 @@ def write_damaged_file(folder: Path) -> None:
 
 
 @pytest.fixture
-async def damaged(tenants: SqliteStorage) -> str:
+async def damaged(storage: SqliteStorage) -> str:
     """The id of a tenant whose data file is not a database."""
-    await tenants.create_tenant("damaged")
-    write_damaged_file(Path(tenants.folder, "tenants", "damaged"))
+    await storage.create_tenant("damaged")
+    write_damaged_file(Path(storage.folder, "tenants", "damaged"))
     return "damaged"
 
 
@@ -179,14 +179,14 @@ async def test_records_stay_usable_while_others_are_used(
 class SlowProcessor(StandInProcessor):
     """Stores a note, but only after others have searched and opened a tenant."""
 
-    def __init__(self, tenants: SqliteStorage) -> None:
+    def __init__(self, storage: SqliteStorage) -> None:
         super().__init__("slow", record_types=[open_record_type("note")])
-        self._tenants = tenants
+        self._storage = storage
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        await find_best(self._tenants)
-        await self._tenants.create_tenant("new")
-        await self._tenants.records_of("new")
+        await find_best(self._storage)
+        await self._storage.create_tenant("new")
+        await self._storage.records_of("new")
         await save_record(bundle.records, bundle.uris[0], plugin=self.name)
         return []
 
@@ -216,12 +216,12 @@ async def test_a_search_during_an_ingestion_does_not_break_it(
 # --- STORY-007: MCP Tools Across Tenants ---
 
 
-async def search(tenants: SqliteStorage, tool: str, **arguments: Any) -> list[int]:
+async def search(storage: SqliteStorage, tool: str, **arguments: Any) -> list[int]:
     """The numbers of the notes that a search tool finds, best first."""
     plugin = (
-        MarkdownPlugin(tenants)
+        MarkdownPlugin(storage)
         if tool == "semantic_search"
-        else DocumentRetrievalPlugin(tenants, PluginRegistry())
+        else DocumentRetrievalPlugin(storage, PluginRegistry())
     )
     found = await ask(plugin, tool, **arguments)
     return [int(record["uri"].removeprefix("note://")) for record in found]
@@ -297,16 +297,16 @@ async def test_a_result_shows_the_record_its_ranks_and_its_tenant(
 
 @pytest.mark.parametrize("how", [{"query": "question"}, {}])
 async def test_a_segment_is_shown_with_its_documents_id(
-    tenants: SqliteStorage, how: dict[str, str]
+    storage: SqliteStorage, how: dict[str, str]
 ) -> None:
     """SPEC-011 / STORY-004: A search gives the id of each segment's document"""
     # Given a document with a segment
-    storage = await tenants.records_of("default")
-    document = await save_parent(storage, "file:///page.md")
-    await save_record(storage, "file:///page.md#1", parent_id=document)
+    records = await storage.records_of("default")
+    document = await save_parent(records, "file:///page.md")
+    await save_record(records, "file:///page.md#1", parent_id=document)
 
     # When the tenants are searched, then the segment leads to its document
-    [segment] = await ask(MarkdownPlugin(tenants), "semantic_search", **how)
+    [segment] = await ask(MarkdownPlugin(storage), "semantic_search", **how)
     assert segment["parent_id"] == document
 
 
@@ -347,19 +347,19 @@ async def test_a_search_can_be_kept_to_a_record_type(
     [(1, [1, 2]), (1.0, [1, 2]), (True, [3]), (False, []), ("1", [4]), ("[1]", [])],
 )
 async def test_a_filter_tells_types_apart(
-    tenants: SqliteStorage,
-    storage: RecordStore,
+    storage: SqliteStorage,
+    records: RecordStore,
     how: dict[str, str],
     value: str | float,
     found: list[int],
 ) -> None:
     # Given notes with a field whose values look alike but differ in type
     for number, stored in enumerate([1, 1.0, True, "1", [1], 0], start=1):
-        await save_record(storage, f"note://{number}", {"value": stored})
+        await save_record(records, f"note://{number}", {"value": stored})
 
     # When a search asks for a value, then only the same type matches
     numbers = await search(
-        tenants, "semantic_search", **how, metadata_filters={"value": value}
+        storage, "semantic_search", **how, metadata_filters={"value": value}
     )
     assert sorted(numbers) == found
 
