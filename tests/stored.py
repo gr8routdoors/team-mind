@@ -1,6 +1,7 @@
 """Saves, rates and finds records for a test, in whichever store it is given."""
 
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 from math import hypot, sqrt
 from typing import Any
 
@@ -129,6 +130,12 @@ async def hide(records: RecordStore, record_id: int) -> RecordScore:
 async def show(records: RecordStore, record_id: int) -> RecordScore:
     """Show a hidden record again, and return what its score is by now."""
     return await records.add_feedback(record_id, Feedback(signal=0, hidden=False))
+
+
+def is_just_now(moment: str) -> bool:
+    """Whether a stored time is that of this test, give or take a few minutes."""
+    then = datetime.fromisoformat(moment).replace(tzinfo=UTC)
+    return abs(datetime.now(UTC) - then) < timedelta(minutes=5)
 
 
 # --- Searching ---

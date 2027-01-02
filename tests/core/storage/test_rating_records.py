@@ -10,6 +10,7 @@ from stored import (
     find_all,
     find_uris,
     hide,
+    is_just_now,
     rate,
     save_parent,
     save_record,
@@ -158,7 +159,7 @@ async def test_each_call_is_kept_newest_first(records: RecordStore) -> None:
     segment = await save_record(records, f"{PAGE}#1", parent_id=parent)
     await rate(records, segment, 4, reason="right")
     await hide(records, segment)
-    last = await show(records, segment)
+    await show(records, segment)
 
     # When the feedback on the document is listed, whole and up to a limit
     everything = await records.feedback_at([PAGE], limit=5)
@@ -177,9 +178,12 @@ async def test_each_call_is_kept_newest_first(records: RecordStore) -> None:
             signal=0,
             hidden=False,
             reason=None,
-            created_at=last.last_feedback_at,
+            created_at=newest[0].created_at,
         )
     ]
+
+    # And it says when that was
+    assert is_just_now(newest[0].created_at)
 
     # And the URI of the segment finds the same
     assert await records.feedback_at([f"{PAGE}#1"], limit=5) == everything

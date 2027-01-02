@@ -10,6 +10,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -84,7 +85,9 @@ def other_program(records: SqliteRecordStore) -> Iterator[sqlite3.Connection]:
 
 
 def test_without_the_vector_extension_nothing_is_opened(
-    monkeypatch: pytest.MonkeyPatch, connections: list[sqlite3.Connection]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    connections: list[sqlite3.Connection],
 ) -> None:
     """AC-002: Vector Extension Required"""
 
@@ -93,7 +96,7 @@ def test_without_the_vector_extension_nothing_is_opened(
         raise ImportError("no such module")
 
     monkeypatch.setattr("sqlite_vec.load", fail)
-    file = DataFile(":memory:")
+    file = DataFile(str(tmp_path / "team-mind.db"))
 
     # When a file is opened, then the error names what is missing
     with pytest.raises(RuntimeError, match="failed to load sqlite-vec: no such module"):
@@ -111,10 +114,11 @@ def test_without_the_vector_extension_nothing_is_opened(
 
 
 def test_an_open_file_waits_ten_seconds_for_its_turn_to_write(
+    tmp_path: Path,
     connections: list[sqlite3.Connection],
 ) -> None:
     # Given an open file
-    with closing(DataFile(":memory:")) as file:
+    with closing(DataFile(str(tmp_path / "team-mind.db"))) as file:
         file.open()
         [connection] = connections
 
@@ -263,7 +267,7 @@ async def test_a_source_that_is_stored_halfway_keeps_its_old_version(
     await save_record(records, "file:///page.md#1", parent_id=parent)
     before = read_records(records)
 
-    # When storing a new version stops once its old one and its document are written
+    # When storing a new version stops, with the old one gone and its document written
     def stop(*_: object) -> None:
         raise stopped
 

@@ -38,8 +38,9 @@ class RecordStore(ABC):
     """The records of one tenant.
 
     Each call is awaited, and may let other work run. Any of them raises a
-    :class:`StorageError` if the database fails, and then has changed nothing. So does
-    a write whose metadata isn't JSON, with a :class:`TypeError`.
+    :class:`StorageError` if the database fails, and then has changed nothing. A write
+    whose metadata holds something that JSON has no form for, such as a set, raises a
+    :class:`TypeError` and changes nothing either.
     """
 
     # --- Saving and deleting ---
@@ -265,6 +266,8 @@ class Storage(ABC):
     @abstractmethod
     async def records_of(self, tenant_id: str) -> RecordStore:
         """The records of a tenant, which can be used until the store is closed.
+
+        After that, they raise a :class:`RuntimeError` too.
 
         Raises:
             TenantNotFoundError: There is no such tenant.

@@ -235,7 +235,7 @@ async def test_a_deleted_document_leaves_no_row(records: SqliteRecordStore) -> N
     assert count_parts(records) == count_parts(records, other) == WHOLE_RECORD
 
 
-async def test_a_segment_takes_over_the_row_of_the_feedback(
+async def test_a_segment_takes_over_all_of_the_feedback(
     records: SqliteRecordStore,
 ) -> None:
     # Given a document with a segment that is rated and hidden
@@ -258,7 +258,7 @@ async def test_a_segment_takes_over_the_row_of_the_feedback(
         replacing=stored.revision,
     )
 
-    # Then it has all of it, with the time of the last feedback, and is as old as it is
+    # Then it has all of it, with the time of the last feedback, and its own age
     [new] = saved.segment_ids
     weight = read_weight(records, new)
     assert weight == replace(given, created_at=weight.created_at)

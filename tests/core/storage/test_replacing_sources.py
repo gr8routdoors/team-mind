@@ -33,7 +33,10 @@ SOURCE = RecordKey("file:///a", "notes", "document")
 
 
 def draft(
-    *texts: str, key: RecordKey = SOURCE, takes_over: dict[str, int] | None = None
+    *texts: str,
+    key: RecordKey = SOURCE,
+    takes_over: dict[str, int] | None = None,
+    starting_score: float = 0.5,
 ) -> SourceDraft:
     """A source with a segment for each text. ``takes_over`` has old ids by text."""
     old_ids = takes_over or {}
@@ -48,7 +51,7 @@ def draft(
                     metadata={"text": text},
                     content_hash=text,
                     vector=ANY_VECTOR,
-                    starting_score=0.5,
+                    starting_score=starting_score,
                     half_life_days=30,
                 ),
                 takes_over=old_ids.get(text),
@@ -238,12 +241,17 @@ async def test_a_segment_takes_over_the_feedback_on_the_old_one(
     given = await hide(records, rated)
 
     # When a new version takes that segment over under another name
-    source = draft("new", "one", takes_over={"new": rated, "one": old.segment_ids[0]})
+    source = draft(
+        "new",
+        "one",
+        takes_over={"new": rated, "one": old.segment_ids[0]},
+        starting_score=2.0,
+    )
     new, unrated = (await store_source(records, source)).segment_ids
 
-    # Then the new segment is hidden, and the one that nobody rated isn't
+    # Then the new segment is hidden, and the one that nobody rated has its own score
     [document] = await records.documents_at(SOURCE.uri)
-    assert [(each.id, each.score) for each in document.segments] == [(unrated, 0.5)]
+    assert [(each.id, each.score) for each in document.segments] == [(unrated, 2.0)]
 
     # And it has the log of the old one
     entries = await records.feedback_at([SOURCE.uri], limit=5)

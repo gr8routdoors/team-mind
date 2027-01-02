@@ -5,12 +5,12 @@ SPEC-006 / STORY-003: Plugin State Persistence
 SPEC-010 / STORY-001, STORY-002: Tenants and Plugins in One Storage
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from stored import find_uris, save_record
+from stored import find_uris, is_just_now, save_record
 from stores import StoreUnderTest
 
 from team_mind_mcp.storage import (
@@ -23,6 +23,16 @@ from team_mind_mcp.storage import (
 MY_PLUGIN = PluginRecord(
     name="my_plugin", plugin_type="tool_provider", module_path="my_module.MyPlugin"
 )
+
+CALLS: dict[str, Callable[[Storage], Awaitable[object]]] = {
+    "list tenants": lambda storage: storage.list_tenants(),
+    "add a tenant": lambda storage: storage.create_tenant("acme"),
+    "get records": lambda storage: storage.records_of("default"),
+    "list plugins": lambda storage: storage.enabled_plugins(),
+    "save a plugin": lambda storage: storage.save_plugin(MY_PLUGIN),
+    "look up a plugin": lambda storage: storage.has_plugin("notes"),
+    "remove a plugin": lambda storage: storage.disable_plugin("notes"),
+}
 
 
 # --- Opening and closing ---
@@ -60,21 +70,40 @@ async def test_tenants_and_plugins_are_still_there_after_a_restart(
     assert [len(part) for part in after] == [2, 1]
 
 
-async def test_a_store_has_to_be_open(store: StoreUnderTest) -> None:
+@pytest.mark.parametrize("use", CALLS.values(), ids=CALLS)
+async def test_a_store_has_to_be_open(
+    store: StoreUnderTest, use: Callable[[Storage], Awaitable[object]]
+) -> None:
     """SPEC-010 / STORY-001 / AC-1, AC-8: It Works from open() to close()"""
     # Given a store that isn't open yet
     storage = store.connect()
     with pytest.raises(RuntimeError):
-        await storage.list_tenants()
+        await use(storage)
 
     # When it is opened, then it can be used
     await storage.open()
-    assert len(await storage.list_tenants()) == 1
+    await use(storage)
 
     # And when it is closed, then it can't be any more
     await storage.close()
     with pytest.raises(RuntimeError):
-        await storage.list_tenants()
+        await use(storage)
+
+
+async def test_records_can_only_be_used_while_their_store_is_open(
+    store: StoreUnderTest,
+) -> None:
+    # Given the records of a tenant
+    storage = store.connect()
+    await storage.open()
+    records = await storage.records_of("default")
+
+    # When their store is closed, then they can't be read or saved any more
+    await storage.close()
+    with pytest.raises(RuntimeError):
+        await records.documents_at("note://1")
+    with pytest.raises(RuntimeError):
+        await save_record(records)
 
 
 async def test_two_programs_see_the_same(
@@ -117,9 +146,7 @@ async def test_a_tenant_is_listed_with_its_metadata_and_age(
         "acme": {"region": "us-east"},
         "bob": None,
     }
-    for tenant in listed:
-        created = datetime.fromisoformat(tenant.created_at).replace(tzinfo=UTC)
-        assert abs(datetime.now(UTC) - created) < timedelta(minutes=5)
+    assert all(is_just_now(tenant.created_at) for tenant in listed)
 
 
 async def test_creating_a_tenant_again_changes_nothing(storage: Storage) -> None:

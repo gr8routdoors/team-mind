@@ -289,6 +289,22 @@ async def test_a_record_that_is_saved_again_is_found_by_its_new_vector(
     assert await find_uris(records, near=search) == ["staying"]
 
 
+async def test_a_record_stays_as_it_was_if_the_new_one_cannot_be_stored(
+    records: RecordStore,
+) -> None:
+    # Given a record
+    await save_record(records, metadata={"version": 1})
+    before = await records.documents_at("note://1")
+
+    # When it is saved again with something that isn't JSON, then that fails
+    with pytest.raises(TypeError):
+        await save_record(records, metadata={"version": {2}})
+
+    # And it is as it was
+    assert await records.documents_at("note://1") == before
+    assert await find_uris(records) == ["note://1"]
+
+
 async def test_the_last_version_says_which_one_it_is(records: RecordStore) -> None:
     # Given a stored version, next to one of another plugin
     await save_record(records, content_hash="h1", plugin_version="1.0.0")
