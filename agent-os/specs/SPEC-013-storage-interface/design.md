@@ -259,7 +259,7 @@ class Storage(ABC):
 
 - **Steps are whole.** A call that fails has changed nothing.
 - **Steps don't wait for the plugin.** No lock is held between two calls.
-- **Calls are awaited, and may let other work run.** SQLite's don't: each one blocks for a moment, as today. Only `replace_source` pauses after its step, so that other programs can write. That is `let_others_write` today, which plugins have to call themselves.
+- **Calls are awaited, and may let other work run.** SQLite's don't: each one blocks for a moment, as today. Only `replace_source` pauses after its step, so that other programs can write. Plugins no longer have to see to that.
 - **Ids are whole numbers,** unique within a tenant, and never used again. Nothing is promised about their order, and a replaced source gets new ones, as today.
 - **Order is promised where it matters:** segments as in the source, documents under a URI oldest first, feedback newest first.
 - **A record may be up to 10 MB** in every store. Above that a store may raise `RecordTooLargeError`, which is reported for that item alone. SQLite takes more, and goes on doing so.
@@ -345,4 +345,4 @@ Before `store_sources`, the same plugin had to compare hashes, open a transactio
 
 The stories go in order, and after each pull request the server works as before. None of them changes behavior. Tests move to the interface together with the calls that they cover.
 
-The tests for storage today (`test_saving_records`, `test_searching_records`, `test_get_document_with_segments`, `test_storage_transactions`) become the shared ones, run on whichever store a fixture provides. The checks that look at tables and files stay with SQLite.
+The tests for storage today (`test_saving_records`, `test_replacing_sources`, `test_searching_records`, `test_get_document_with_segments`) become the shared ones, run on whichever store a fixture provides. The checks that look at tables and files stay with SQLite.

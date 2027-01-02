@@ -13,9 +13,10 @@ from contextlib import closing
 from typing import Any
 
 import pytest
-from stored import NOTHING, count_parts, keep_text, read_records, run_sql, save_record
+from stored import find_uris, keep_text, read_records, run_sql, save_record
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import RecordKey, StorageAdapter
+from team_mind_mcp.storage.sqlite.data_file import DataFile
 
 
 @pytest.fixture
@@ -38,6 +39,25 @@ def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "team_mind_mcp.storage.sqlite.setup._SECONDS_TO_WAIT_FOR_LOCK", 0
     )
+
+
+@pytest.fixture
+def file(storage: StorageAdapter) -> Iterator[DataFile]:
+    """The file of the storage, opened once more to write to it in steps."""
+    with closing(DataFile(storage.db_path)) as file:
+        file.open()
+        yield file
+
+
+def add(file: DataFile, uri: str, text: str = "") -> None:
+    """Add a record with no more than it needs."""
+    add_document = "INSERT INTO documents (uri, metadata) VALUES (?, json_array(?))"
+    file.connection.execute(add_document, (uri, text))
+
+
+def uris_seen_by(program: sqlite3.Connection) -> list[str]:
+    """The URIs of the records that another program finds."""
+    return [uri for (uri,) in program.execute("SELECT uri FROM documents ORDER BY id")]
 
 
 @pytest.fixture
@@ -93,31 +113,30 @@ def test_a_storage_waits_ten_seconds_for_its_turn_to_write(
     assert milliseconds == 10_000
 
 
-def test_other_writers_wait_from_the_start_of_a_block(
-    storage: StorageAdapter, other_program: sqlite3.Connection
+def test_other_writers_wait_from_the_start_of_a_step(
+    file: DataFile, other_program: sqlite3.Connection
 ) -> None:
-    # Given a block that has written nothing yet
+    # Given a step that has written nothing yet
     # When another program wants to write, then it is not its turn
-    with (
-        storage.transaction(),
-        pytest.raises(sqlite3.OperationalError, match="locked"),
-    ):
+    with file.transaction(), pytest.raises(sqlite3.OperationalError, match="locked"):
         other_program.execute("BEGIN IMMEDIATE")
 
-    # And after the block it is
+    # And after the step it is
     other_program.execute("BEGIN IMMEDIATE")
 
 
-async def test_others_can_read_during_a_large_block(
-    storage: StorageAdapter, other_program: sqlite3.Connection
+def test_others_can_read_during_a_large_step(
+    file: DataFile, other_program: sqlite3.Connection
 ) -> None:
-    # Given a block that writes more than SQLite keeps in memory by itself
-    with storage.transaction():
-        await save_record(storage, metadata={"text": "x" * 5_000_000})
+    # Given a step that writes more than SQLite keeps in memory by itself
+    with file.transaction():
+        add(file, "note://1", "x" * 5_000_000)
 
         # When another program reads, then it sees what was there before
-        [[count]] = other_program.execute("SELECT COUNT(*) FROM documents")
-        assert count == 0
+        assert uris_seen_by(other_program) == []
+
+    # And after the step it sees what is new
+    assert uris_seen_by(other_program) == ["note://1"]
 
 
 @pytest.mark.usefixtures("no_waiting")
@@ -148,13 +167,78 @@ async def test_a_database_opens_while_another_program_writes(
         assert await opened.has_outdated_vectors() is False
 
 
+# --- Writing in steps ---
+
+
+def test_a_step_that_fails_leaves_nothing(
+    file: DataFile, other_program: sqlite3.Connection
+) -> None:
+    # Given a step that changes something and then fails
+    with file.transaction():
+        add(file, "note://old")
+
+    def replace_and_fail() -> None:
+        with file.transaction():
+            file.connection.execute("DELETE FROM documents")
+            add(file, "note://new")
+            raise RuntimeError("stopped")
+
+    # When it runs, and another one after it
+    with pytest.raises(RuntimeError, match="stopped"):
+        replace_and_fail()
+    with file.transaction():
+        add(file, "note://later")
+
+    # Then only what the other one wrote is new
+    assert uris_seen_by(other_program) == ["note://old", "note://later"]
+
+
+async def test_a_deletion_that_fails_halfway_deletes_nothing(
+    storage: StorageAdapter,
+) -> None:
+    # Given a record that can't be deleted, which is found out after its vector
+    await save_record(storage)
+    run_sql(
+        storage,
+        "CREATE TRIGGER full_disk BEFORE DELETE ON documents "
+        "BEGIN SELECT RAISE(FAIL, 'disk is full'); END",
+    )
+
+    # When it is to be deleted, then that fails
+    with pytest.raises(sqlite3.Error, match="disk is full"):
+        await storage.delete(RecordKey("note://1", "notes", "note"))
+
+    # And it is still there, with its vector
+    assert await find_uris(storage) == ["note://1"]
+
+
+async def test_the_storage_goes_on_after_sqlite_undid_a_step_by_itself(
+    storage: StorageAdapter,
+) -> None:
+    # Given a disk that is full once a certain record is saved
+    run_sql(
+        storage,
+        "CREATE TRIGGER full_disk AFTER INSERT ON documents "
+        "WHEN NEW.uri = 'note://too-large' "
+        "BEGIN SELECT RAISE(ROLLBACK, 'disk is full'); END",
+    )
+
+    # When that record is saved, then the error tells of it
+    with pytest.raises(sqlite3.Error, match="disk is full"):
+        await save_record(storage, "note://too-large")
+
+    # And another record is stored as usual
+    await save_record(storage, "note://later")
+    assert [record.uri for record in read_records(storage)] == ["note://later"]
+
+
 # --- Giving other programs a turn ---
 
 
-async def write_slowly(storage: StorageAdapter, uri: str) -> None:
-    """Save a record in a block that takes long enough to owe others a pause."""
-    with storage.transaction():
-        await save_record(storage, uri)
+def write_slowly(file: DataFile, uri: str) -> None:
+    """Add a record in a step that takes long enough to owe others a pause."""
+    with file.transaction():
+        add(file, uri)
         work_hard()
 
 
@@ -164,86 +248,37 @@ def work_hard() -> None:
 
 
 async def test_another_program_can_write_during_a_large_batch(
-    storage: StorageAdapter,
+    storage: StorageAdapter, file: DataFile
 ) -> None:
     await save_record(storage, "note://old")
     with ThreadPoolExecutor() as elsewhere:
         # Given another program that wants to write while a batch goes on
-        with storage.transaction():
+        with file.transaction():
             change = "UPDATE documents SET plugin = 'other' WHERE uri = 'note://old'"
             writing = elsewhere.submit(run_sql, storage, change)
-            await write_slowly(storage, "note://new")
+            add(file, "note://new")
+            work_hard()
             assert not writing.done()
 
         # When the batch goes on without an end
         for number in range(4):
-            await storage.let_others_write()
-            await write_slowly(storage, f"note://{number}")
+            await file.let_others_write()
+            write_slowly(file, f"note://{number}")
 
         # Then the other program got its turn before the batch was done
         assert writing.done()
     assert read_records(storage)[0].plugin == "other"
 
 
-async def test_a_batch_that_writes_little_is_not_slowed_down(
-    storage: StorageAdapter,
-) -> None:
+async def test_a_batch_that_writes_little_is_not_slowed_down(file: DataFile) -> None:
     # Given a batch of small sources, just after a pause
-    await write_slowly(storage, "note://1")
-    await storage.let_others_write()
+    write_slowly(file, "note://1")
+    await file.let_others_write()
     started = time.monotonic()
 
     # When each gives others a turn
     for _ in range(100):
-        await storage.let_others_write()
+        await file.let_others_write()
 
     # Then that takes no time to speak of
     assert time.monotonic() - started < 0.1
-
-
-# --- Errors after which SQLite itself undoes everything ---
-
-
-@pytest.fixture
-def full_disk(storage: StorageAdapter) -> None:
-    """Make SQLite undo the whole transaction that saves ``note://too-large``."""
-    run_sql(
-        storage,
-        "CREATE TRIGGER full_disk AFTER INSERT ON documents "
-        "WHEN NEW.uri = 'note://too-large' "
-        "BEGIN SELECT RAISE(ROLLBACK, 'disk is full'); END",
-    )
-
-
-@pytest.mark.usefixtures("full_disk")
-@pytest.mark.parametrize("goes_on", [True, False], ids=["writes more", "just ends"])
-async def test_a_block_that_sqlite_undid_cannot_go_on(
-    storage: StorageAdapter, *, goes_on: bool
-) -> None:
-    # Given a block that overlooks an error after which SQLite undid all of it,
-    # and then writes more, or ends as if all was well
-    async def overlook_an_error() -> None:
-        with storage.transaction():
-            await save_record(storage, "note://1")
-            with pytest.raises(sqlite3.Error, match="disk is full"):
-                await save_record(storage, "note://too-large")
-            if goes_on:
-                await save_record(storage, "note://2")
-
-    # When it runs, then it fails, and nothing of it is stored
-    with pytest.raises(sqlite3.OperationalError, match="undid this whole step"):
-        await overlook_an_error()
-    assert count_parts(storage) == NOTHING
-
-
-@pytest.mark.usefixtures("full_disk")
-async def test_an_error_survives_when_sqlite_undoes_everything(
-    storage: StorageAdapter,
-) -> None:
-    # Given a block that fails with an error after which SQLite undid all of it
-    with pytest.raises(sqlite3.Error, match="disk is full"), storage.transaction():
-        await save_record(storage, "note://too-large")
-
-    # When another record is saved, then it is stored as usual
-    await save_record(storage, "note://later")
-    assert [record.uri for record in read_records(storage)] == ["note://later"]

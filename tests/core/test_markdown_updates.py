@@ -30,6 +30,7 @@ from team_mind_mcp.storage import (
     StorageAdapter,
 )
 from team_mind_mcp.storage.sqlite import writes
+from team_mind_mcp.storage.sqlite.data_file import DataFile
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 NOTE = "note://1"
@@ -301,13 +302,13 @@ async def test_a_text_sent_in_during_a_batch_is_kept(
 ) -> None:
     # Given a batch that lets another program write after each source
     uri = page.as_uri()
-    let_others_write = storage.let_others_write
+    let_others_write = DataFile.let_others_write
 
-    async def send_newer_text() -> None:
-        monkeypatch.setattr(storage, "let_others_write", let_others_write)
+    async def send_newer_text(_: DataFile) -> None:
+        monkeypatch.setattr(DataFile, "let_others_write", let_others_write)
         await ingest(other_program, sent={uri: "Newer."})
 
-    monkeypatch.setattr(storage, "let_others_write", send_newer_text)
+    monkeypatch.setattr(DataFile, "let_others_write", send_newer_text)
 
     # When that program sends in a text for a source that is already stored
     await ingest(pipeline, sent={uri: sent})
