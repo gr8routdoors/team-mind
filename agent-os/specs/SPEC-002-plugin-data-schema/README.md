@@ -1,5 +1,7 @@
 # SPEC-002: Plugin Data Schema & Record Type System
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 The Plugin Data Schema spec introduces a formal **record type** system (renamed from doctype in SPEC-009) that lets plugins declare the types of documents they produce, complete with schemas. This enables cross-plugin data discovery and querying while maintaining strict plugin ownership of data. Record types are plugin-scoped (namespaced as `plugin_name:record_type_name`) to prevent collisions at scale.

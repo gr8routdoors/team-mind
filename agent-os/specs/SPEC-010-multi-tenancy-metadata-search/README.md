@@ -1,5 +1,7 @@
 # SPEC-010: Multi-Tenancy & Metadata Search
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Introduces required multi-tenancy via per-tenant SQLite database sharding and metadata search as a query-time filtering mechanism on the existing JSON metadata column. Each tenant gets its own database file; a global `system.sqlite` holds the plugin registry and tenant directory. The `semantic_search` and `retrieve_documents` tools combine vector similarity, metadata filtering, tenant scoping, and weight ranking. Cross-tenant queries use scatter-gather across shards.

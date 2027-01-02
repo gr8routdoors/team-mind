@@ -389,6 +389,41 @@ The `documents` table is shared, but your data is yours:
 - **File URIs reach your processor percent-escaped**, as `Path.as_uri()` writes them (`file:///my%20notes.md`), also when they come with inline content. A caller may leave spaces and accents as they are, but has to write a `#`, `?` or `%` in a name as `%23`, `%3F` or `%25`. To open a file URI, use `path_from_uri` from `team_mind_mcp.file_uris`, not the text after `file://`.
 - **A file has one address, whichever path leads to it.** `..` and linked folders are resolved first, also for `submit_structured`, whose reply still names the address as the caller wrote it. A link to a file is a document of its own, because its name tells how to read it. Only the `ingest` command, when it is given a link whose name has no known extension (`latest`), stores the file that the link leads to. If a linked folder is pointed elsewhere (`current` from `v1` to `v2`), its files get new addresses, and the documents under the old ones stay.
 
+### What a `RecordStore` does
+
+`bundle.records` and `records_of(tenant_id)` both give you a `RecordStore`. It is an interface ([ADR-012](ADRs/ADR-012-storage-interface.md)), so your plugin works the same whichever database is behind it. Today that is SQLite. Every method is described in `team_mind_mcp/storage/interface.py`. These are the ones that plugins need:
+
+| To do this | Use |
+|---|---|
+| Store a record | `write_record`, which checks it and then calls `save` |
+| Store a source with its segments | `store_sources`, which calls `find_source` and `replace_source` |
+| Delete a record, or a document with its segments | `delete(key)` |
+| Read the whole documents under a URI | `documents_at(uri)` |
+| Search by meaning | `find_by_meaning`, which ranks what `find_nearest` finds |
+| Find the best rated | `find_best_rated(limit=..., filters=...)` |
+| Rate a record, hide it or show it again | `add_feedback(record_id, Feedback(...))` |
+| Read the ratings with their reasons | `feedback_at(uris, limit=...)` |
+
+**What holds for every call:**
+
+- **You `await` it,** and other work may go on meanwhile. So two calls are never one step. If something has to happen as a whole, it is one call, such as `replace_source`.
+- **It happens completely or not at all.** A call that raises an error has changed nothing.
+- **What you save comes back the same,** including the order of the fields. A record may be up to 10 MB in every store. Beyond that, a store may refuse it. If a text was sent in for the record, the metadata that a search returns can also have that, under `_sent_text`. Leave it out when you save the metadata again.
+- **An id is a whole number,** unique within its tenant and never used again. It says nothing about the order. A source that is replaced gets new ids.
+- **What was hidden, deleted or replaced never turns up in a search again.** What was just saved may take a moment to turn up in some databases, though not in SQLite. If your code saves and then searches for it, call `await records.wait_until_findable()` in between.
+
+**The errors** are the same for every store. All of them are in `team_mind_mcp.storage`:
+
+| Error | When |
+|---|---|
+| `TenantNotFoundError`, `InvalidTenantIdError` | `records_of` was asked for a tenant that doesn't exist, or for an id that no tenant can have. Both are a `ValueError` too. |
+| `RecordNotFoundError` | There is no record with the id, or no document with the `parent_id`. A document that only holds its segments can't be rated, so that raises it too. It is a `ValueError`. |
+| `SourceChangedError` | Another program stored the source since `find_source` looked. `store_sources` deals with that for you. |
+| `RecordTooLargeError` | The record is larger than the store takes. It is a `StorageError` too. |
+| `StorageError` | The database failed. Its own error is the `__cause__`. |
+
+A call that is used wrongly raises a plain Python error: a `ValueError` for a metadata filter with a name that isn't allowed, or for a limit over 4,096 in `find_by_meaning`, a `TypeError` if the metadata holds something that JSON has no form for, such as a set, and a `RuntimeError` once the storage is closed.
+
 ## Querying Data (Yours or Other Plugins')
 
 ```python
@@ -1286,7 +1321,7 @@ def parse_notebook(uri: str, text: str) -> ParsedSource:
 sequenceDiagram
     participant Plugin
     participant Sources as store_sources
-    participant DB as Per-Tenant SQLite
+    participant DB as RecordStore
 
     Plugin->>Sources: bundle, read, parse
     loop For each URI
@@ -1411,4 +1446,6 @@ This makes the knowledge base self-describing. An AI agent can ask "what data ex
 | [SPEC-010: Multi-Tenancy & Metadata Search](../../specs/SPEC-010-multi-tenancy-metadata-search/design.md) | Implementation details: per-tenant lifecycle, ingestion routing, metadata filters |
 | [ADR-011: Structured Ingestion Contracts](ADRs/ADR-011-structured-ingestion-contracts.md) | JSON Schema IDL, canonical `write_record`, mandatory schemas, `submit_structured`, `metadata` 1:1, raw content by value |
 | [SPEC-012: Structured Ingestion Contracts](../../specs/SPEC-012-structured-ingestion-contracts/design.md) | Validated push endpoint, `write_record` toolkit, `submittable`/`embed_source`, batch semantics, MarkdownPlugin compliance |
+| [ADR-012: Storage Interface](ADRs/ADR-012-storage-interface.md) | Why plugins store and search through an interface, and what every store promises |
+| [SPEC-013: Storage Interface](../../specs/SPEC-013-storage-interface/design.md) | Each call in detail, `store_sources`, and what the calls of earlier versions became |
 | [System Overview](system-overview.md) | High-level architecture and design philosophy, including tenant sharding diagrams |

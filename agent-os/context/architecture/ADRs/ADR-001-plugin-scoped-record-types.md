@@ -6,6 +6,8 @@
 **Spec:** SPEC-002 (Plugin Data Schema & Record Type System)
 **See also:** [Plugin Developer Guide](../plugin-developer-guide.md) — practical guide for building plugins
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../../../specs/SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Context
 
 Team Mind's plugin architecture (SPEC-001) established a system where plugins can ingest documents and expose MCP tools. However, the data model has no formal concept of document types. All documents go into a single `documents` table with a freeform `metadata` JSON blob — the only type signal is an ad-hoc `"plugin"` key buried in that JSON.

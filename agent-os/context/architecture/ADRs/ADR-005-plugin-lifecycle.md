@@ -5,6 +5,8 @@
 **Spec:** SPEC-006 (Plugin Lifecycle Management)
 **See also:** [ADR-002: Plugin Architecture](ADR-002-plugin-architecture.md), [Plugin Developer Guide](../plugin-developer-guide.md)
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../../../specs/SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Context
 
 Team Mind's plugin system currently requires all plugins to be hardcoded in `cli.py` and registered at startup. There is no way to add, remove, or reconfigure plugins without restarting the server. Observers receive every ingestion event regardless of relevance. Nothing about the plugin roster or subscription preferences survives a restart.

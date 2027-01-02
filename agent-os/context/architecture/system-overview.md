@@ -133,6 +133,22 @@ graph LR
 
 `IngestionPipeline` creates a tenant that isn't registered when something is ingested for it.
 
+**What every store promises,** so that one can take the place of another:
+- Every call is awaited, and happens completely or not at all. No lock is held between two calls.
+- What was saved comes back the same, up to 10 MB for each record.
+- What was hidden, deleted or replaced never turns up in a search again. A new record may take a moment to turn up, and `wait_until_findable` waits for that. SQLite finds it at once.
+- Ids are whole numbers, unique within a tenant and never used again. Their order means nothing.
+- Errors are Team Mind's own (`storage/errors.py` and `tenant_ids.py`). A `StorageError` has that of the database as its cause.
+
+**To add a store,** write a package next to `storage/sqlite/` that implements `Storage` and `RecordStore`, and name its class in `cli.py`. Then add a `StoreUnderTest` for it to `STORES` in `tests/stores.py`, and all of the tests in `tests/core/storage/` run on it too. `tests/core/test_store_boundary.py` makes sure that only the SQLite store, its tests and two helpers import `sqlite3`, and that in the source only `cli.py` names the store.
+
+### Writing
+
+- `save(record)` stores one record, in place of the one with its URI, plugin and record type. `write_record` ends in it.
+- `find_source(key)` tells what is stored of a source, with a `Revision`. `replace_source(source, replacing=revision)` puts a new version in its place, with its segments, in one step, and hands on the feedback. If the source has changed since, it raises `SourceChangedError`. `store_sources` looks up, compares, reads, embeds and tries again around these two.
+- `delete(key)` deletes what is stored under a key, with its segments.
+- A text that was sent in goes along with these calls, as a `SentText`. `sent_texts.py` decides when, through the `bundle.records` that the pipeline gives to a plugin for one ingest.
+
 ### Searching
 
 `search.py` holds what Team Mind does with a search, whatever store the records are in:
@@ -240,3 +256,4 @@ Deleting a parent (`delete`, given its URI, plugin and record type) also deletes
 4. **Tenant Sharding at File Level (SPEC-010):** Each tenant gets its own SQLite file. KNN vector search operates on exactly the right dataset by construction — no post-filter selectivity problem. `Storage` gives out the records of one tenant at a time. Processors get a single `RecordStore` and don't deal with tenancy; plugins whose tools read storage get the `Storage`. See [ADR-010](ADRs/ADR-010-tenant-sharding.md).
 5. **Document Segments (SPEC-011):** The micro-document pattern (one row per ratable knowledge atom) is formalized with an explicit `parent_id` column. Parents provide grouping context and aggregate scoring; segments are the searchable, independently-weighted units. Backward compatible — existing plugins are unaffected. See [ADR-009](ADRs/ADR-009-document-segments.md).
 6. **Structured Ingestion Contracts (SPEC-012):** A validated external push endpoint (`submit_structured`) plus the platform's first schema enforcement. JSON Schema is the IDL (chosen over Protobuf/Pydantic for MongoDB `$jsonSchema` portability), record writes go through one canonical, self-validating `write_record`, and every record type must declare a mandatory schema describing its `metadata` payload 1:1. Raw content may also be supplied by value; a framework-owned decoder was rejected (no universal IR). See [ADR-011](ADRs/ADR-011-structured-ingestion-contracts.md).
+7. **Storage Interface (SPEC-013):** Team Mind and its plugins store and find records through `Storage` and `RecordStore`, which speak of records and sources, not of SQL. Each call is a whole step, so there are no transactions to hold open. The store finds the nearest records, and Team Mind ranks them. SQLite is the first store behind the interface. Postgres takes its place next, and MongoDB could follow. See [ADR-012](ADRs/ADR-012-storage-interface.md).

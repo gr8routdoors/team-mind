@@ -1,8 +1,8 @@
 # Product Roadmap
 
-**Build order from here:** (1) [Fix Outstanding Issues](#1-fix-outstanding-issues), which is done, (2) [Python Quality and Storage Interface](#2-python-quality-and-storage-interface), (3) [Postgres](#3-postgres), (4) [Keyword and Sound Search](#4-keyword-and-sound-search), (5) [Review Queue](#5-review-queue), (6) [Curator](#6-curator). Details are under Phase 3.
+**Build order from here:** (1) [Fix Outstanding Issues](#1-fix-outstanding-issues) and (2) [Python Quality and Storage Interface](#2-python-quality-and-storage-interface), which are done, (3) [Postgres](#3-postgres), (4) [Keyword and Sound Search](#4-keyword-and-sound-search), (5) [Review Queue](#5-review-queue), (6) [Curator](#6-curator). Details are under Phase 3.
 
-**The database:** Postgres is the one database for now, and it replaces SQLite. The storage layer is designed so that a store can be extended or swapped, with both Postgres and MongoDB in mind, so that adding MongoDB later is a fairly light job.
+**The database:** Postgres is the one database for now, and it replaces SQLite. The storage interface is made so that a store can be extended or swapped, with both Postgres and MongoDB in mind, so that adding MongoDB later is a fairly light job.
 
 **How the work is done:** a pull request either changes behavior or restructures code, never both. Each one is small enough to undo by itself, and `main` keeps working throughout. The tests run on every pull request.
 
@@ -57,21 +57,21 @@
 
 ### 2. Python Quality and Storage Interface
 
-*(IN PROGRESS)* Port the quality setup from the ideator repo, and use it to leave a clear, well-written codebase, not only one that passes the checks. Turn the storage code into an interface that the rest of Team Mind works through, so that Postgres can replace SQLite behind it. **Nothing here changes what a person or an MCP client sees,** and SQLite stays underneath until the next milestone. The calls that plugins make to storage do change, and no published plugin depends on them.
+*(DONE)* Port the quality setup from the ideator repo, and use it to leave a clear, well-written codebase, not only one that passes the checks. Turn the storage code into an interface that the rest of Team Mind works through, so that Postgres can replace SQLite behind it. **Nothing here changed what a person or an MCP client sees,** apart from three small bugs that were found and fixed on the way. SQLite stays underneath until the next milestone. The calls that plugins make to storage did change, and no published plugin depended on them. Pull requests 84 to 115 did it.
 
 **Decided:** 88-character lines, strict types in tests as well as source, splitting `storage.py` in this milestone, and an interface designed with both Postgres and MongoDB in mind.
 
-**Starting point:** `StorageAdapter` is one SQLite class in a file of about 1,500 lines. `tenant_manager.py`, `cli.py` and about 30 test files also use SQLite or its connection directly. Before the fixes (`main` at 30c911f), Ruff reported 104 findings in source and 253 in tests, and Pyright strict reported 484 and 3,472. Both are counted again when this starts.
+**Starting point:** `StorageAdapter` was one SQLite class in a file of about 1,500 lines. `tenant_manager.py`, `cli.py` and about 30 test files also used SQLite or its connection directly. Before the fixes (`main` at 30c911f), Ruff reported 104 findings in source and 253 in tests, and Pyright strict reported 484 and 3,472. Now all of them report none.
 
 1. **Set up and sweep** *(done)*: add the Ruff and Pyright strict configuration (Python 3.11, tool versions in the `uv` lock file), remove committed junk and unused code, and let Ruff fix and format everything.
 2. **Shared test setup** *(done)*: add common fixtures, then drop duplicate and empty tests. This comes before typing because it removes much of the typing work.
 3. **Types** *(done)*: source first, then tests.
-4. **Storage interface:** describe what Team Mind asks of a store, covering the records and also the lists of tenants and plugins. The SQLite code becomes the first store behind it, split into setup, writes, search and scoring, and only that code knows about SQLite. Plugins are handed the interface too.
+4. **Storage interface** *(done)*: describe what Team Mind asks of a store, covering the records and also the lists of tenants and plugins. The SQLite code becomes the first store behind it, split into setup, writes, search and scoring, and only that code knows about SQLite. Plugins are handed the interface too.
 5. **Other structure** *(done)*: move the plugin contracts out of `server.py`, simplify `process_bundle`, and stop modules reaching into each other's private parts.
-6. **Words** *(done, apart from the storage code, which step 4 rewrites)*: names (including the last uses of `doctype`), comments and the living docs.
+6. **Words** *(done)*: names (including the last uses of `doctype`), comments and the living docs.
 7. **Turn on the strict checks** *(done)*: add Ruff, the format check and Pyright strict to the tests that already run on every pull request, on Python 3.11 and 3.13.
 
-*The design is SPEC-013, with the decisions in ADR-012. Devon agreed to it on January 1, 2027, and it is being built:*
+*The design of the interface is SPEC-013, with the decisions in ADR-012. Devon agreed to it on January 1, 2027:*
 
 - **It speaks in Team Mind's terms,** for example: save a record, look up what is stored for a source, find by meaning, filter, rate, hide, delete. Search by words and by sound joins it when that is built. No SQL, connections, database rows or database errors come through it.
 - **It offers whole steps instead of transactions.** The main one replaces a source's document and segments, and carries over the ratings and hidden marks of the pieces that stayed.

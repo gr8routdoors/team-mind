@@ -5,6 +5,8 @@
 **Spec:** SPEC-005 (Idempotent Ingestion with Content Hashing)
 **See also:** [Plugin Developer Guide](../plugin-developer-guide.md), [ADR-002: Plugin Architecture](ADR-002-plugin-architecture.md)
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../../../specs/SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Context
 
 Team Mind's ingestion pipeline (SPEC-001, SPEC-003) broadcasts URIs to all registered `IngestProcessor` plugins. However, it treats every ingestion as a fresh insert — there is no awareness of whether a URI has been ingested before, whether the content has changed, or whether the plugin processing it has been updated.

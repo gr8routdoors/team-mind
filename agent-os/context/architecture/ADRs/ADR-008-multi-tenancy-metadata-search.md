@@ -5,6 +5,8 @@
 **Spec:** SPEC-010 (Multi-Tenancy & Metadata Search)
 **See also:** [ADR-003: Relevance Weighting](ADR-003-relevance-weighting.md), [ADR-007: Semantic Type Routing](ADR-007-semantic-type-routing.md), [ADR-010: Tenant Sharding](ADR-010-tenant-sharding.md)
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../../../specs/SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Context
 
 While developing a travel plugin that aggregates user interest profiles, a fundamental design gap emerged: Team Mind has no mechanism to isolate data by owner. The travel plugin serves multiple users, each with their own preferences (sports teams, destinations, activities). The only way to keep user data separate today is to encode the user ID into the URI — e.g., `sports-interest/user-123/nfl/bears`.

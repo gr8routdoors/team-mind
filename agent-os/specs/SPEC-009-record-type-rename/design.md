@@ -1,5 +1,7 @@
 # SPEC-009: Record Type Rename — Design
 
+> **Since SPEC-013,** everything is stored and found through an interface. The storage calls and classes named here are those of the time. SPEC-013 lists [what each of them became](../SPEC-013-storage-interface/design.md#what-each-of-the-earlier-calls-became).
+
 ## Overview
 
 Purely mechanical rename completing the three-type model from ADR-007. No new behavior is introduced. Every `doctype` identifier becomes `record_type` (singular) or `record_types` (plural list fields), except the class name `DoctypeDiscoveryPlugin`, which became `RecordTypeDiscoveryPlugin` later, in the quality milestone.
