@@ -1,13 +1,12 @@
 """The storage of every tenant, and the list of tenants and added plugins."""
 
 import json
-import logging
 import os
 import sqlite3
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from team_mind_mcp.json_types import JsonObject
 from team_mind_mcp.storage import StorageAdapter
@@ -17,8 +16,6 @@ from team_mind_mcp.tenant_ids import (
     may_share_a_folder,
     tenant_folder,
 )
-
-logger = logging.getLogger(__name__)
 
 _MAX_OPEN_ADAPTERS = 64
 
@@ -134,7 +131,7 @@ class TenantStorageManager:
         system, or if some disks would give it an existing tenant's folder.
         """
         conn = self._system_connection
-        if self._is_registered(tenant_id):
+        if self.has_tenant(tenant_id):
             return
         check_new_tenant_id(tenant_id)
 
@@ -147,7 +144,8 @@ class TenantStorageManager:
                 (tenant_id, json.dumps(metadata) if metadata is not None else None),
             )
 
-    def _is_registered(self, tenant_id: str) -> bool:
+    def has_tenant(self, tenant_id: str) -> bool:
+        """Whether there is a tenant with this id."""
         try:
             row = self._system_connection.execute(
                 "SELECT 1 FROM tenants WHERE tenant_id = ?", (tenant_id,)
@@ -190,7 +188,7 @@ class TenantStorageManager:
         if its id doesn't name a folder of its own. When 64 adapters are open, the
         least recently used one is closed, but never one that ``keep_open`` lent.
         """
-        if not self._is_registered(tenant_id):
+        if not self.has_tenant(tenant_id):
             raise ValueError(f"Tenant '{tenant_id}' is not registered")
 
         # Return cached adapter (move to end to mark as recently used)
@@ -324,59 +322,3 @@ class TenantStorageManager:
                 (plugin_name,),
             )
             return cursor.rowcount > 0
-
-    def query_across_tenants(
-        self,
-        query_fn: Callable[[StorageAdapter], Sequence[Mapping[str, Any]]],
-        *,
-        sort_key: str = "final_rank",
-        sort_descending: bool = False,
-        tenant_ids: list[str] | None = None,
-        limit: int | None = None,
-    ) -> list[JsonObject]:
-        """Run a query on several tenants and merge what it finds.
-
-        Args:
-            query_fn: Runs the query on one tenant's storage.
-            sort_key: The field that ranks the results. Those without it come last.
-            sort_descending: Whether a higher value is better, as for
-                ``weight_rank``. For ``final_rank`` a lower one is.
-            tenant_ids: The tenants to query, or None for all of them. One that
-                doesn't exist holds nothing.
-            limit: How many of the merged results to return, or None for all.
-
-        Returns:
-            The results, best first, each with the ``tenant_id`` it came from.
-
-        Raises:
-            ValueError: The query itself is wrong.
-            Exception: Whatever went wrong with a tenant, if nothing was found. A
-                tenant that fails is left out, with a warning, if another one has
-                results.
-        """
-        if self._system_conn is None:
-            raise RuntimeError("TenantStorageManager not initialized")
-        if limit is not None and limit < 0:
-            raise ValueError("limit can't be negative")
-        if tenant_ids is None:
-            tenant_ids = [tenant["tenant_id"] for tenant in self.list_tenants()]
-
-        merged: list[JsonObject] = []
-        failures: list[Exception] = []
-        for tenant_id in dict.fromkeys(tenant_ids):
-            if not self._is_registered(tenant_id):
-                logger.warning("There is no tenant %r to query", tenant_id)
-                continue
-            try:
-                rows = query_fn(self.get_adapter(tenant_id))
-            except Exception as error:
-                logger.warning("Tenant %r could not be queried: %s", tenant_id, error)
-                failures.append(error)
-                continue
-            merged.extend({**row, "tenant_id": tenant_id} for row in rows)
-        if failures and not merged:
-            raise failures[0]
-
-        worst = float("-inf") if sort_descending else float("inf")
-        merged.sort(key=lambda row: row.get(sort_key, worst), reverse=sort_descending)
-        return merged[:limit]

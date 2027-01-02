@@ -1,5 +1,7 @@
 """How ratings make up a record's score, and how much the score counts in a search."""
 
+from team_mind_mcp.storage.records import NearRecord
+
 # The range of a rating, which is also the range of a score.
 MIN_SCORE = -5.0
 MAX_SCORE = 5.0
@@ -24,6 +26,22 @@ def score_after(rating: int, score: float, earlier_ratings: int) -> float:
     if earlier_ratings == 0:
         return within_range(score + rating)
     return within_range(score + (rating - score) / (earlier_ratings + 1))
+
+
+def rank_by_meaning(record: NearRecord) -> float:
+    """Where a record belongs in a search by meaning. A lower rank is better.
+
+    That is its distance, less a part of what time has left of its score.
+    """
+    left = score_left(record.score, record.age_in_days, record.half_life_days)
+    return record.distance - left * SCORE_INFLUENCE
+
+
+def score_left(score: float, age_in_days: float, half_life_days: float | None) -> float:
+    """What time has left of a score, which is half of it after the half-life."""
+    if half_life_days is None or half_life_days <= 0:
+        return score
+    return score * 0.5 ** (age_in_days / half_life_days)
 
 
 def within_range(score: float) -> float:

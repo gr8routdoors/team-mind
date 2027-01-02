@@ -247,7 +247,7 @@ def test_a_tenants_database_only_holds_its_records(storage: StorageAdapter) -> N
     assert ("tenant_id",) not in columns
 
 
-def test_a_tenant_never_sees_the_records_of_another(
+async def test_a_tenant_never_sees_the_records_of_another(
     tenants: TenantStorageManager,
 ) -> None:
     """STORY-008: search within a tenant's database is isolated"""
@@ -262,6 +262,6 @@ def test_a_tenant_never_sees_the_records_of_another(
     # Then only that one has it
     [found] = alice.lookup_existing_docs("note://1", "notes", "note")
     assert found["id"] == record
-    assert find_uris(alice) == ["note://1"]
+    assert await find_uris(alice) == ["note://1"]
     assert bob.lookup_existing_docs("note://1", "notes", "note") == []
-    assert find_uris(bob) == []
+    assert await find_uris(bob) == []

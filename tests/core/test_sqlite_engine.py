@@ -136,7 +136,7 @@ def test_a_source_with_no_sent_text_needs_no_turn_to_write(
 
 
 @pytest.mark.usefixtures("no_waiting")
-def test_a_database_opens_while_another_program_writes(
+async def test_a_database_opens_while_another_program_writes(
     storage: StorageAdapter, other_program: sqlite3.Connection
 ) -> None:
     # Given a database without records, and a program that is writing to it
@@ -145,7 +145,7 @@ def test_a_database_opens_while_another_program_writes(
     # When it is opened once more, then it doesn't have to wait for that program
     with closing(StorageAdapter(storage.db_path)) as opened:
         opened.initialize()
-        assert opened.has_outdated_vectors() is False
+        assert await opened.has_outdated_vectors() is False
 
 
 # --- Giving other programs a turn ---

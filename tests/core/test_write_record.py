@@ -22,7 +22,7 @@ from stored import (
 
 from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.plugins import IngestionContext, RecordTypeSpec
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import SearchFilters, StorageAdapter
 from team_mind_mcp.toolkit import RecordValidationError, write_record
 
 WITHOUT_VECTOR = Parts(documents=1, vectors=0, weights=1)
@@ -66,7 +66,7 @@ with_and_without_vector = pytest.mark.parametrize(
 # --- Writing a new record ---
 
 
-def test_a_valid_payload_is_stored_as_it_is(storage: StorageAdapter) -> None:
+async def test_a_valid_payload_is_stored_as_it_is(storage: StorageAdapter) -> None:
     """
     AC-001: Valid payload is written with vector and metadata 1:1
     AC-007: First write inserts
@@ -85,7 +85,7 @@ def test_a_valid_payload_is_stored_as_it_is(storage: StorageAdapter) -> None:
 
     # And a search for its summary finds it
     assert read_vector(storage, record) == pytest.approx(embed_text(summary))
-    assert find_uris(storage, near=embed_text(summary)) == ["note://1"]
+    assert await find_uris(storage, near=embed_text(summary)) == ["note://1"]
 
 
 def test_an_invalid_payload_writes_nothing(storage: StorageAdapter) -> None:
@@ -100,7 +100,9 @@ def test_an_invalid_payload_writes_nothing(storage: StorageAdapter) -> None:
     assert count_parts(storage) == NOTHING
 
 
-def test_a_type_without_embed_source_gets_no_vector(storage: StorageAdapter) -> None:
+async def test_a_type_without_embed_source_gets_no_vector(
+    storage: StorageAdapter,
+) -> None:
     """AC-003: No embed_source means metadata only, and no vector"""
     # Given a record type without an embed_source
     spec = record_type(requires="name", embeds=False)
@@ -113,8 +115,10 @@ def test_a_type_without_embed_source_gets_no_vector(storage: StorageAdapter) -> 
     assert count_parts(storage, first) == WITHOUT_VECTOR
 
     # And each can be found by its metadata
-    [found] = storage.retrieve_by_weight(metadata_filters={"name": "one"})
-    assert (found["id"], found["metadata"]) == (first, {"name": "one"})
+    [found] = await storage.find_best_rated(
+        limit=5, filters=SearchFilters(metadata={"name": "one"})
+    )
+    assert (found.id, found.metadata) == (first, {"name": "one"})
 
 
 @pytest.mark.parametrize(

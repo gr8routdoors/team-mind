@@ -98,7 +98,7 @@ GROUP BY p.id
 
 ### 5. Search Results Include Parent Context
 
-Search results (from `retrieve_by_vector_similarity` and `retrieve_by_weight`) gain a `parent_id` field:
+Search results gain a `parent_id` field:
 
 ```json
 {
@@ -111,7 +111,7 @@ Search results (from `retrieve_by_vector_similarity` and `retrieve_by_weight`) g
 }
 ```
 
-Note: `tenant_id` is not in StorageAdapter results — it operates within a single per-tenant database (per ADR-010). `TenantStorageManager` injects `tenant_id` during scatter-gather.
+Note: a store holds the records of a single tenant (per ADR-010), so its results have no `tenant_id`. The search adds it when it puts the tenants' results together.
 
 When `parent_id` is non-null, the client knows this result is a segment and can look up its parent and siblings for broader context.
 

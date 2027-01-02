@@ -9,9 +9,6 @@ import sqlite_vec
 
 from team_mind_mcp.embedding import VECTORS_VERSION
 
-# The most records that sqlite-vec finds in one search.
-MOST_NEIGHBORS = 4096
-
 
 def load_extension(connection: sqlite3.Connection) -> None:
     """Teach a connection to compare vectors.

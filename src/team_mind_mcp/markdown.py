@@ -22,14 +22,14 @@ from team_mind_mcp.plugins import (
     RecordTypeSpec,
     ToolProvider,
 )
-from team_mind_mcp.retrieval import (
+from team_mind_mcp.revisions import match_pieces
+from team_mind_mcp.search import (
     METADATA_FILTERS_OPTION,
     TENANT_IDS_OPTION,
     search_tenants,
 )
-from team_mind_mcp.revisions import match_pieces
 from team_mind_mcp.sources import read_source
-from team_mind_mcp.storage import SegmentFeedback, StorageAdapter
+from team_mind_mcp.storage import SearchFilters, SegmentFeedback, StorageAdapter
 from team_mind_mcp.tenant_manager import TenantStorageManager
 from team_mind_mcp.toolkit import (
     RecordValidationError,
@@ -173,9 +173,11 @@ class MarkdownPlugin(ToolProvider, IngestProcessor):
             query,
             limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
             tenant_ids=arguments.get("tenant_ids"),
-            plugins=arguments.get("plugins"),
-            record_types=arguments.get("record_types"),
-            metadata_filters=arguments.get("metadata_filters"),
+            filters=SearchFilters(
+                plugins=arguments.get("plugins"),
+                record_types=arguments.get("record_types"),
+                metadata=arguments.get("metadata_filters"),
+            ),
         )
         return [TextContent(type="text", text=json.dumps(found, indent=2))]
 

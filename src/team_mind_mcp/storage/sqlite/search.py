@@ -1,64 +1,46 @@
-"""Finds records by meaning or by their score, and ranks them."""
+"""Finds records by a vector or by their score."""
 
 import re
 import sqlite3
-from collections.abc import Sequence
 
-from team_mind_mcp.storage.records import SearchFilters, SimilarityHit, WeightHit
-from team_mind_mcp.storage.scoring import SCORE_INFLUENCE
+from team_mind_mcp.storage.records import (
+    NearRecord,
+    RatedRecord,
+    SearchFilters,
+    Vector,
+)
 from team_mind_mcp.storage.sqlite import vectors
 from team_mind_mcp.storage.sqlite.documents import read_metadata
 
-# How many of the nearest records are ranked for each one returned, so that
-# a score can lift a record over nearer ones.
-_RANKED_FOR_EACH_RESULT = 4
-
 _FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
 
-# What is left of a score, from 1 at first to 1/2 after the half-life. A score without
-# a half-life doesn't fade.
-_LEFT_OF_SCORE = """
-    CASE WHEN w.decay_half_life_days > 0
-    THEN POWER(
-        0.5,
-        (JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))
-        / w.decay_half_life_days
-    )
+# A record without a weight counts as one that was made just now.
+_AGE_IN_DAYS = "(JULIANDAY('now') - JULIANDAY(COALESCE(w.created_at, datetime('now'))))"
+
+# The formula of ``scoring.score_left``, so that SQLite can sort all the records.
+_SCORE_LEFT = f"""
+    w.usage_score * CASE WHEN w.decay_half_life_days > 0
+    THEN POWER(0.5, {_AGE_IN_DAYS} / w.decay_half_life_days)
     ELSE 1.0 END
 """
 
 
 def find_nearest(
-    connection: sqlite3.Connection,
-    vector: Sequence[float],
-    limit: int,
-    filters: SearchFilters,
-) -> list[SimilarityHit]:
-    """Find the records nearest to a vector, and rank them by their score as well.
+    connection: sqlite3.Connection, vector: Vector, limit: int, filters: SearchFilters
+) -> list[NearRecord]:
+    """Find the records that pass the filters and are nearest to a vector.
 
-    The nearest ones that pass the filters are found first, a few times as many as
-    asked for. Each then ranks by its distance, less a part of its score. A record
-    without a weight counts as one without a rating.
-
-    Raises:
-        ValueError: The limit is more than one search can find.
+    A record without a weight counts as one without a rating.
     """
-    if limit > vectors.MOST_NEIGHBORS:
-        raise ValueError(
-            f"A search returns at most {vectors.MOST_NEIGHBORS} records, "
-            f"so its limit can't be {limit}."
-        )
     if filters.let_nothing_by:
         return []
 
     conditions, values = _conditions_for(filters)
-    neighbors = min(limit * _RANKED_FOR_EACH_RESULT, vectors.MOST_NEIGHBORS)
     rows = connection.execute(
         f"""
         SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, d.parent_id,
-               COALESCE(w.usage_score, 0.0), v.distance,
-               v.distance - COALESCE(w.usage_score, 0.0) * {SCORE_INFLUENCE}
-                   * {_LEFT_OF_SCORE} AS final_rank
+               COALESCE(w.usage_score, 0.0), v.distance, {_AGE_IN_DAYS},
+               w.decay_half_life_days
         FROM vec_documents v
         JOIN documents d ON v.id = d.id
         LEFT JOIN doc_weights w ON d.id = w.doc_id
@@ -69,23 +51,23 @@ def find_nearest(
               LEFT JOIN doc_weights w ON d.id = w.doc_id
               WHERE {conditions}
           )
-        ORDER BY final_rank ASC
-        LIMIT ?
+        ORDER BY v.distance
         """,
-        (vectors.as_bytes(vector), neighbors, *values, limit),
+        (vectors.as_bytes(vector), limit, *values),
     )
     return [
-        {
-            "id": doc_id,
-            "uri": uri,
-            "plugin": plugin,
-            "record_type": record_type,
-            "metadata": read_metadata(metadata),
-            "score": distance,
-            "usage_score": score,
-            "final_rank": rank,
-            "parent_id": parent_id,
-        }
+        NearRecord(
+            id=doc_id,
+            uri=uri,
+            plugin=plugin,
+            record_type=record_type,
+            metadata=read_metadata(metadata),
+            parent_id=parent_id,
+            score=score,
+            distance=distance,
+            age_in_days=age_in_days,
+            half_life_days=half_life_days,
+        )
         for (
             doc_id,
             uri,
@@ -95,15 +77,16 @@ def find_nearest(
             parent_id,
             score,
             distance,
-            rank,
+            age_in_days,
+            half_life_days,
         ) in rows
     ]
 
 
 def find_best_rated(
     connection: sqlite3.Connection, limit: int, filters: SearchFilters
-) -> list[WeightHit]:
-    """Find the records with the best scores, by what is left of each.
+) -> list[RatedRecord]:
+    """Find the records with the best scores, by what time has left of each.
 
     A document that only holds its segments has no score, so it isn't among them.
     """
@@ -114,27 +97,26 @@ def find_best_rated(
     rows = connection.execute(
         f"""
         SELECT d.id, d.uri, d.plugin, d.record_type, d.metadata, d.parent_id,
-               w.usage_score,
-               w.usage_score * {_LEFT_OF_SCORE} AS weight_rank
+               w.usage_score, {_SCORE_LEFT} AS score_left
         FROM documents d
         JOIN doc_weights w ON d.id = w.doc_id
         WHERE {conditions}
-        ORDER BY weight_rank DESC
+        ORDER BY score_left DESC
         LIMIT ?
         """,
         (*values, limit),
     )
     return [
-        {
-            "id": doc_id,
-            "uri": uri,
-            "plugin": plugin,
-            "record_type": record_type,
-            "metadata": read_metadata(metadata),
-            "usage_score": score,
-            "weight_rank": rank,
-            "parent_id": parent_id,
-        }
+        RatedRecord(
+            id=doc_id,
+            uri=uri,
+            plugin=plugin,
+            record_type=record_type,
+            metadata=read_metadata(metadata),
+            parent_id=parent_id,
+            score=score,
+            score_left=left,
+        )
         for (
             doc_id,
             uri,
@@ -143,7 +125,7 @@ def find_best_rated(
             metadata,
             parent_id,
             score,
-            rank,
+            left,
         ) in rows
     ]
 

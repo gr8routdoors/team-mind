@@ -26,7 +26,7 @@ from stored import (
     save_record,
 )
 
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.storage import SearchFilters, StorageAdapter
 
 
 class Column(NamedTuple):
@@ -228,7 +228,7 @@ def test_an_older_database_gets_a_log_and_a_count_of_ratings(
     assert entry["reason"] == "right"
 
 
-def test_a_record_from_before_weights_counts_as_unrated(
+async def test_a_record_from_before_weights_counts_as_unrated(
     storage: StorageAdapter,
 ) -> None:
     """SPEC-004 / STORY-002 / AC-005: Existing Databases Get Migration"""
@@ -245,12 +245,12 @@ def test_a_record_from_before_weights_counts_as_unrated(
     assert count_parts(storage, old) == Parts(documents=1, vectors=1)
 
     # And a search counts its score as 0, while a ranking by score leaves it out
-    assert find_uris(storage) == ["liked", "old", "disliked"]
-    ranked = storage.retrieve_by_weight()
-    assert [record["uri"] for record in ranked] == ["liked", "disliked"]
+    assert await find_uris(storage) == ["liked", "old", "disliked"]
+    ranked = await storage.find_best_rated(limit=5)
+    assert [record.uri for record in ranked] == ["liked", "disliked"]
 
 
-def test_a_record_whose_metadata_is_null_matches_no_filter(
+async def test_a_record_whose_metadata_is_null_matches_no_filter(
     storage: StorageAdapter,
 ) -> None:
     """SPEC-010 / STORY-004: NULL metadata is left out when there is a filter"""
@@ -260,12 +260,12 @@ def test_a_record_whose_metadata_is_null_matches_no_filter(
     run_sql(storage, "UPDATE documents SET metadata = NULL WHERE id = ?", bare)
 
     # When everything is searched, then both are found
-    by_score = storage.retrieve_by_weight()
-    assert [record["metadata"] for record in by_score] == [{"mood": "sad"}, {}]
-    assert find_uris(storage) == ["sad", "bare"]
+    by_score = await storage.find_best_rated(limit=5)
+    assert [record.metadata for record in by_score] == [{"mood": "sad"}, {}]
+    assert await find_uris(storage) == ["sad", "bare"]
 
     # When a field is asked for, then the bare one is left out
-    sad: dict[str, str | float | bool] = {"mood": "sad"}
-    by_score = storage.retrieve_by_weight(metadata_filters=sad)
-    assert [record["uri"] for record in by_score] == ["sad"]
-    assert find_uris(storage, metadata_filters=sad) == ["sad"]
+    sad = SearchFilters(metadata={"mood": "sad"})
+    by_score = await storage.find_best_rated(limit=5, filters=sad)
+    assert [record.uri for record in by_score] == ["sad"]
+    assert await find_uris(storage, metadata=sad.metadata) == ["sad"]

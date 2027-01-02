@@ -45,14 +45,14 @@ def save_old_fact(storage: StorageAdapter, number: int) -> int:
     )
 
 
-def mark_outdated(storage: StorageAdapter) -> None:
+async def mark_outdated(storage: StorageAdapter) -> None:
     """Make the database look like one from before the model."""
     run_sql(storage, "PRAGMA user_version = 0")
-    assert storage.has_outdated_vectors()
+    assert await storage.has_outdated_vectors()
 
 
 @pytest.mark.usefixtures("facts")
-def test_every_record_of_every_tenant_gets_a_new_vector(
+async def test_every_record_of_every_tenant_gets_a_new_vector(
     tenants: TenantStorageManager,
     registry: PluginRegistry,
     monkeypatch: pytest.MonkeyPatch,
@@ -67,7 +67,7 @@ def test_every_record_of_every_tenant_gets_a_new_vector(
         for number in range(5)
     ]
     for storage in storages:
-        mark_outdated(storage)
+        await mark_outdated(storage)
 
     # When the index is rebuilt
     rebuilt, skipped = reindex(tenants, registry)
@@ -77,7 +77,7 @@ def test_every_record_of_every_tenant_gets_a_new_vector(
     for storage, number, fact in saved:
         expected = embed_text(f"Fact {number}")
         assert read_vector(storage, fact) == pytest.approx(expected, abs=1e-5)
-        assert not storage.has_outdated_vectors()
+        assert not await storage.has_outdated_vectors()
 
 
 @pytest.mark.usefixtures("facts")
@@ -103,7 +103,7 @@ def test_a_record_that_changes_meanwhile_keeps_its_newer_vector(
 
 
 @pytest.mark.usefixtures("facts")
-def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
+async def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
     tenants: TenantStorageManager,
     storage: StorageAdapter,
     registry: PluginRegistry,
@@ -111,7 +111,7 @@ def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
 ) -> None:
     # Given an old record, and a model that fails
     save_old_fact(storage, 1)
-    mark_outdated(storage)
+    await mark_outdated(storage)
 
     def fail(_texts: list[str]) -> list[list[float]]:
         raise RuntimeError("no model")
@@ -123,7 +123,7 @@ def test_work_that_is_cut_short_leaves_the_index_marked_as_old(
         reindex(tenants, registry)
 
     # Then searches still ask for it
-    assert storage.has_outdated_vectors()
+    assert await storage.has_outdated_vectors()
 
 
 def test_records_without_a_known_text_are_counted_by_type(

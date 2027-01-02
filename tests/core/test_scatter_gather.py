@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from files import write_file
 from stand_ins import StandInProcessor, open_record_type
-from stored import ANY_VECTOR, find_uris, save_record
+from stored import ANY_VECTOR, find_uris, save_parent, save_record
 from tool_calls import ask
 
 from team_mind_mcp.embedding import embed_text
@@ -19,7 +19,13 @@ from team_mind_mcp.markdown import MarkdownPlugin
 from team_mind_mcp.plugins import IngestionBundle, IngestionEvent
 from team_mind_mcp.registry import PluginRegistry
 from team_mind_mcp.retrieval import DocumentRetrievalPlugin
-from team_mind_mcp.storage import StorageAdapter
+from team_mind_mcp.search import ask_tenants, search_tenants
+from team_mind_mcp.storage import (
+    RatedRecord,
+    RecordStore,
+    SearchFilters,
+    StorageAdapter,
+)
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -45,14 +51,14 @@ def ranked_notes(tenants: TenantStorageManager) -> TenantStorageManager:
     return tenants
 
 
-def find_best(tenants: TenantStorageManager, **options: Any) -> list[tuple[str, str]]:
+async def find_best(
+    tenants: TenantStorageManager,
+    *,
+    tenant_ids: list[str] | None = None,
+    limit: int = 10,
+) -> list[tuple[str, str]]:
     """The tenant and URI of the records with the highest scores, best first."""
-    found = tenants.query_across_tenants(
-        lambda storage: storage.retrieve_by_weight(limit=10),
-        sort_key="weight_rank",
-        sort_descending=True,
-        **options,
-    )
+    found = await search_tenants(tenants, None, limit=limit, tenant_ids=tenant_ids)
     return [(record["tenant_id"], record["uri"]) for record in found]
 
 
@@ -67,65 +73,35 @@ BEST_FIRST = [
 # --- STORY-006: Cross-Tenant Scatter-Gather ---
 
 
-def test_the_results_of_all_tenants_are_merged(
+async def test_the_results_of_all_tenants_are_merged(
     ranked_notes: TenantStorageManager,
 ) -> None:
     """
     AC-1, AC-11: Each result names the tenant that it came from
-    AC-3: Results are merged, the highest weight_rank first
+    AC-3: Results are merged, the highest score first
     AC-5: Without tenant_ids, every tenant is queried
     AC-6: A tenant without results adds none
     """
     # Given notes of two tenants whose ranks alternate, and an empty tenant
     # When all are queried, then the ranks decide, and the limit counts them together
-    assert find_best(ranked_notes) == BEST_FIRST
-    assert find_best(ranked_notes, limit=1) == BEST_FIRST[:1]
-    assert find_best(ranked_notes, limit=0) == []
+    assert await find_best(ranked_notes) == BEST_FIRST
+    assert await find_best(ranked_notes, limit=1) == BEST_FIRST[:1]
+    assert await find_best(ranked_notes, limit=0) == []
 
 
-def test_only_the_named_tenants_are_queried(ranked_notes: TenantStorageManager) -> None:
+async def test_only_the_named_tenants_are_queried(
+    ranked_notes: TenantStorageManager,
+) -> None:
     """
     AC-4: tenant_ids limits which tenants are queried
     """
     # Given notes of two tenants
     # When one is named, even twice, then its notes are found, each once
-    found = find_best(ranked_notes, tenant_ids=["acme", "acme"])
+    found = await find_best(ranked_notes, tenant_ids=["acme", "acme"])
     assert found == [("acme", "note://1"), ("acme", "note://3")]
 
 
-@pytest.mark.parametrize(
-    ("descending", "order"),
-    [
-        pytest.param(False, ["low", "middle", "high", "unranked"], id="AC-7"),
-        pytest.param(True, ["high", "middle", "low", "unranked"], id="AC-8"),
-    ],
-)
-def test_results_are_sorted_and_those_without_a_rank_come_last(
-    tenants: TenantStorageManager, *, descending: bool, order: list[str]
-) -> None:
-    """
-    AC-2, AC-7: Without sort_descending, lower values come first
-    AC-8: With it, higher ones do
-    AC-9: Results without the sort_key come last
-    """
-
-    # Given a query that finds records with a rank, and one without
-    def query(_: StorageAdapter) -> list[dict[str, Any]]:
-        return [
-            {"uri": "unranked"},
-            {"uri": "middle", "rank": 0.4},
-            {"uri": "high", "rank": 0.7},
-            {"uri": "low", "rank": 0.1},
-        ]
-
-    # When it is run, then they are in order
-    found = tenants.query_across_tenants(
-        query, sort_key="rank", sort_descending=descending
-    )
-    assert [record["uri"] for record in found] == order
-
-
-def test_a_tenant_that_does_not_exist_is_left_out(
+async def test_a_tenant_that_does_not_exist_is_left_out(
     ranked_notes: TenantStorageManager, caplog: pytest.LogCaptureFixture
 ) -> None:
     """
@@ -133,44 +109,49 @@ def test_a_tenant_that_does_not_exist_is_left_out(
     """
     # Given a tenant that exists
     # When it is queried with one that doesn't
-    found = find_best(ranked_notes, tenant_ids=["missing", "acme"])
+    found = await find_best(ranked_notes, tenant_ids=["missing", "acme"])
 
     # Then its notes are found, and the log names the other
     assert found == [("acme", "note://1"), ("acme", "note://3")]
     assert "There is no tenant 'missing'" in caplog.text
 
 
-def test_a_negative_limit_is_refused(ranked_notes: TenantStorageManager) -> None:
+async def test_a_negative_limit_is_refused(ranked_notes: TenantStorageManager) -> None:
     with pytest.raises(ValueError, match="limit can't be negative"):
-        find_best(ranked_notes, limit=-1)
+        await find_best(ranked_notes, limit=-1)
 
 
-def test_a_query_that_is_wrong_is_an_error_rather_than_no_results(
+async def test_a_query_that_is_wrong_is_an_error_rather_than_no_results(
     ranked_notes: TenantStorageManager,
 ) -> None:
     with pytest.raises(ValueError, match="Invalid metadata filter key"):
-        ranked_notes.query_across_tenants(
-            lambda storage: storage.retrieve_by_weight(metadata_filters={"a b": "c"})
+        await search_tenants(
+            ranked_notes, None, limit=10, filters=SearchFilters(metadata={"a b": "c"})
         )
 
 
-def test_a_damaged_tenant_does_not_stop_the_others(
-    ranked_notes: TenantStorageManager, caplog: pytest.LogCaptureFixture
-) -> None:
-    # Given a tenant whose data file is not a database
-    folder = Path(ranked_notes.base_path, "tenants", "damaged")
+@pytest.fixture
+def damaged(tenants: TenantStorageManager) -> str:
+    """The id of a tenant whose data file is not a database."""
+    tenants.create_tenant("damaged")
+    folder = Path(tenants.base_path, "tenants", "damaged")
     folder.mkdir()
     write_file(folder / "data.sqlite", "This is not a database. " * 100)
-    ranked_notes.create_tenant("damaged")
+    return "damaged"
 
+
+async def test_a_damaged_tenant_does_not_stop_the_others(
+    ranked_notes: TenantStorageManager, damaged: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Given a tenant whose data file is not a database
     # When all tenants are queried, then the others answer, and the log names it
-    assert find_best(ranked_notes) == BEST_FIRST
-    assert "'damaged'" in caplog.text
+    assert await find_best(ranked_notes) == BEST_FIRST
+    assert repr(damaged) in caplog.text
 
     # And if they have nothing, or aren't asked, then finding nothing is an error
-    for tenant_ids in (["empty", "damaged"], ["damaged"]):
+    for tenant_ids in (["empty", damaged], [damaged]):
         with pytest.raises(sqlite3.DatabaseError):
-            find_best(ranked_notes, tenant_ids=tenant_ids)
+            await find_best(ranked_notes, tenant_ids=tenant_ids)
 
 
 @pytest.fixture
@@ -180,21 +161,21 @@ def room_for_one(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("room_for_one")
-def test_storage_in_use_is_not_closed(ranked_notes: TenantStorageManager) -> None:
+async def test_storage_in_use_is_not_closed(ranked_notes: TenantStorageManager) -> None:
     # Given work that uses one tenant's storage
     with ranked_notes.keep_open("acme") as in_use:
         # When all tenants are queried, and then another is opened
-        found = find_best(ranked_notes)
+        found = await find_best(ranked_notes)
         ranked_notes.get_adapter("default")
 
         # Then the storage in use still works
         assert found == BEST_FIRST
-        assert len(in_use.retrieve_by_weight()) == 2
+        assert len(await in_use.find_best_rated(limit=10)) == 2
 
     # And once the work is done, opening another tenant closes it
     ranked_notes.get_adapter("empty")
     with pytest.raises(RuntimeError, match="not initialized"):
-        in_use.retrieve_by_weight()
+        await in_use.find_best_rated(limit=10)
 
 
 class SlowProcessor(StandInProcessor):
@@ -205,7 +186,7 @@ class SlowProcessor(StandInProcessor):
         self._tenants = tenants
 
     async def process_bundle(self, bundle: IngestionBundle) -> list[IngestionEvent]:
-        find_best(self._tenants)
+        await find_best(self._tenants)
         self._tenants.create_tenant("new")
         self._tenants.get_adapter("new")
         assert bundle.storage
@@ -230,7 +211,9 @@ async def test_a_search_during_an_ingestion_does_not_break_it(
     # Then the ingestion still stores its note
     assert bundle
     assert bundle.plugin_errors == {}
-    stored = find_uris(ranked_notes.get_adapter("acme"), ANY_VECTOR, plugins=["slow"])
+    stored = await find_uris(
+        ranked_notes.get_adapter("acme"), ANY_VECTOR, plugins=["slow"]
+    )
     assert stored == ["note://slow"]
 
 
@@ -264,6 +247,8 @@ async def test_the_search_tools_rank_across_tenants(
 ) -> None:
     """
     STORY-006 / AC-2, AC-3: Results are merged, by final_rank or by weight_rank
+    STORY-006 / AC-7: For final_rank, lower values come first
+    STORY-006 / AC-8: For weight_rank, higher ones do
     """
     # Given notes of two tenants whose ranks alternate
     # When a tool searches every tenant, then the ranks count, not the tenants
@@ -280,6 +265,73 @@ async def test_the_search_tools_rank_across_tenants(
     assert blue == [1, 2, 4]
     both = {"color": "blue", "rank": 2}
     assert await search(ranked_notes, tool, **how, metadata_filters=both) == [2]
+
+
+@pytest.mark.parametrize(
+    ("how", "ranks"),
+    [
+        ({"query": "question"}, ["score", "usage_score", "final_rank"]),
+        ({}, ["usage_score", "weight_rank"]),
+    ],
+)
+async def test_a_result_shows_the_record_its_ranks_and_its_tenant(
+    ranked_notes: TenantStorageManager, how: dict[str, str], ranks: list[str]
+) -> None:
+    """
+    STORY-006 / AC-1: Each result names the tenant that it came from
+    """
+    # When the notes are searched
+    best, *_ = await ask(MarkdownPlugin(ranked_notes), "semantic_search", **how)
+
+    # Then a client sees these fields, in this order
+    record = {
+        "id": 2,
+        "uri": "note://1",
+        "plugin": "notes",
+        "record_type": "early",
+        "metadata": {"color": "blue", "rank": 1},
+    }
+    assert list(best) == [*record, *ranks, "parent_id", "tenant_id"]
+    assert best.items() >= record.items()
+    assert (best["parent_id"], best["tenant_id"]) == (None, "acme")
+
+    # And the rank is the distance less a tenth of the score, or the score
+    expected = best["score"] - 0.4 if how else 4
+    assert best["usage_score"] == 4
+    assert best[ranks[-1]] == pytest.approx(expected, abs=1e-4)
+
+
+@pytest.mark.parametrize("how", [{"query": "question"}, {}])
+async def test_a_segment_is_shown_with_its_documents_id(
+    tenants: TenantStorageManager, how: dict[str, str]
+) -> None:
+    """SPEC-011 / STORY-004: A search gives the id of each segment's document"""
+    # Given a document with a segment
+    storage = tenants.get_adapter("default")
+    document = save_parent(storage, "file:///page.md")
+    save_record(storage, "file:///page.md#1", parent_id=document)
+
+    # When the tenants are searched, then the segment leads to its document
+    [segment] = await ask(MarkdownPlugin(tenants), "semantic_search", **how)
+    assert segment["parent_id"] == document
+
+
+async def test_a_tenant_stays_open_until_it_has_answered(
+    ranked_notes: TenantStorageManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SPEC-013 / STORY-002: A question to several tenants may wait for other work"""
+    # Given room for a single open tenant
+    monkeypatch.setattr("team_mind_mcp.tenant_manager._MAX_OPEN_ADAPTERS", 1)
+
+    # When a question opens another tenant before it asks for the records
+    async def find_after_other_work(records: RecordStore) -> list[RatedRecord]:
+        ranked_notes.get_adapter("default")
+        return await records.find_best_rated(limit=10)
+
+    found = await ask_tenants(ranked_notes, find_after_other_work, ["acme"])
+
+    # Then the records can still be read
+    assert len(found) == 2
 
 
 @pytest.mark.parametrize("how", [{"query": "question"}, {}])

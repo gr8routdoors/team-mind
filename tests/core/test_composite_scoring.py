@@ -17,8 +17,8 @@ from tool_calls import ask
 
 from team_mind_mcp.feedback import FeedbackPlugin
 from team_mind_mcp.storage import StorageAdapter
-from team_mind_mcp.storage.scoring import SCORE_INFLUENCE
-from team_mind_mcp.storage.sqlite.vectors import MOST_NEIGHBORS
+from team_mind_mcp.storage.interface import MOST_NEIGHBORS
+from team_mind_mcp.storage.scoring import SCORE_INFLUENCE, rank_by_meaning
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
 
@@ -37,17 +37,17 @@ def equally_near(storage: StorageAdapter) -> None:
 
 
 @pytest.mark.usefixtures("equally_near")
-def test_better_rated_records_come_first(storage: StorageAdapter) -> None:
+async def test_better_rated_records_come_first(storage: StorageAdapter) -> None:
     """
     STORY-005 / AC-001: Weighted Results Differ from Unweighted
     STORY-006 / AC-001: Tombstoned Excluded from Search
     """
     # Given records at the same distance, with different feedback
     # When they are searched, then their feedback decides, and the hidden one is out
-    assert find_uris(storage) == ["liked", "elsewhere", "unrated", "disliked"]
+    assert await find_uris(storage) == ["liked", "elsewhere", "unrated", "disliked"]
 
 
-def test_without_feedback_the_nearest_record_comes_first(
+async def test_without_feedback_the_nearest_record_comes_first(
     storage: StorageAdapter,
 ) -> None:
     """
@@ -58,10 +58,12 @@ def test_without_feedback_the_nearest_record_comes_first(
     save_record(storage, "near", near=vector(1.0))
 
     # When they are searched, then only the distance decides
-    assert find_uris(storage, near=vector(1.0)) == ["near", "far"]
+    assert await find_uris(storage, near=vector(1.0)) == ["near", "far"]
 
 
-def test_a_faded_score_ranks_by_what_is_left_of_it(storage: StorageAdapter) -> None:
+async def test_a_faded_score_ranks_by_what_is_left_of_it(
+    storage: StorageAdapter,
+) -> None:
     """
     STORY-005 / AC-003: Decay Reduces Effective Score Over Time
     """
@@ -75,7 +77,7 @@ def test_a_faded_score_ranks_by_what_is_left_of_it(storage: StorageAdapter) -> N
     save_record(storage, "below", starting_score=2.4)
 
     # When they are searched, then it comes between the two
-    assert find_uris(storage) == ["above", "faded", "below"]
+    assert await find_uris(storage) == ["above", "faded", "below"]
 
 
 @pytest.mark.parametrize(
@@ -87,7 +89,7 @@ def test_a_faded_score_ranks_by_what_is_left_of_it(storage: StorageAdapter) -> N
         pytest.param(None, 365, 4, id="AC-004 without decay"),
     ],
 )
-def test_a_half_life_halves_what_counts_of_a_score(
+async def test_a_half_life_halves_what_counts_of_a_score(
     storage: StorageAdapter,
     half_life_days: float | None,
     days_old: int,
@@ -103,28 +105,28 @@ def test_a_half_life_halves_what_counts_of_a_score(
 
     # When time passes
     make_older(storage, record, days=days_old)
-    [found] = storage.retrieve_by_vector_similarity(ANY_VECTOR, limit=1)
+    [found] = await storage.find_nearest(ANY_VECTOR, limit=1)
 
     # Then the score still reads 4, and the ranking counts what is left of it
-    weighed = (found["score"] - found["final_rank"]) / SCORE_INFLUENCE
-    assert found["usage_score"] == 4
+    weighed = (found.distance - rank_by_meaning(found)) / SCORE_INFLUENCE
+    assert found.score == 4
     assert weighed == pytest.approx(counted, abs=0.001)
 
 
 @pytest.mark.usefixtures("equally_near")
-def test_filters_keep_the_order_by_feedback(storage: StorageAdapter) -> None:
+async def test_filters_keep_the_order_by_feedback(storage: StorageAdapter) -> None:
     """
     STORY-005 / AC-005: Plugin and Record Type Filters Still Work
     """
     # Given rated records of two plugins
     # When only one plugin and record type is searched
-    found = find_uris(storage, plugins=["notes"], record_types=["note"])
+    found = await find_uris(storage, plugins=["notes"], record_types=["note"])
 
     # Then the other's record is left out, and the rest are in order
     assert found == ["liked", "unrated", "disliked"]
 
 
-def test_a_well_rated_record_passes_nearer_ones(storage: StorageAdapter) -> None:
+async def test_a_well_rated_record_passes_nearer_ones(storage: StorageAdapter) -> None:
     # Given two records near the search, and a well rated one slightly further away
     save_record(storage, "nearest", near=vector(0.0))
     save_record(storage, "near", near=vector(0.1))
@@ -132,31 +134,35 @@ def test_a_well_rated_record_passes_nearer_ones(storage: StorageAdapter) -> None
     storage.update_weight(well_rated, signal=5)
 
     # When one result is asked for, then the well rated one is returned
-    assert find_uris(storage, near=vector(0.0), limit=1) == ["well rated"]
+    assert await find_uris(storage, near=vector(0.0), limit=1) == ["well rated"]
 
 
-def test_records_that_are_filtered_out_take_no_places(storage: StorageAdapter) -> None:
+async def test_records_that_are_filtered_out_take_no_places(
+    storage: StorageAdapter,
+) -> None:
     # Given one record of a type, behind many nearer ones of another
     for _ in range(30):
         save_record(storage, "near", near=vector(0.0))
     save_record(storage, "far", near=vector(0.5), record_type="recipe")
 
     # When one record of that type is asked for, then it is found
-    found = find_uris(storage, near=vector(0.0), limit=1, record_types=["recipe"])
+    found = await find_uris(storage, near=vector(0.0), limit=1, record_types=["recipe"])
     assert found == ["far"]
 
 
-def test_a_large_limit_is_served_up_to_the_engines_own(storage: StorageAdapter) -> None:
+async def test_a_large_limit_is_served_up_to_what_one_search_can_find(
+    storage: StorageAdapter,
+) -> None:
     # Given a record
     save_record(storage, "note://1")
 
     # When as many are asked for as one search can find, then it is returned
     most = MOST_NEIGHBORS
-    assert find_uris(storage, limit=most) == ["note://1"]
+    assert await find_uris(storage, limit=most) == ["note://1"]
 
     # And when more are asked for, then the caller is told the most there can be
     with pytest.raises(ValueError, match="at most 4096 records"):
-        find_uris(storage, limit=most + 1)
+        await find_uris(storage, limit=most + 1)
 
 
 # --- STORY-006: Tombstone Support ---
@@ -181,7 +187,7 @@ async def test_a_record_can_be_hidden_and_shown_again(
 
     # Then no search finds it, though all of it is still stored
     assert hidden["tombstoned"] is True
-    assert find_uris(storage) == []
+    assert await find_uris(storage) == []
     assert count_parts(storage, record) == WHOLE_RECORD
 
     # When it is shown again, then it is found again
@@ -189,7 +195,7 @@ async def test_a_record_can_be_hidden_and_shown_again(
         feedback, "provide_feedback", doc_id=record, signal=0, tombstone=False
     )
     assert shown["tombstoned"] is False
-    assert find_uris(storage) == ["note://1"]
+    assert await find_uris(storage) == ["note://1"]
 
 
 def test_hiding_a_record_is_no_rating(storage: StorageAdapter) -> None:

@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from team_mind_mcp.search import ask_tenants
+from team_mind_mcp.storage import RecordStore
 from team_mind_mcp.tenant_ids import InvalidTenantIdError
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -203,7 +205,7 @@ def test_a_registered_id_that_names_no_folder_is_not_opened(
         tenants.get_adapter(tenant_id)
 
 
-def test_a_registry_row_without_an_id_does_no_harm(
+async def test_a_registry_row_without_an_id_does_no_harm(
     tenants: TenantStorageManager,
 ) -> None:
     # Given a registry row that has no id
@@ -211,7 +213,11 @@ def test_a_registry_row_without_an_id_does_no_harm(
 
     # When a tenant is added and all are queried
     tenants.create_tenant("acme")
-    found = tenants.query_across_tenants(lambda _: [{"final_rank": 1}])
+
+    async def find_something(_: RecordStore) -> list[str]:
+        return ["something"]
+
+    found = await ask_tenants(tenants, find_something)
 
     # Then the row is passed over
-    assert {row["tenant_id"] for row in found} == {"default", "acme"}
+    assert sorted(found) == [("acme", "something"), ("default", "something")]

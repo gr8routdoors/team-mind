@@ -110,19 +110,21 @@ def test_an_update_changes_the_metadata_and_nothing_else(
     assert read_weight(storage, record) == weight
 
 
-def test_an_updated_record_is_found_by_its_new_vector(storage: StorageAdapter) -> None:
+async def test_an_updated_record_is_found_by_its_new_vector(
+    storage: StorageAdapter,
+) -> None:
     # Given two records, of which only the second is near the search
     moving = save_record(storage, "moving", near=vector(1.0))
     save_record(storage, "staying", near=vector(0.0, 0.9))
     search = vector(0.0, 1.0)
-    assert find_uris(storage, near=search) == ["staying", "moving"]
+    assert await find_uris(storage, near=search) == ["staying", "moving"]
 
     # When the first is updated with exactly the vector that is searched for
     storage.update_payload(moving, {}, search)
 
     # Then it is found first
     assert read_vector(storage, moving) == search
-    assert find_uris(storage, near=search) == ["moving", "staying"]
+    assert await find_uris(storage, near=search) == ["moving", "staying"]
 
 
 def test_updating_an_unknown_record_is_an_error(storage: StorageAdapter) -> None:

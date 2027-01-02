@@ -1,27 +1,27 @@
 """The tools that search stored records, and read documents and segments back."""
 
-import asyncio
 import json
 import urllib.parse
-from collections.abc import Mapping, Sequence
-from typing import Any, TypedDict, Unpack
 
 from mcp.types import TextContent, Tool
 
-from team_mind_mcp.embedding import embed_text
 from team_mind_mcp.file_uris import canonical_uri, enclosing_uris
 from team_mind_mcp.json_types import JsonObject, JsonSchema
 from team_mind_mcp.plugins import ToolProvider
 from team_mind_mcp.registry import PluginRegistry
+from team_mind_mcp.search import (
+    METADATA_FILTERS_OPTION,
+    TENANT_IDS_OPTION,
+    search_tenants,
+    without_full_text,
+)
 from team_mind_mcp.sources import read_source
 from team_mind_mcp.storage import (
     SENT_TEXT,
     DocumentWithSegments,
-    MetadataFilters,
     ParentDocument,
+    SearchFilters,
     Segment,
-    SimilarityHit,
-    StorageAdapter,
 )
 from team_mind_mcp.tenant_manager import TenantStorageManager
 
@@ -29,26 +29,6 @@ _LIVE_SCHEMES = ("file", "http", "https")
 
 # How many records retrieve_documents returns when the caller doesn't say.
 _DEFAULT_LIMIT = 10
-
-# The metadata that holds a whole text.
-_FULL_TEXT_KEYS = (SENT_TEXT, "local_payload")
-
-# The option of a search tool that says where to look.
-TENANT_IDS_OPTION: JsonSchema = {
-    "type": "array",
-    "items": {"type": "string"},
-    "description": "Search these tenants only (default: all tenants).",
-}
-
-# The option of a search tool that keeps to records with certain metadata.
-METADATA_FILTERS_OPTION: JsonSchema = {
-    "type": "object",
-    "additionalProperties": {"type": ["string", "number", "boolean"]},
-    "description": (
-        "Return only records whose metadata has each of these fields with exactly "
-        "this value. Field names can hold letters, digits and underscores."
-    ),
-}
 
 # The option of a tool that reads what one tenant has stored under a URI.
 _TENANT_ID_OPTION: JsonSchema = {
@@ -59,64 +39,6 @@ _TENANT_ID_OPTION: JsonSchema = {
         "'default'."
     ),
 }
-
-
-class SearchFilters(TypedDict, total=False):
-    """What the records that a search finds have in common."""
-
-    plugins: list[str] | None
-    record_types: list[str] | None
-    metadata_filters: MetadataFilters | None
-
-
-async def search_tenants(
-    tenant_manager: TenantStorageManager,
-    query: str | None,
-    *,
-    limit: int,
-    tenant_ids: list[str] | None = None,
-    **filters: Unpack[SearchFilters],
-) -> list[JsonObject]:
-    """The best records of several tenants, without the whole texts they hold.
-
-    Args:
-        tenant_manager: The storage of every tenant.
-        query: What the records should be about, or None to rank them by score.
-        limit: How many records to return.
-        tenant_ids: The tenants to search, or None for all of them.
-        **filters: The filters that the ``StorageAdapter`` searches take.
-
-    Raises:
-        ValueError: A tenant's search index is from an older version.
-    """
-    if query is None:
-        results = tenant_manager.query_across_tenants(
-            lambda storage: storage.retrieve_by_weight(limit=limit, **filters),
-            sort_key="weight_rank",
-            sort_descending=True,
-            tenant_ids=tenant_ids,
-            limit=limit,
-        )
-    else:
-        vector = await asyncio.to_thread(embed_text, query)
-        outdated: list[StorageAdapter] = []
-
-        def search(storage: StorageAdapter) -> list[SimilarityHit]:
-            if storage.has_outdated_vectors():
-                outdated.append(storage)
-                return []
-            return storage.retrieve_by_vector_similarity(vector, limit=limit, **filters)
-
-        results = tenant_manager.query_across_tenants(
-            search, tenant_ids=tenant_ids, limit=limit
-        )
-        if outdated:
-            raise ValueError(
-                "The search index is from an older version of Team Mind. Run "
-                "`team-mind-mcp reindex` once to rebuild it. Until then, records can "
-                "only be ranked by their score."
-            )
-    return without_full_text(results)
 
 
 class DocumentRetrievalPlugin(ToolProvider):
@@ -230,7 +152,7 @@ class DocumentRetrievalPlugin(ToolProvider):
             None if by_weight else query_text,
             limit=int(arguments.get("limit", _DEFAULT_LIMIT)),
             tenant_ids=arguments.get("tenant_ids"),
-            metadata_filters=arguments.get("metadata_filters"),
+            filters=SearchFilters(metadata=arguments.get("metadata_filters")),
         )
         return [TextContent(type="text", text=json.dumps(listed))]
 
@@ -445,24 +367,6 @@ def _own_text(record: ParentDocument | Segment) -> str | None:
     """Return the whole text that a plugin keeps in a record, or None."""
     text = record["metadata"].get("local_payload")
     return text if isinstance(text, str) else None
-
-
-def without_full_text(records: Sequence[Mapping[str, Any]]) -> list[JsonObject]:
-    """Leave out the whole texts that some records keep with them.
-
-    A list shows what was found. ``get_full_document`` returns a whole text.
-    """
-    return [
-        {
-            **record,
-            "metadata": {
-                key: value
-                for key, value in record["metadata"].items()
-                if key not in _FULL_TEXT_KEYS
-            },
-        }
-        for record in records
-    ]
 
 
 async def _read_live(uri: str) -> str:
