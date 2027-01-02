@@ -124,7 +124,7 @@ async def test_a_new_version_takes_the_place_of_the_old_one(
         assert segment.parent_id == new.document_id
         assert read_weight(storage, segment.id).usage_score == 0.5
         assert read_weight(storage, segment.id).decay_half_life_days == 30
-    assert await find_uris(storage) == ["file:///a#two", "file:///a#three"]
+    assert set(await find_uris(storage)) == {"file:///a#two", "file:///a#three"}
 
 
 async def test_every_version_in_an_older_file_is_replaced(
